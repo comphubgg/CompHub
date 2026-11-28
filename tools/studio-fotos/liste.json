@@ -1,184 +1,205 @@
 [
-  {
-    "name": "swizzy",
-    "epicId": "072e8b9f8188405ab0eb52544e1dc906",
-    "org": "HavoK",
-    "quelle": "teamhavok.fr",
-    "datei": "swizzy.webp"
-  },
-  {
-    "name": "pixx",
-    "epicId": "4eef01c0cbc74341bf879fab965daa98",
-    "org": "HavoK",
-    "quelle": "teamhavok.fr",
-    "datei": "pixx.webp"
-  },
-  {
-    "name": "idrop",
-    "epicId": "2b3da27c62d14887bd6daa865df33487",
-    "org": "HavoK",
-    "quelle": "teamhavok.fr",
-    "datei": "idrop.webp"
-  },
-  {
-    "name": "pablowingu",
-    "epicId": "9cd77d61613244699e3dfb7815f59cf9",
-    "org": "HavoK",
-    "quelle": "teamhavok.fr",
-    "datei": "pablowingu.webp"
-  },
-  {
-    "name": "tjino",
-    "epicId": "137b42eb15ad4c0eaed668678ef884a6",
-    "org": "HavoK",
-    "quelle": "teamhavok.fr",
-    "datei": "tjino.webp"
-  },
-  {
-    "name": "pixie",
-    "epicId": "b39cded93b0f4aa59ffdadf0db18e853",
-    "org": "HavoK",
-    "quelle": "teamhavok.fr",
-    "datei": "pixie.webp"
-  },
-  {
-    "name": "wox",
-    "epicId": "3acf97a254a0469ca39a30030d6d752d",
-    "org": "HavoK",
-    "quelle": "teamhavok.fr",
-    "datei": "wox.webp"
-  },
-  {
-    "name": "prism",
-    "epicId": "862da77724af4eb88f520ff44d895f9c",
-    "org": "XP42",
-    "quelle": "xp-42.com",
-    "datei": "prism.webp"
-  },
-  {
-    "name": "louieblanc",
-    "epicId": "a61ca3e5185b4ec89d711245547170d4",
-    "org": "XP42",
-    "quelle": "xp-42.com",
-    "datei": "louieblanc.webp"
-  },
-  {
-    "name": "frxstyy",
-    "epicId": "71e56980dcb7416c95cccb643b73c57f",
-    "org": "XP42",
-    "quelle": "xp-42.com",
-    "datei": "frxstyy.webp"
-  },
-  {
-    "name": "moneymaker",
-    "epicId": "a593edd8f48a4b4f9b89ef544ca9db4f",
-    "org": "XP42",
-    "quelle": "xp-42.com",
-    "datei": "moneymaker.webp"
-  },
-  {
-    "name": "f1to",
-    "epicId": "073c5ccd306d4ed794366cde79de9297",
-    "org": "XP42",
-    "quelle": "xp-42.com",
-    "datei": "f1to.webp"
-  },
-  {
-    "name": "epikwhale",
-    "epicId": "501b47666d0b42609ba72a04c2cdc300",
-    "org": "XP42",
-    "quelle": "xp-42.com",
-    "datei": "epikwhale.webp"
-  },
-  {
-    "name": "twi",
-    "epicId": "990f29fa76f9482f807820dd4807f464",
-    "org": "XP42",
-    "quelle": "xp-42.com",
-    "datei": "twi.webp"
-  },
-  {
-    "name": "cr1nge",
-    "epicId": "2fc6c760b9504e6187cde71d86d314c8",
-    "org": "XP42",
-    "quelle": "xp-42.com",
-    "datei": "cr1nge.webp"
-  },
-  {
-    "name": "vanyak3k",
-    "epicId": "79f1994f55eb4931a148935efa188b2f",
-    "org": "Gentle Mates",
-    "quelle": "gentlemates.com",
-    "datei": "vanyak3k.webp"
-  },
-  {
-    "name": "sky",
-    "epicId": "2f98535a2b2a43d0922c1aa56034cbb6",
-    "org": "Gentle Mates",
-    "quelle": "gentlemates.com",
-    "datei": "sky.webp"
-  },
-  {
-    "name": "rax",
-    "epicId": "68e6282a05354cf7bd7cc1ceabd4be76",
-    "org": "Gentle Mates",
-    "quelle": "gentlemates.com",
-    "datei": "rax.webp"
-  },
-  {
-    "name": "akiira",
-    "epicId": "077d69a8f1ea43e4bf8f1273dc0b5aa5",
-    "org": "Gentle Mates",
-    "quelle": "gentlemates.com",
-    "datei": "akiira.webp"
-  },
-  {
-    "name": "tylio",
-    "epicId": "d038d3b7a13d4323b2ebca05644d9124",
-    "org": "Gameward",
-    "quelle": "gameward.fr",
-    "datei": "tylio.webp"
-  },
-  {
-    "name": "repairs",
-    "epicId": "9faed01cc1294de3a90ab94c0495ee38",
-    "org": "Gameward",
-    "quelle": "gameward.fr",
-    "datei": "repairs.webp"
-  },
-  {
-    "name": "s1ned",
-    "epicId": "63b5c6f4e7974fde8065270477d4d388",
-    "org": "Gameward",
-    "quelle": "gameward.fr",
-    "datei": "s1ned.webp"
-  },
-  {
-    "name": "izzi",
-    "epicId": "99318c7303c541cdb52133a9e6380979",
-    "org": "Orchid",
-    "quelle": "team-orchid.com",
-    "datei": "izzi.webp"
-  },
-  {
-    "name": "seyyto",
-    "epicId": "fbf93610fe9448c7a5eb537be89533d5",
-    "org": "Orchid",
-    "quelle": "team-orchid.com",
-    "datei": "seyyto.webp"
-  },
-  {
-    "name": "nociff",
-    "epicId": "e8e6c5346fe646ba8fa5dc37002eb22d",
-    "org": "Orchid",
-    "quelle": "team-orchid.com",
-    "datei": "nociff.webp"
-  },
-  {
-    "name": "volko",
-    "epicId": "b3df1be9574b4cc8aa736447ab61644c",
-    "org": "Northern Star",
-    "quelle": "nstargaming.com",
-    "datei": "volko.webp"
-  }
+ {
+  "name": "swizzy",
+  "epicId": "072e8b9f8188405ab0eb52544e1dc906",
+  "org": "HavoK",
+  "quelle": "teamhavok.fr",
+  "datei": "swizzy.webp"
+ },
+ {
+  "name": "pixx",
+  "epicId": "4eef01c0cbc74341bf879fab965daa98",
+  "org": "HavoK",
+  "quelle": "teamhavok.fr",
+  "datei": "pixx.webp"
+ },
+ {
+  "name": "idrop",
+  "epicId": "2b3da27c62d14887bd6daa865df33487",
+  "org": "HavoK",
+  "quelle": "teamhavok.fr",
+  "datei": "idrop.webp"
+ },
+ {
+  "name": "pablowingu",
+  "epicId": "9cd77d61613244699e3dfb7815f59cf9",
+  "org": "HavoK",
+  "quelle": "teamhavok.fr",
+  "datei": "pablowingu.webp"
+ },
+ {
+  "name": "tjino",
+  "epicId": "137b42eb15ad4c0eaed668678ef884a6",
+  "org": "HavoK",
+  "quelle": "teamhavok.fr",
+  "datei": "tjino.webp"
+ },
+ {
+  "name": "pixie",
+  "epicId": "b39cded93b0f4aa59ffdadf0db18e853",
+  "org": "HavoK",
+  "quelle": "teamhavok.fr",
+  "datei": "pixie.webp"
+ },
+ {
+  "name": "wox",
+  "epicId": "3acf97a254a0469ca39a30030d6d752d",
+  "org": "HavoK",
+  "quelle": "teamhavok.fr",
+  "datei": "wox.webp"
+ },
+ {
+  "name": "prism",
+  "epicId": "862da77724af4eb88f520ff44d895f9c",
+  "org": "XP42",
+  "quelle": "xp-42.com",
+  "datei": "prism.webp"
+ },
+ {
+  "name": "louieblanc",
+  "epicId": "a61ca3e5185b4ec89d711245547170d4",
+  "org": "XP42",
+  "quelle": "xp-42.com",
+  "datei": "louieblanc.webp"
+ },
+ {
+  "name": "frxstyy",
+  "epicId": "71e56980dcb7416c95cccb643b73c57f",
+  "org": "XP42",
+  "quelle": "xp-42.com",
+  "datei": "frxstyy.webp"
+ },
+ {
+  "name": "moneymaker",
+  "epicId": "a593edd8f48a4b4f9b89ef544ca9db4f",
+  "org": "XP42",
+  "quelle": "xp-42.com",
+  "datei": "moneymaker.webp"
+ },
+ {
+  "name": "f1to",
+  "epicId": "073c5ccd306d4ed794366cde79de9297",
+  "org": "XP42",
+  "quelle": "xp-42.com",
+  "datei": "f1to.webp"
+ },
+ {
+  "name": "epikwhale",
+  "epicId": "501b47666d0b42609ba72a04c2cdc300",
+  "org": "XP42",
+  "quelle": "xp-42.com",
+  "datei": "epikwhale.webp"
+ },
+ {
+  "name": "twi",
+  "epicId": "990f29fa76f9482f807820dd4807f464",
+  "org": "XP42",
+  "quelle": "xp-42.com",
+  "datei": "twi.webp"
+ },
+ {
+  "name": "cr1nge",
+  "epicId": "2fc6c760b9504e6187cde71d86d314c8",
+  "org": "XP42",
+  "quelle": "xp-42.com",
+  "datei": "cr1nge.webp"
+ },
+ {
+  "name": "vanyak3k",
+  "epicId": "79f1994f55eb4931a148935efa188b2f",
+  "org": "Gentle Mates",
+  "quelle": "gentlemates.com",
+  "datei": "vanyak3k.webp"
+ },
+ {
+  "name": "sky",
+  "epicId": "2f98535a2b2a43d0922c1aa56034cbb6",
+  "org": "Gentle Mates",
+  "quelle": "gentlemates.com",
+  "datei": "sky.webp"
+ },
+ {
+  "name": "rax",
+  "epicId": "68e6282a05354cf7bd7cc1ceabd4be76",
+  "org": "Gentle Mates",
+  "quelle": "gentlemates.com",
+  "datei": "rax.webp"
+ },
+ {
+  "name": "akiira",
+  "epicId": "077d69a8f1ea43e4bf8f1273dc0b5aa5",
+  "org": "Gentle Mates",
+  "quelle": "gentlemates.com",
+  "datei": "akiira.webp"
+ },
+ {
+  "name": "tylio",
+  "epicId": "d038d3b7a13d4323b2ebca05644d9124",
+  "org": "Gameward",
+  "quelle": "gameward.fr",
+  "datei": "tylio.webp"
+ },
+ {
+  "name": "repairs",
+  "epicId": "9faed01cc1294de3a90ab94c0495ee38",
+  "org": "Gameward",
+  "quelle": "gameward.fr",
+  "datei": "repairs.webp"
+ },
+ {
+  "name": "s1ned",
+  "epicId": "63b5c6f4e7974fde8065270477d4d388",
+  "org": "Gameward",
+  "quelle": "gameward.fr",
+  "datei": "s1ned.webp"
+ },
+ {
+  "name": "izzi",
+  "epicId": "99318c7303c541cdb52133a9e6380979",
+  "org": "Orchid",
+  "quelle": "team-orchid.com",
+  "datei": "izzi.webp"
+ },
+ {
+  "name": "seyyto",
+  "epicId": "fbf93610fe9448c7a5eb537be89533d5",
+  "org": "Orchid",
+  "quelle": "team-orchid.com",
+  "datei": "seyyto.webp"
+ },
+ {
+  "name": "nociff",
+  "epicId": "e8e6c5346fe646ba8fa5dc37002eb22d",
+  "org": "Orchid",
+  "quelle": "team-orchid.com",
+  "datei": "nociff.webp"
+ },
+ {
+  "name": "volko",
+  "epicId": "b3df1be9574b4cc8aa736447ab61644c",
+  "org": "Northern Star",
+  "quelle": "nstargaming.com",
+  "datei": "volko.webp"
+ },
+ {
+  "name": "demus",
+  "epicId": "dca13c0626af4af7aadf39c3ba44914b",
+  "org": "T1",
+  "quelle": "vom Betreiber geschickt",
+  "datei": "demus.webp"
+ },
+ {
+  "name": "darm",
+  "epicId": "68c17d1eea3c42ad98d72b48675242ea",
+  "org": "T1",
+  "quelle": "vom Betreiber geschickt",
+  "datei": "darm.webp"
+ },
+ {
+  "name": "vico",
+  "epicId": "02c93e4588f241baa6cb5040632326b4",
+  "org": "BIG",
+  "quelle": "vom Betreiber geschickt",
+  "datei": "vico.webp"
+ }
 ]
