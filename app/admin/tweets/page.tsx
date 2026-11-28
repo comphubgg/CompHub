@@ -27,8 +27,6 @@ import { tweetLaenge } from '@/lib/ftPosts';
 import type { FtAntwort } from '@/lib/ftPostsDaten';
 import FtBild from './FtBild';
 import StatKarte, { type StatKartePerson } from './StatKarte';
-import LeaderBild from './LeaderBild';
-import { kumulativeTage } from '@/lib/kumulativ';
 import { einzelZeile, fuerEinzelne, fuerSpielerKarte, spaltenName, spielerKarteKacheln, vereinheitlichen, wertText, dauer } from './kennzahlen';
 import type { StatKarteWert } from '@/lib/statKarteBild';
 import { STAT_KARTE_WERTE } from '@/lib/statKarteBild';
@@ -155,7 +153,7 @@ const SPIELER_KENNZAHLEN: Array<{
 }> = [
   // Selbst gerechnet: ausgeteilter geteilt durch erlittenen Schaden - beide
   // Werte stehen so in der Quelldatei. Der Titel sagt die Rechnung ausdruecklich
-  // dazu, denn eucompetitive zeigt auf der eigenen Seite unter "Rated" eine
+  // dazu, denn eine Vergleichsseite zeigt auf der eigenen Seite unter "Rated" eine
   // andere Zahl: deren Bewertung folgt einer eigenen, nicht veroeffentlichten
   // Formel und steht in keiner der offenen Dateien. Gleicher Name fuer zwei
   // verschiedene Rechnungen waere irrefuehrend.
@@ -1640,8 +1638,8 @@ export default function TweetSeite() {
       // Regionen vorkommen, sonst kaemen die Werte der falschen.
       /*
        * Zuerst dieselben Werte wie unter Player Stats auf der Event-Seite (app/api/cup-spieler, aus den Replays: Schaden, Quote, Treffer, Strecke, Zeit ...) -
-       * Betreiber, 8.11.2026: "wieso kann ich da nur 3 Stats haben und die Usernamen werden so komisch angezeigt". Die alte Quelle (spieler-stats) nur, wenn
-       * es dort nichts gibt.
+       * Betreiber, 8.11.2026: "wieso kann ich da nur 3 Stats haben und die Usernamen werden so komisch angezeigt". 
+       * Sonst gibt es keine Einzelwerte.
        */
       const fenster0 = aktuellesFenster;
       const ausCupSpieler = async (): Promise<SpielerDaten | null> => {
@@ -1663,13 +1661,10 @@ export default function TweetSeite() {
         };
       };
       ausCupSpieler()
-        .then((d) => d ?? fetch(`/api/spieler-stats?window=${encodeURIComponent(fenster0.windowId)}`
-          + (fenster0.region && fenster0.region !== 'GLOBAL'
-             ? `&region=${fenster0.region}` : '')).then((r) => r.json()))
-        .then((d: SpielerDaten) => {
+        .then((d: SpielerDaten | null) => {
           // Eine verspaetete Antwort zu einem anderen Spieltag darf die
           // aktuelle Auswahl nicht ueberschreiben.
-          if (d.fuer && d.fuer !== aktuellesFenster.windowId) return;
+          if (d?.fuer && d.fuer !== aktuellesFenster.windowId) return;
           setSpielerDaten(d);
         })
         .catch(() => setSpielerDaten(null));
@@ -2591,7 +2586,7 @@ export default function TweetSeite() {
     if (spielerListen.length) {
       gruppen.push({
         titel: 'Einzelwerte',
-        hinweis: `Werte je Spieler von ${einzelQuelle ?? 'der Szene-Quelle'} — `
+        hinweis: `Werte je Spieler von ${einzelQuelle ?? 'den Replays'} — `
           + 'nur bei „Player Stats“.',
         befehle: ausKennzahlen(spielerListen),
       });
@@ -3698,24 +3693,6 @@ export default function TweetSeite() {
           </div>
         </section>
 
-        {/* ------------------------------------------ Tournament Leaders (Betreiber, 15.11.2026)
-            Event MVP und die besten fuenf je Kennzahl als teilbares Bild (2000 x 1213, lib/turnierLeaderBild.ts) - fuer den Spieltag oben, bei mehrtaegigen
-            Finals auch alle Tage zusammen. Dieselben Zahlen wie der Abschnitt in den Player Stats. */}
-        {aktuellesFenster && (
-          <section className="mb-5 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-[0_6px_20px_rgba(15,23,42,.12)]">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-zinc-800 px-5 py-3">
-              <h2 className="text-sm font-bold text-slate-100">Tournament Leaders</h2>
-              <p className="text-[11px] text-slate-500"><T>Event MVP und Top 5 je Kennzahl – Bild für X</T> (2000 × 1213)</p>
-            </div>
-            <div className="p-5">
-              <LeaderBild key={aktuellesFenster.windowId} eventId={aktuellesFenster.eventId} windowId={aktuellesFenster.windowId}
-                tage={kumulativeTage(fenster.filter((f) => f.region === aktuellesFenster.region)).map((f) => f.windowId)}
-                titel={ftStandardTitel || aktuellesFenster.windowId}
-                dateiname={`${aktuellesFenster.windowId.toLowerCase()}-leaders.png`} />
-            </div>
-          </section>
-        )}
-
         {/* Schritt 1 und 2 nebeneinander (Betreiber, 20.10.2026: die Post-Section neu - weniger Scrollen): links was es werden soll, rechts der Cup. */}
         <div className="grid gap-x-4 xl:grid-cols-[minmax(320px,2fr)_minmax(0,3fr)] xl:items-start">
         {/* ------------------------------------------ Schritt 1: Vorlage */}
@@ -4053,7 +4030,7 @@ export default function TweetSeite() {
                   niemand - dort steht nur ein durchgestrichener Zeiger. */}
               {!spielerListen.length && !ohneCup && !!stats && (
                 <span className="text-xs text-amber-500/80">
-                  {/* Die Einzelwerte kommen aus CompHubs Replay-Auswertung (app/api/cup-spieler) - nicht von eucompetitive (Betreiber, 14.11.2026). */}
+                  {/* Die Einzelwerte kommen aus CompHubs Replay-Auswertung (app/api/cup-spieler) - nicht einer Vergleichsseite (Betreiber, 14.11.2026). */}
                   Noch keine Player Stats: die Replays dieses Spieltags sind noch nicht
                   ganz ausgewertet. Das läuft nach dem Cup von selbst (meist innerhalb
                   einer Stunde) - danach stehen hier die Werte je Spieler.
@@ -4994,7 +4971,7 @@ export default function TweetSeite() {
                                ? 'border-amber-700/60 bg-amber-950/20 text-amber-200/90'
                                : 'border-zinc-800 text-slate-400 hover:border-zinc-700'}`}>
                         {/* Die Flagge auch dann, wenn kein Profil gepflegt
-                            ist: das Land steht in der Szene-Quelle und ist
+                            ist: das Land aus unseren eigenen Quellen,
                             dasselbe, das die Statistikseite zeigt. Die
                             gruene Umrandung bleibt der Pflege vorbehalten -
                             so ist weiter erkennbar, wo noch etwas fehlt. */}

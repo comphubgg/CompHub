@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { schleifenStand } from '@/lib/schleifenWaechter';
+import { schleifenProfil } from '@/lib/schleifenProfil';
 
 /*
  * Welche Fassung der Seite gerade ausgeliefert wird.
@@ -43,7 +46,24 @@ async function bauKennung(): Promise<string> {
   return gemerkt;
 }
 
-export async function GET() {
+/*
+ * Der Takt der Live-Spur (Dienst "live", scripts/live-spur.mjs schreibt /app/live/takt.json je Minute) und die Last des Servers (16.11.2026): ohne
+ * Zugang zum Server war nicht zu messen, wie viele volle Replays je Minute er schafft. Im Container zeigen loadavg und cpus die Werte des ganzen Rechners.
+ */
+async function liveTakt() {
+  try {
+    const j = JSON.parse(await fs.readFile(path.join(process.env.COMPHUB_LIVE_ORT || '/app/live', 'takt.json'), 'utf8'));
+    // Sofortspur (17.11.2026): je Match Spielende -> angekommen -> im Live-Stand (sofortMatches, Zeiten in ms seit 1970) und die Zusammenfassung.
+    return { zeit: j.zeit, art: j.art, leser: j.leser, messung: j.messung, sofort: j.sofort, sofortMatches: Array.isArray(j.sofortMatches) ? j.sofortMatches.slice(-30) : [],
+      fenster: j.fenster, verlauf: Array.isArray(j.verlauf) ? j.verlauf.slice(-60) : [] };
+  } catch { return null; }
+}
+
+export async function GET(request: Request) {
+  // Die Aufrufketten der letzten Bloecke ab 1 s (lib/schleifenProfil) - nur auf Nachfrage, sie sind lang.
+  if (new URL(request.url).searchParams.get('bloecke') === '1') {
+    return NextResponse.json({ bloecke: schleifenProfil() }, { headers: { 'Cache-Control': 'no-store' } });
+  }
   return NextResponse.json(
     {
       stand: await bauKennung(),
@@ -56,6 +76,14 @@ export async function GET() {
       externMb: Math.round(process.memoryUsage().external / 1048576),
       pufferMb: Math.round(process.memoryUsage().arrayBuffers / 1048576),
       laufzeitMin: Math.round(process.uptime() / 60),
+      kerne: os.cpus().length,
+      last: os.loadavg().map((x) => Math.round(x * 100) / 100),
+      freiMb: Math.round(os.freemem() / 1048576),
+      // Wie lange die Ereignisschleife stand (lib/schleifenWaechter, 18.11.2026) - p50/p99/max seit dem letzten Abruf, dazu die letzten Luecken ueber 300 ms.
+      schleife: schleifenStand(),
+      // Wann das Aufwaermen nach dem Start fertig war (instrumentation-node.ts) - null: laeuft noch. Der Wechsel ohne Ausfall wartet darauf.
+      warm: (globalThis as { __comphubWarm?: number }).__comphubWarm ?? null,
+      live: await liveTakt(),
     },
     // Fuer alle gleich - Vercels Zwischenspeicher beantwortet den Takt.
     { headers: { 'Cache-Control': 'no-store', 'Vercel-CDN-Cache-Control': 'max-age=60', 'CDN-Cache-Control': 'max-age=60' } },

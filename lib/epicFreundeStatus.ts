@@ -5,6 +5,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { DATEN_ORT } from '@/lib/datenOrt';
 import { melde } from '@/lib/liveStrom';
+import { freigabenSenden } from '@/lib/matchIdFreigaben';
 
 /*
  * Der Online-Status der Epic-Freunde des CompHub-Kontos - fuer den Match-ID-Finder (Betreiber, 29.10.2026: "irgendwie muss das moeglich sein ...
@@ -28,6 +29,8 @@ export interface FreundStatus {
   /** Seit wann diese Sitzung bekannt ist. */
   seit: string | null;
   zuletzt: string;
+  /** Eingeloggt (auch in der Lobby, ohne Match) - false nach "abgemeldet". Fehlt bei Status aus aelteren Dienst-Staenden. */
+  online?: boolean;
 }
 
 interface Zustand {
@@ -96,13 +99,12 @@ function meldeWechsel(von: string, alt: FreundStatus | undefined) {
   melde(freundKanal(von), 'freund', f);
 }
 
-/** Der Status eines Freundes ueber beide Konten (wer bei einem Konto in einem Game ist, zaehlt) - wie in freundesStatus(). */
+/*
+ * Der Status eines Freundes - nur das Bot-Konto "comphub." (Betreiber, 23.11.2026): der Match-ID-Finder zeigt nicht die Freunde des persoenlichen Kontos
+ * des Betreibers ("haupt"). Dieser Rueckfallpfad (ohne XMPP-Dienst) nutzt nur den Bot, wie freundesStatus() unten.
+ */
 function gemischt(id: string): FreundStatus | null {
-  const a = zustaende.haupt.freunde.get(id);
-  const b = zustaende.bot.freunde.get(id);
-  if (!a) return b ?? null;
-  if (b && !a.sessionId && b.sessionId) return b;
-  return a;
+  return zustaende.bot.freunde.get(id) ?? null;
 }
 
 async function verbinde(konto: Konto = 'haupt'): Promise<void> {
@@ -246,6 +248,8 @@ function dienstStarten() {
                 if (a?.sessionId !== b?.sessionId || a?.zeile !== b?.zeile) melde(freundKanal(id), 'freund', b ?? null);
               }
               melde(STATUS_KANAL, 'status', freundeDienstStatus());
+              // Die Freigabeliste des Bot-Kontos (lib/matchIdFreigaben) bei jedem Verbinden mitgeben - nach einem Neustart des Dienstes ist sie sofort wieder da.
+              void freigabenSenden();
               fertig();
             } else if (name === 'freund') {
               if (d.status) dienst.freunde.set(d.id, d.status); else dienst.freunde.delete(d.id);
@@ -273,6 +277,18 @@ function dienstStarten() {
     }
   };
   void lauf();
+}
+
+/** Eine einzelne Abfrage beim XMPP-Dienst (etwa /verlauf, /freunde?alle=1) - null ohne Dienst oder wenn er nicht antwortet. */
+export async function dienstAbruf<T>(pfad: string): Promise<T | null> {
+  if (!DIENST) return null;
+  try {
+    const r = await fetch(`${DIENST}${pfad}`, {
+      headers: process.env.XMPP_DIENST_GEHEIM ? { Authorization: `Bearer ${process.env.XMPP_DIENST_GEHEIM}` } : {},
+      cache: 'no-store', signal: AbortSignal.timeout(4_000),
+    });
+    return r.ok ? await r.json() as T : null;
+  } catch { return null; }
 }
 
 /** Fuer die Statuszeile der Admins (Match-ID-Anzeige): woher die Status kommen, seit wann verbunden, wie viele Freunde. */
@@ -314,8 +330,6 @@ export async function freundesStatus(): Promise<{ freunde: Map<string, FreundSta
   }
   const starts = lokalStarten();
   if (starts.length) await Promise.race([Promise.all(starts), new Promise((r) => setTimeout(r, 6_000))]);
-  // Beide zusammen: wer bei einem Konto in einem Game ist, zaehlt.
-  const freunde = new Map(zustaende.haupt.freunde);
-  for (const [id, f] of zustaende.bot.freunde) { const alt = freunde.get(id); if (!alt || (!alt.sessionId && f.sessionId)) freunde.set(id, f); }
-  return { freunde, verbunden: zustaende.haupt.verbunden || zustaende.bot.verbunden, fehler: zustaende.haupt.fehler };
+  // Nur das Bot-Konto "comphub." (Betreiber, 23.11.2026): der Match-ID-Finder zeigt nicht die Freunde des persoenlichen Kontos des Betreibers ("haupt").
+  return { freunde: new Map(zustaende.bot.freunde), verbunden: zustaende.bot.verbunden, fehler: zustaende.bot.fehler };
 }

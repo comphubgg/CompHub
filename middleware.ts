@@ -52,11 +52,11 @@ const SITZUNGS_COOKIES = ['streamer_dashboard_konto', 'streamer_dashboard_auth']
  * Middleware deshalb den Server direkt (COMPHUB_INTERN_URL, im Image
  * gesetzt) und nur ersatzweise die oeffentliche Adresse.
  */
-function auskunftAdressen(request: NextRequest): string[] {
-  const oeffentlich = new URL('/api/auth/check-admin', request.url).toString();
+function auskunftAdressen(request: NextRequest, ziel = '/api/auth/check-admin'): string[] {
+  const oeffentlich = new URL(ziel, request.url).toString();
   const adressen: string[] = [];
   const intern = process.env.COMPHUB_INTERN_URL;
-  if (intern) adressen.push(`${intern.replace(/\/+$/, '')}/api/auth/check-admin`);
+  if (intern) adressen.push(`${intern.replace(/\/+$/, '')}${ziel}`);
 
   /*
    * Der eigene Rechner hinter dem Tunnel (11.10.2026): der Server laeuft mit "-H 0.0.0.0", und Next baut
@@ -68,7 +68,7 @@ function auskunftAdressen(request: NextRequest): string[] {
    */
   const u = new URL(request.url);
   if (['0.0.0.0', '[::]', '::'].includes(u.hostname)) {
-    adressen.push(`http://127.0.0.1:${u.port || process.env.PORT || '3000'}/api/auth/check-admin`);
+    adressen.push(`http://127.0.0.1:${u.port || process.env.PORT || '3000'}${ziel}`);
   }
   adressen.push(oeffentlich);
   return adressen;
@@ -98,6 +98,48 @@ async function verwaltungErlaubt(request: NextRequest): Promise<boolean> {
   return false;
 }
 
+/*
+ * The private Finest Creative pages (lib/finestZugang): without the "finest"
+ * tick they are a real 404 - the same page as any unknown address - decided
+ * here before anything is rendered. The page checks again on the server; the
+ * overlay itself (/overlays/finest/live) checks its own key and is not
+ * routed through here.
+ */
+async function finestErlaubt(request: NextRequest): Promise<boolean> {
+  if (!SITZUNGS_COOKIES.some((c) => request.cookies.get(c)?.value)) return false;
+  for (const adresse of auskunftAdressen(request, '/api/finest/zugang')) {
+    try {
+      const r = await fetch(adresse, {
+        headers: { cookie: request.headers.get('cookie') ?? '' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(process.env.NODE_ENV === 'development' ? 45_000 : 8_000),
+      });
+      if (r.status === 404) return false;
+      if (r.ok) return true;
+    } catch { /* next address */ }
+  }
+  return false;
+}
+
+/*
+ * CompHub Awards 2026 (lib/awards): vorerst nur fuer den Admin. Fuer alle anderen ist /awards ein echter 404 - dieselbe Seite wie jede unbekannte
+ * Adresse, entschieden bevor etwas gebaut wird. Die Seite prueft auf dem Server noch einmal.
+ */
+async function awardsErlaubt(request: NextRequest): Promise<boolean> {
+  for (const adresse of auskunftAdressen(request, '/api/awards/zugang')) {
+    try {
+      const r = await fetch(adresse, {
+        headers: { cookie: request.headers.get('cookie') ?? '' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(process.env.NODE_ENV === 'development' ? 45_000 : 8_000),
+      });
+      if (r.status === 404) return false;
+      if (r.ok) return true;
+    } catch { /* naechste Adresse */ }
+  }
+  return false;
+}
+
 export async function middleware(request: NextRequest) {
   const pfad = request.nextUrl.pathname;
   /*
@@ -108,11 +150,34 @@ export async function middleware(request: NextRequest) {
   if (host === 'thecomphub.com' && (request.method === 'GET' || request.method === 'HEAD')) {
     return NextResponse.redirect(`https://www.thecomphub.com${pfad}${request.nextUrl.search}`, 301);
   }
+  /*
+   * Die Tournament Leaders sind entfernt (Betreiber, 16.11.2026). Alte Links auf ihre Ansichten (/fncs?reiter=leaders, /globals-solos?ansicht=stats)
+   * fuehren auf die normale Seite, statt eine leere Auswahl zu zeigen - die uebrigen Angaben (Region, Stufe) bleiben.
+   * Ebenso die Aufsteiger der Statistik (Betreiber, 17.11.2026: entfernt) - /statistics?bereich=aufsteiger fuehrt auf die Startansicht.
+   */
+  const leaderParam = pfad === '/fncs' && request.nextUrl.searchParams.get('reiter') === 'leaders' ? 'reiter'
+    : pfad === '/globals-solos' && request.nextUrl.searchParams.get('ansicht') === 'stats' ? 'ansicht'
+      : pfad === '/statistics' && request.nextUrl.searchParams.get('bereich') === 'aufsteiger' ? 'bereich' : null;
+  if (leaderParam) {
+    const ziel = request.nextUrl.clone();
+    ziel.searchParams.delete(leaderParam);
+    return NextResponse.redirect(ziel, 301);
+  }
   if (pfad === '/admin' || pfad.startsWith('/admin/')) {
     if (!(await verwaltungErlaubt(request))) {
       const ziel = new URL('/sign-in', request.url);
       ziel.searchParams.set('weiter', pfad);
       return NextResponse.redirect(ziel);
+    }
+  }
+  if (pfad === '/awards' || pfad.startsWith('/awards/')) {
+    if (!(await awardsErlaubt(request))) {
+      return NextResponse.rewrite(new URL('/fehler/404', request.url), { status: 404, headers: { 'Cache-Control': 'private, no-store', 'Netlify-CDN-Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
+    }
+  }
+  if ((pfad === '/overlays/finest' || pfad.startsWith('/overlays/finest/')) && !pfad.startsWith('/overlays/finest/live')) {
+    if (!(await finestErlaubt(request))) {
+      return NextResponse.rewrite(new URL('/fehler/404', request.url), { status: 404, headers: { 'Cache-Control': 'private, no-store', 'Netlify-CDN-Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
     }
   }
   const koepfe = new Headers(request.headers);

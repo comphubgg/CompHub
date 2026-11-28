@@ -2,13 +2,13 @@ import { NextResponse } from 'next/server';
 import { istKennungName } from '@/lib/kennungName';
 import { ohneDateien } from '@/lib/antwortSpeicher';
 import { verdienst, lanEintraege } from '@/lib/preisgeld';
-import { fertigeAntwort, abgelegteAntwort, AblageNichtErreichbar, CDN_FRIST } from '@/lib/antwortSpeicher';
+import { fertigeAntwort, abgelegteAntwort, AblageNichtErreichbar, CDN_FRIST, CLUTCH_HOECHSTENS } from '@/lib/antwortSpeicher';
 import fs from '@/lib/ablageFs';
 import path from 'path';
 import {
   auswahl, bildFuer, gesamtSummen, heimatRegionen, liesVerzeichnis, SAISON_NAMEN,
   saisonName, saisonKurz, startseite, summen, tagesbeste, verlauf, epicVerlauf,
-  istGrossesTurnier, istFinaleTag, aktenSchreiben, jahresListen, lanErgebnisse, type SpielerSumme,
+  istGrossesTurnier, istFinaleTag, aktenSchreiben, jahresListen, verdienstPostenAlle, lanErgebnisse, type SpielerSumme,
   JAHR_SAISONS, summeAusVerlauf,
   clutchFuerSaison,
 } from '@/lib/szeneStats';
@@ -17,9 +17,13 @@ import { ARCHIV_MINDEST_MATCHES } from '@/lib/archivRegel';
 import { getToken, loeseNamenAuf } from '@/lib/epicCups';
 import { zwischenspeichern } from '@/lib/zwischenspeicher';
 import { liesJson } from '@/lib/ablage';
+import { landQuellen } from '@/lib/landQuellen';
+import { landPasst } from '@/lib/spielerFlagge.mjs';
 import { liesClutch } from '@/lib/clutchLive';
 import { fncsTafel, andereErfolge, fncsFinalTag, fncsSoloFinalTag, mitLeerzeichen, type ProfilZeile } from '@/lib/profilTafeln';
-import { spielerbildKlein, spielerbildGross, standAnhaengen } from '@/lib/spielerbildKlein';
+import { spielerbildKlein, spielerbildGross, standAnhaengen, spielerbilderFrei, fotosImJsonSperren } from '@/lib/spielerbildKlein';
+import { fotosImTextEinsetzen } from '@/lib/aktuelleFotos';
+import { epicNamen } from '@/lib/epicNamenVorrat';
 
 /**
  * Das Namensverzeichnis - Konto-Id auf die Namen, unter denen jemand
@@ -68,7 +72,8 @@ export const runtime = 'nodejs';
  */
 export const maxDuration = 60;
 
-const QUELLE = 'eucompetitive.com';
+/** Woher die Zahlen kommen - steht in jeder Antwort. Nur unsere eigenen Quellen. */
+const QUELLE = 'Epic Games tournament data, CompHub replay analysis, CompHub player database';
 
 /**
  * Die eigenen Spielerprofile dazunehmen.
@@ -87,34 +92,35 @@ interface Profil { id?: string; name: string; land?: string; x?: string; anzeige
 let profile: Map<string, Profil> | null = null;
 let profileStand = -1;
 
-/**
- * Die Klarnamen und Laender aus der offenen Spielerliste der Quelle.
- *
- * Sie kennt zu viertausend Konten den Profinamen und das Land: das Konto
- * hinter "falcon peterbotǃ" heisst dort PETERBOT und traegt US, das hinter
- * "аurоra fv" heisst SHXRK. Ohne das stuende auf der Seite der Name, unter
- * dem jemand zufaellig an diesem Tag angetreten ist, und daneben die
- * Weltkugel.
- *
- * Es gilt als Grundlage, nicht als Wahrheit: ein selbst gepflegtes Profil
- * schlaegt sie immer. Von 106 Faellen, in denen beide ein Land fuehren,
- * stimmten 102 ueberein - die vier Abweichungen entscheidet der Nutzer.
+/*
+ * Name und Land je Konto, wo kein Profil gepflegt ist (17.11.2026: nur noch unsere eigenen Quellen): Epics Anzeigename (epic-namen.json)
+ * und die Flagge, die der Spieler in Fortnite gewaehlt hat (Epics playerFlagTokens, lib/landQuellen "spiel") - ein gepflegtes Profil geht
+ * an jeder Stelle vor (pr?.land || sz?.land). Passt die Flagge nicht zur Heimatregion des Kontos (BR bei einem reinen EU-Spieler), bleibt sie weg.
  */
-let szeneSpieler: Map<string, { name: string; land: string }> | null = null;
+let szeneSpieler: Map<string, { name: string; land: string; landQuelle?: 'spiel' }> | null = null;
 let szeneBis = 0;
 
 async function liesSzeneSpieler() {
   if (szeneSpieler && Date.now() < szeneBis) return szeneSpieler;
-  const karte = new Map<string, { name: string; land: string }>();
+  const karte = new Map<string, { name: string; land: string; landQuelle?: 'spiel' }>();
   try {
-    const roh = JSON.parse(await fs.readFile(
-      path.join(DATEN_ORT, 'szene-quelle', 'spielerliste.json'), 'utf8')) as
-      Array<{ ID?: string; NAME?: string; COUNTRY?: string }>;
-    for (const p of roh) {
-      if (!p.ID || !p.NAME || istKennungName(p.NAME, p.ID)) continue;
-      karte.set(p.ID, { name: p.NAME, land: (p.COUNTRY || '').toUpperCase() });
+    const roh = await epicNamen();
+    for (const [id, name] of Object.entries(roh)) {
+      if (!name || istKennungName(name, id)) continue;
+      karte.set(id.toLowerCase(), { name, land: '' });
     }
-  } catch { /* keine Kopie da */ }
+  } catch { /* ohne Epic-Namen */ }
+  try {
+    const [q, heimat] = await Promise.all([landQuellen(), heimatRegionen().catch(() => new Map<string, string>())]);
+    for (const [id, land] of Object.entries(q.spiel)) {
+      // Nur echte Laenderkuerzel (England & Co. als GB) - die Flaggen der Seite kennen nur zwei Buchstaben.
+      const code = /^(en|sco|wal|nir)$/.test(land) ? 'GB' : land.toUpperCase();
+      if (!/^[A-Z]{2}$/.test(code) || !landPasst(code, heimat.get(id) ?? '')) continue;
+      const da = karte.get(id);
+      if (da?.land) continue;
+      karte.set(id, { name: da?.name ?? '', land: code, landQuelle: 'spiel' });
+    }
+  } catch { /* ohne Spiel-Flaggen */ }
   szeneSpieler = karte;
   szeneBis = Date.now() + 5 * 60_000;
   return karte;
@@ -123,9 +129,9 @@ async function liesSzeneSpieler() {
 /**
  * Die Spielerbilder.
  *
- * scripts/spielerbilder-anlegen.mjs legt je Spieler eine Datei unter
- * public/spielerbilder/ an - zunaechst nur die Silhouette, spaeter das echte
- * Foto. Zugeordnet wird ueber die Konto-Id, nicht ueber den Dateinamen.
+ * Die Fotos liegen unter public/spielerbilder (oder als Upload im Objektspeicher);
+ * zugeordnet wird ueber die Konto-Id, nicht ueber den Dateinamen. Seit dem
+ * 17.11.2026 nur freie Fotos (lib/fotoSperre.mjs) - sonst der Platzhalter.
  */
 /**
  * Wann eine Datei zuletzt geaendert wurde.
@@ -156,9 +162,10 @@ async function liesBilder() {
   if (bilder && bilderStand === stand) return bilder;
   const karte = new Map<string, { pfad: string; gross: string; echt: boolean }>();
   try {
-    const roh = JSON.parse(await fs.readFile(
+    // Ohne die gesperrten alten Fotos (17.11.2026, lib/fotoSperre.mjs).
+    const roh = spielerbilderFrei(JSON.parse(await fs.readFile(
       path.join(DATEN_ORT, 'spielerbilder.json'), 'utf8')) as
-      Array<{ datei: string; epicId: string; echtesFoto?: boolean }>;
+      Array<{ datei: string; epicId: string; echtesFoto?: boolean }>);
     /*
      * Nur echte Fotos werden ausgeliefert.
      *
@@ -270,7 +277,7 @@ function vergleichbar(s: string): string {
 let namenVorrat: { stand: Record<string, string>; bis: number } | null = null;
 async function aktuelleNamen(): Promise<Record<string, string>> {
   if (namenVorrat && Date.now() < namenVorrat.bis) return namenVorrat.stand;
-  const stand = await liesJson<Record<string, string>>('epic-namen.json', {}).catch(() => ({}));
+  const stand = await epicNamen();
   namenVorrat = { stand, bis: Date.now() + 10 * 60_000 };
   return stand;
 }
@@ -421,6 +428,59 @@ async function ausGrundliste(url: URL): Promise<Record<string, unknown> | null> 
   };
 }
 
+/*
+ * Wie "frisch" eine archivweite Antwort ist: der juengste gezaehlte Spieltag
+ * und wie viele es sind. Daraus erkennt man einen Rueckschritt.
+ *
+ * Die Startansicht traegt die Spieltage als Liste ("grundlage.spieltage", je
+ * mit "datum"); die Ranglisten je Saison/Region und die Jahresliste tragen nur
+ * ihre Zahl ("spieltage"). Beide Formen lesen wir hier, der Rest ergibt kein
+ * Signal (null) - dann wird wie bisher jede frische Antwort abgelegt.
+ */
+function datenSignal(wert: unknown): { tage: number; neuster: number } | null {
+  const o = wert as Record<string, unknown> | null;
+  if (!o || typeof o !== 'object') return null;
+  const ausListe = (arr: unknown): { tage: number; neuster: number } | null => {
+    if (!Array.isArray(arr)) return null;
+    const daten = arr
+      .map((x) => (x as { datum?: unknown })?.datum)
+      .filter((d): d is number => typeof d === 'number');
+    return { tage: arr.length, neuster: daten.length ? Math.max(...daten) : 0 };
+  };
+  const grund = (o.grundlage as { spieltage?: unknown } | undefined)?.spieltage;
+  return ausListe(grund)
+    ?? ausListe(o.spieltage)
+    ?? (typeof o.spieltage === 'number' ? { tage: o.spieltage, neuster: 0 } : null);
+}
+
+/*
+ * Darf eine frisch gerechnete Statistik-Antwort die abgelegte ersetzen?
+ *
+ * Die archivweiten Listen (Startansicht, Ranglisten je Saison und Region, das
+ * Jahr) rechnet nur der stuendliche Lauf, und er legt das Ergebnis ohne
+ * Rueckfrage ab. Faellt beim Lesen der neunhundert Spieltage einer aus, kommt
+ * eine zu kurze Liste heraus - weniger Spieltage, ein aelterer juengster Tag -
+ * und die ueberschrieb bisher den vollen Stand. Auf der Seite sprang "Stand"
+ * dann auf ein altes Datum zurueck ("As of November 13"), obwohl frischere
+ * Daten dalagen, und blieb dort, bis der naechste Lauf wieder vollstaendig las.
+ *
+ * Darum hier die Regel wie beim Cup-Katalog (katalogVerschlechtert): Ein
+ * neuerer juengster Spieltag ist echter Fortschritt und gewinnt immer. Ein
+ * aelterer juengster Tag - oder, bei gleichem Tag, weniger Spieltage - ist ein
+ * Teilausfall: die neue Antwort wird einmal ausgeliefert, aber nicht abgelegt,
+ * der volle Stand bleibt stehen. Fehlt ein Signal oder war der alte Stand leer,
+ * wird wie bisher abgelegt.
+ */
+function statistikVerschlechtert(neu: unknown, alt: unknown): boolean {
+  const a = datenSignal(alt);
+  const n = datenSignal(neu);
+  if (!a || !n) return false;
+  if (a.tage === 0 && a.neuster === 0) return false;
+  if (n.neuster > a.neuster) return false;     // neuerer Tag: frisch, immer ablegen
+  if (n.neuster < a.neuster) return true;       // aelterer juengster Tag: Rueckschritt
+  return n.tage < a.tage;                        // gleicher Tag, weniger Spieltage: Teilausfall
+}
+
 async function holeRoh(request: Request) {
   const url = new URL(request.url);
   const ansicht = url.searchParams.get('ansicht') ?? '';
@@ -512,7 +572,7 @@ async function holeRoh(request: Request) {
    * nur der Laufrechner; hier wird der letzte fertige Stand ausgeliefert,
    * auch wenn er ein paar Stunden alt ist.
    */
-  const archivWeit = ['jahr', 'start', 'bilder', 'suche'].includes(url.searchParams.get('ansicht') ?? '')
+  const archivWeit = ['jahr', 'start', 'bilder', 'suche', 'verdienst-posten'].includes(url.searchParams.get('ansicht') ?? '')
     || url.searchParams.has('sort') || url.searchParams.has('q');
   if (archivWeit && ohneDateien()) {
     let fertig: unknown = null;
@@ -542,7 +602,10 @@ async function holeRoh(request: Request) {
       return await antwort.json() as unknown;
     }, url.searchParams.has('spieler') ? 15 * 60_000 : undefined, !archivWeit,
       // Das Profil eines Spielers: nach 15 Minuten im Hintergrund erneuert, nach drei Stunden nie mehr alt ausgeliefert.
-      url.searchParams.has('spieler') ? 3 * 3_600_000 : undefined);
+      url.searchParams.has('spieler') ? 3 * 3_600_000 : undefined,
+      undefined,
+      // Eine zu kurze Neuberechnung (Teilausfall beim Lesen) darf den vollen Stand der archivweiten Listen nicht verdraengen - frische Daten gewinnen, ein Rueckschritt nicht.
+      archivWeit ? statistikVerschlechtert : undefined);
     return startAnsicht ? startAusliefern(wert, url) : NextResponse.json(wert, {
       headers: { 'Cache-Control': CDN_FRIST },
     });
@@ -594,7 +657,9 @@ function startAusliefern(wert: unknown, url: URL): NextResponse {
    */
   const faecher: Array<Record<string, unknown>> = [];
   for (const r of FAECHER_REGIONEN) {
-    faecher.push(...elims.filter((p) => p.bild && ((p.heimat as string) || (p.regionen as string[] | undefined)?.[0] || '') === r).slice(0, 4));
+    // Mit Foto zuerst, dann ohne (17.11.2026: die alten Fotos sind entfernt - die Karten zeigen dann den Platzhalter, statt ganz zu fehlen).
+    const hier = elims.filter((p) => ((p.heimat as string) || (p.regionen as string[] | undefined)?.[0] || '') === r);
+    faecher.push(...[...hier.filter((p) => p.bild), ...hier.filter((p) => !p.bild)].slice(0, 4));
   }
   return NextResponse.json({
     ...(wert as Record<string, unknown>),
@@ -656,6 +721,14 @@ async function berechne(request: Request) {
      * Das Jahr - ueber alle Saisons, mit Preisgeld. Ueber die Ablage der
      * fertigen Antworten (siehe GET unten), gerechnet vom stuendlichen Lauf.
      */
+    /*
+     * Das Preisgeld aller Zeiten je Konto, Posten fuer Posten (lib/szeneStats verdienstPostenAlle) - dieselbe Rechnung wie "Most earnings"
+     * aller Zeiten. Nur fuer den Turnierverlauf (scripts/spieler-verlauf.mjs liest die abgelegte Antwort vom Release); gerechnet vom stuendlichen Lauf.
+     */
+    if (p.get('ansicht') === 'verdienst-posten') {
+      return NextResponse.json({ success: true, ...(await verdienstPostenAlle()) });
+    }
+
     if (p.get('ansicht') === 'jahr') {
       const jahrRoh = p.get('jahr') ?? '';
       const jahr = jahrRoh === 'alle' || jahrRoh === 'all' ? 0
@@ -775,7 +848,8 @@ async function berechne(request: Request) {
       };
       if (nurClutch) {
         const c = await clutchFuerSaison(saison);
-        return NextResponse.json({ success: true, quelle: QUELLE, saison: c.saison, clutch: await clutchZeigen(c, null) });
+        // Hoechstens CLUTCH_HOECHSTENS Zeilen (17.11.2026: 610.000 Zeilen, 127 MB je Antwort, liessen den Server auf 5 GB wachsen); "gesamt" bleibt die volle Zahl.
+        return NextResponse.json({ success: true, quelle: QUELLE, saison: c.saison, clutch: await clutchZeigen(c, CLUTCH_HOECHSTENS) });
       }
       const schmuecken = (s: { epicId: string; name: string } | null) => (s ? {
         ...s,
@@ -897,6 +971,13 @@ async function berechne(request: Request) {
           clutch: await clutchZeigen(daten.clutch, 10),
           listen: await Promise.all(daten.listen.map(async (l) => {
             /*
+             * Immer den AKTUELLEN Ingame-Namen zeigen, nicht den alten Cup-Namen aus dem Archiv
+             * (Betreiber, 23.11.2026: "GodL Chap" stand noch, obwohl sein Epic-Name laengst neu war).
+             * epic-namen.json wird einmal am Tag fuer alle Pros erneuert (scripts/pro-namen-erneuern.mjs).
+             */
+            const frischeNamen = await aktuelleNamen();
+            for (const x of l.plaetze) { const f = frischeNamen[x.epicId]; if (f) x.name = f; }
+            /*
              * Namen nachschlagen, die noch fehlen.
              *
              * Die Elims-Liste kommt zum Teil aus den eigenen Replays und
@@ -973,9 +1054,11 @@ async function berechne(request: Request) {
         const { liesOrgs } = await import('@/lib/orgs');
         for (const o of await liesOrgs()) for (const sp of o.spieler) if (sp.epicId && sp.name) orgName.set(sp.epicId, sp.name);
       } catch { /* ohne Orgs bleibt der Archivname */ }
+      // Der gelaeufige Name (lib/anzeigenamen, 17.11.2026): "916Gon" findet "FURIA 916Gon" - und der Epic-Name findet weiter den Spieler.
+      const gelaeufig = await (await import('@/lib/anzeigenamen')).anzeigenamen().catch(() => new Map<string, string>());
       const treffer = (await holeSuchIndex())
         .filter((e) => (istId ? e.epicId.toLowerCase() === q.trim().toLowerCase()
-          : [e.anzeige, e.name, jetzt[e.epicId] ?? '', ...e.namen, orgName.get(e.epicId) ?? ''].some((n) => vergleichbar(n).includes(qv))))
+          : [e.anzeige, e.name, jetzt[e.epicId] ?? '', ...e.namen, orgName.get(e.epicId) ?? '', gelaeufig.get(e.epicId.toLowerCase()) ?? ''].some((n) => vergleichbar(n).includes(qv))))
         // Gepflegte Profile (die Profis) zuerst, dann wer mehr gespielt hat: bei "twi" ist der gesuchte Spieler der mit Hunderten Matches,
         // nicht ein gleichnamiges Konto mit dreien.
         .sort((a, b) => Number(b.gepflegt) - Number(a.gepflegt) || b.matches - a.matches)
@@ -1270,7 +1353,17 @@ async function berechne(request: Request) {
       type Nenner = 'voll' | 'elims' | 'schaden' | 'zeit';
       const nennerFeld = { voll: 'matchesVoll', elims: 'matchesElims', schaden: 'matchesSchaden', zeit: 'matchesZeit' } as const;
       // Eine aeltere fertige Antwort kennt die Nenner noch nicht: dann gilt wie frueher die Gesamtzahl der Matches.
-      const nennerBekannt = (n: Nenner) => gesamt.some((s) => s[nennerFeld[n]] !== undefined);
+      /*
+       * Einmal je Nenner, nicht je Spieler (17.11.2026): nennerVon laeuft fuer jeden Spieler des Felds in jedem Rang, und gesamt.some() lief dabei
+       * jedes Mal ueber das ganze Archiv, wo der Nenner fehlt - quadratisch. Gemessen: ein kaltes Profil blockierte die Ereignisschleife 30 s
+       * ("perzentile" 30.594 ms, /api/stand 29,96 s); acht Profile zugleich liessen die Seite ab 13:45 eine halbe Stunde nicht mehr antworten.
+       */
+      const bekannteNenner = new Map<Nenner, boolean>();
+      const nennerBekannt = (n: Nenner) => {
+        let b = bekannteNenner.get(n);
+        if (b === undefined) { b = gesamt.some((s) => s[nennerFeld[n]] !== undefined); bekannteNenner.set(n, b); }
+        return b;
+      };
       const nennerVon = (s: typeof gesamt[number], nenner: Nenner | false) =>
         nenner === false || !nennerBekannt(nenner) ? s.matches : (s[nennerFeld[nenner]] ?? 0);
       /** Denselben Wert je Match - fuer den Spieler wie fuer das Feld. */
@@ -1311,28 +1404,6 @@ async function berechne(request: Request) {
         feldgroesse: feld.length,
       } : null;
 
-      /**
-       * Die Grand-Finals-Platzierungen aus der offenen Spielerliste.
-       *
-       * Sie fuehrt je Saison den erreichten Platz - null heisst, es gab keine
-       * Teilnahme. Daraus entsteht dieselbe Tafel, die das Vorbild unter
-       * "FNCS" zeigt.
-       */
-      // Fehlt die Kopie der Liste (Ablage gerade weg), bleibt die Tafel
-      // leer - das Profil selbst kommt trotzdem.
-      let szeneListe: Array<Record<string, string | number>> = [];
-      try {
-        szeneListe = JSON.parse(await fs.readFile(
-          path.join(DATEN_ORT, 'szene-quelle', 'spielerliste.json'), 'utf8')) as
-          Array<Record<string, string | number>>;
-      } catch { /* keine Kopie da */ }
-      const eintragQuelle = szeneListe.find((x) => x.ID === spieler);
-      const fncs = eintragQuelle ? {
-        titel: Number(eintragQuelle.FNCS_WINS ?? 0),
-        saisons: Object.entries(eintragQuelle)
-          .filter(([k]) => /^(CH\d|GLOBALS|ALL_STAR|GRAND_ROYALE|INVITATIONAL)/.test(k))
-          .map(([k, v]) => ({ saison: k.replace(/_/g, ' '), platz: Number(v) || 0 })),
-      } : null;
       /**
        * Die Tage, an denen er der Staerkste war.
        *
@@ -1395,6 +1466,44 @@ async function berechne(request: Request) {
         };
       };
 
+      /*
+       * Die FNCS-Tafel und die Erfolge (lib/profilTafeln) - immer ueber alle
+       * Zeiten, gleich welche Saison oben gewaehlt ist.
+       */
+      const [alleSzene, alleEpic, lanListen] = await Promise.all([
+        verlauf(spieler).catch(() => []),
+        epicVerlauf(spieler).catch(() => []),
+        lanEintraege().catch(() => []),
+      ]);
+      mark('verlaufAlle');
+      const profilZeilen: ProfilZeile[] = [
+        ...alleSzene.map((z) => ({ windowId: z.windowId, season: z.season, titel: z.event, datum: z.datum ?? null, platz: z.platz ?? null, mitspieler: z.mitspieler ?? [] })),
+        ...alleEpic.map((z) => ({ windowId: z.windowId, season: z.season, titel: z.titel, datum: z.datum ?? null, platz: z.platz ?? null, mitspieler: z.mitspieler ?? [] })),
+      ];
+      const lanFuerTafel = lanListen.map((e) => ({
+        kennung: e.kennung, name: e.name, season: e.season, fenster: e.fenster,
+        spieler: e.spieler.map((x) => ({ epicId: x.epicId, platz: x.platz })),
+      }));
+      const labelVon = (kennung: string) => mitLeerzeichen(saisonKurz(kennung));
+      // Jede Saison mit einem FNCS-Finale in unseren eigenen Spieltagen (Epics Bestenlisten).
+      const weitereFinals = [...new Set(verzeichnis
+        .filter((e) => fncsFinalTag(e.windowId))
+        .map((e) => e.season))];
+      const solosFinals = [...new Set(verzeichnis.filter((e) => fncsSoloFinalTag(e.windowId)).map((e) => e.season))];
+      const tafelRoh = fncsTafel({
+        quelle: [], zeilen: profilZeilen, lan: lanFuerTafel, spieler,
+        label: labelVon, solosFinals,
+        kennungVon: (l) => kennungZu.get(l.replace(/\s+/g, '').toUpperCase()),
+        weitereFinals,
+      });
+      /*
+       * FNCS-Titel und Grand-Finals-Platzierungen - nur aus unseren eigenen Daten (17.11.2026): die Tafel oben, gebaut aus Epics Bestenlisten
+       * der Grand Finals, die wir haben, und den LAN-Listen. Aeltere Finals ohne Epic-Bestenliste fehlen hier.
+       */
+      const fncs = tafelRoh.length ? {
+        titel: tafelRoh.filter((z) => z.platz === 1).length,
+        saisons: tafelRoh.filter((z) => z.platz > 0).map((z) => ({ saison: z.saison, platz: z.platz })),
+      } : null;
       const fncsSiegeRoh = fncs
         ? await Promise.all(fncs.saisons.filter((x) => x.platz === 1)
           .map(async (x) => ({ saison: x.saison, ...(await fncsDetail(x.saison)) })))
@@ -1423,42 +1532,7 @@ async function berechne(request: Request) {
         return { ...x, mitspieler: namen };
       }));
 
-      /*
-       * Die FNCS-Tafel und die Erfolge (lib/profilTafeln) - immer ueber alle
-       * Zeiten, gleich welche Saison oben gewaehlt ist.
-       */
-      const [alleSzene, alleEpic, lanListen] = await Promise.all([
-        verlauf(spieler).catch(() => []),
-        epicVerlauf(spieler).catch(() => []),
-        lanEintraege().catch(() => []),
-      ]);
-      mark('verlaufAlle');
-      const profilZeilen: ProfilZeile[] = [
-        ...alleSzene.map((z) => ({ windowId: z.windowId, season: z.season, titel: z.event, datum: z.datum ?? null, platz: z.platz ?? null, mitspieler: z.mitspieler ?? [] })),
-        ...alleEpic.map((z) => ({ windowId: z.windowId, season: z.season, titel: z.titel, datum: z.datum ?? null, platz: z.platz ?? null, mitspieler: z.mitspieler ?? [] })),
-      ];
-      const lanFuerTafel = lanListen.map((e) => ({
-        kennung: e.kennung, name: e.name, season: e.season, fenster: e.fenster,
-        spieler: e.spieler.map((x) => ({ epicId: x.epicId, platz: x.platz })),
-      }));
-      const labelVon = (kennung: string) => mitLeerzeichen(saisonKurz(kennung));
-      const letzteQuelle = Math.max(0, ...(fncs?.saisons ?? []).map((x) => {
-        const k = kennungZu.get(x.saison.replace(/\s+/g, '').toUpperCase());
-        return k ? Number(k.slice(1)) : 0;
-      }));
-      const weitereFinals = [...new Set(verzeichnis
-        .filter((e) => fncsFinalTag(e.windowId) && Number(e.season.slice(1)) > letzteQuelle)
-        .map((e) => e.season))];
-      const solosFinals = [...new Set(verzeichnis.filter((e) => fncsSoloFinalTag(e.windowId)).map((e) => e.season))];
-      const tafelRoh = fncsTafel({
-        quelle: fncs?.saisons ?? [], zeilen: profilZeilen, lan: lanFuerTafel, spieler,
-        label: labelVon, solosFinals,
-        kennungVon: (l) => kennungZu.get(l.replace(/\s+/g, '').toUpperCase()),
-        weitereFinals,
-        gleicherPlatz: (saison, platz) => szeneListe
-          .filter((x) => x.ID !== spieler && Number(x[saison.replace(/\s+/g, '_')]) === platz)
-          .map((x) => String(x.ID)),
-      });
+
       const erfolgeRoh = andereErfolge(profilZeilen, lanFuerTafel, spieler);
       const person = (id: string) => {
         const pr2 = profileFuerSiege.get(id);
@@ -1675,7 +1749,7 @@ async function berechne(request: Request) {
       const szeneNamen = await liesSzeneSpieler();
       const grundlage = eintrag ?? (epicZeilen.length ? {
         epicId: spieler,
-        name: szeneNamen.get(spieler)?.name ?? (await kreisKarte()).get(spieler)?.name ?? (await aktuelleNamen())[spieler] ?? spieler.slice(0, 8),
+        name: szeneNamen.get(spieler)?.name || (await kreisKarte()).get(spieler)?.name || (await aktuelleNamen())[spieler] || spieler.slice(0, 8),
         namen: [] as string[],
         regionen: [...new Set(epicZeilen.map((z) => z.region).filter(Boolean))],
         events: epicZeilen.length,
@@ -1814,26 +1888,47 @@ type ClutchZeileAus = { anzeige?: string; name?: string } & Record<string, unkno
 type ClutchAlle = { success?: boolean; error?: string; quelle?: string; saison?: string;
   clutch?: { zeilen?: ClutchZeileAus[] } & Record<string, unknown> };
 const clutchVorrat = new Map<string, { bis: number; wert: ClutchAlle }>();
+const clutchLaedt = new Map<string, Promise<ClutchAlle | null>>();
 
 async function clutchTeil(request: Request, modus: 'suche' | 'seite'): Promise<Response> {
   const url = new URL(request.url);
-  const alleUrl = new URL(url);
-  alleUrl.searchParams.delete('q');
-  alleUrl.searchParams.delete('ab');
+  /*
+   * Schluessel nur aus der Saison (17.11.2026): vorher war es die ganze Abfrage ohne q/ab - jeder Zusatz (?x=1) lud die ganze Liste neu,
+   * und gleichzeitige Anfragen luden sie je fuer sich. Jetzt eine Ladung je Saison zugleich, hoechstens drei Saisons im Vorrat.
+   */
+  const saison = url.searchParams.get('saison') ?? '';
+  const alleUrl = new URL('/api/szene-stats', url);
+  alleUrl.searchParams.set('ansicht', 'start');
+  if (saison) alleUrl.searchParams.set('saison', saison);
   alleUrl.searchParams.set('clutch', 'alle');
-  const key = alleUrl.search;
+  const key = saison || '-';
   const gemerkt = clutchVorrat.get(key);
   let wert: ClutchAlle | null = gemerkt && gemerkt.bis > Date.now() ? gemerkt.wert : null;
   if (!wert) {
-    try {
-      const r = await GET(new Request(alleUrl.toString(), { headers: request.headers }));
-      wert = await r.json() as ClutchAlle;
-    } catch {
-      wert = null;
+    let laden = clutchLaedt.get(key);
+    if (!laden) {
+      laden = (async () => {
+        let w: ClutchAlle | null;
+        try {
+          const r = await GET(new Request(alleUrl.toString(), { headers: request.headers }));
+          w = await r.json() as ClutchAlle;
+        } catch {
+          w = null;
+        }
+        if (w?.success && Array.isArray(w.clutch?.zeilen)) {
+          if (w.clutch!.zeilen!.length > CLUTCH_HOECHSTENS) {
+            w.clutch!.gesamt = typeof w.clutch!.gesamt === 'number' ? w.clutch!.gesamt : w.clutch!.zeilen!.length;
+            w.clutch!.zeilen = w.clutch!.zeilen!.slice(0, CLUTCH_HOECHSTENS);
+          }
+          clutchVorrat.delete(key);
+          clutchVorrat.set(key, { bis: Date.now() + 15 * 60_000, wert: w });
+          while (clutchVorrat.size > 3) clutchVorrat.delete(clutchVorrat.keys().next().value as string);
+        }
+        return w;
+      })().finally(() => { clutchLaedt.delete(key); });
+      clutchLaedt.set(key, laden);
     }
-    if (wert?.success && Array.isArray(wert.clutch?.zeilen)) {
-      clutchVorrat.set(key, { bis: Date.now() + 5 * 60_000, wert });
-    }
+    wert = await laden;
   }
   // Erwartbare Fehler: 200 mit "error" (der Lastverteiler macht aus 5xx eine Fehlerseite).
   if (!wert?.success || !Array.isArray(wert.clutch?.zeilen)) {
@@ -1869,17 +1964,23 @@ export async function GET(request: Request) {
    * (bis 600 KB je Foto). Listen und Karten bekommen hier die kleine Fassung; das Profil eines
    * Spielers ("spieler=") zeigt sein Foto gross und bleibt, wie es ist.
    */
-  if (antwort.ok && !new URL(request.url).searchParams.has('spieler')
-      && (antwort.headers.get('content-type') ?? '').includes('json')) {
-    const text = (await antwort.text()).replace(
+  if (antwort.ok && (antwort.headers.get('content-type') ?? '').includes('json')) {
+    const roh = await antwort.text();
+    // Gesperrte alte Fotos (17.11.2026, lib/fotoSperre.mjs) werden zu null - auch im Profil ("spieler="), das sonst unberuehrt bleibt.
+    const text = fotosImJsonSperren(new URL(request.url).searchParams.has('spieler') ? roh : roh.replace(
       /"(bild|img)":"\/spielerbilder\/([A-Za-z0-9._-]+)\.(?:jpe?g|png)"/gi,
       (_m, feld: string, name: string) => `"${feld}":"/spielerbilder-klein/${name}.webp"`)
       // ... und das Kennzeichen des Foto-Inhalts dazu, damit ein neu zugeschnittenes Foto nicht Stunden im Browser haengt (lib/spielerbildKlein).
       .replace(/"(bild|img|pfad|gross)":"(\/spielerbilder(?:-klein)?\/[^"?]+)"/g,
-        (_m, feld: string, url: string) => `"${feld}":"${standAnhaengen(url)}"`);
+        (_m, feld: string, url: string) => `"${feld}":"${standAnhaengen(url)}"`));
     const koepfe = new Headers(antwort.headers);
     koepfe.delete('content-length');
-    return zwischenspeichern(new NextResponse(text, { status: antwort.status, headers: koepfe }), 60);
+    /*
+     * Und die Fotos von jetzt (17.11.2026, lib/aktuelleFotos): die Listen ueber das ganze Archiv (Preisgeld 2026, Startansicht) rechnet nur der
+     * stuendliche Lauf - ein danach freigegebenes Foto (Vico, Pixie, SwizzY) stand bis dahin als null in der Antwort.
+     */
+    const aktuell = antwort.status === 200 ? await fotosImTextEinsetzen(text, new URL(request.url).searchParams.has('spieler')) : text;
+    return zwischenspeichern(new NextResponse(aktuell, { status: antwort.status, headers: koepfe }), 60);
   }
   return zwischenspeichern(antwort, 60);
 }

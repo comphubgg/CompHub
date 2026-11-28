@@ -1,20 +1,9 @@
-// Das gespiegelte Archiv der Einzelwerte - lesen und zusammenrechnen.
+// Die Statistik je Spieler - lesen und zusammenrechnen.
 //
-// Unter data/szene-stats/{REGION}/{SAISON}/ liegt je Spieltag eine Datei mit
-// den Werten jedes Teilnehmers (siehe scripts/szene-stats-holen.mjs). Diese
-// Datei macht daraus, was eine Oberflaeche braucht: die Summe ueber beliebig
-// viele Spieltage je Spieler.
-//
-// Zwei Dinge bleiben bewusst aussen vor:
-//
-//   * Das "Rating" der Quelle. Es steht in keiner der offenen Dateien, und
-//     die Zahl `damageRatio` darin ist nicht dasselbe: fuer shxrk stehen dort
-//     2,7763, waehrend ausgeteilt durch erlitten 1,8772 ergibt und die Seite
-//     selbst 2,35 anzeigt. Drei Zahlen, keine Formel - also keine Uebernahme.
-//   * Die Spielerfotos. Die sind lizenzierte Pressebilder ("Photo by Michal
-//     Konkol") und gehoeren dem Fotografen.
-//
-// Was hier gerechnet wird, laesst sich dagegen aus den Dateien nachrechnen.
+// Jeder Spieltag kommt aus unseren eigenen Daten (lib/szeneEigen): Teams, Platz, Matches und Eliminierungen aus Epics
+// Bestenliste (epic-spieltage), Schaden, Treffer, Zeit, Strecke und Bauteile aus unserer eigenen Replay-Auswertung
+// (clutch/, replays/). Diese Datei macht daraus, was eine Oberflaeche braucht: die Summe ueber beliebig viele Spieltage
+// je Spieler.
 
 import { kernname, ohneZierrat, lateinisch } from '@/lib/homoglyph';
 import { JAHR_SAISONS, jahrVonSaison } from './saisonJahre';
@@ -27,40 +16,22 @@ import { liesJson, schreibJson } from '@/lib/ablage';
 import { fertigeAntwort, ohneDateien } from '@/lib/antwortSpeicher';
 import { istGrossesTurnier as grossesTurnier, istFinaleTag } from '@/lib/turnierArt';
 import { gleichstandWerte, platzeMitGleichstand } from '@/lib/endstandGleichstand';
-import { verdienst, lanSummen, lanEintraege, lanUnvollstaendig } from '@/lib/preisgeld';
+import { verdienst, verdienstRegelDa, lanSummen, lanEintraege, lanUnvollstaendig } from '@/lib/preisgeld';
 import { liesVerdienstArchiv, archivEintraege, eintragJahr } from '@/lib/verdienstArchiv';
 import { teamElimsListe } from '@/lib/elimsArchiv';
 import { cupNameAusKennung, rundenName } from '@/lib/rundenName';
 import { DATEN_ORT } from './datenOrt';
+import { FREMD_GRENZE } from '@/lib/fremdquelleGrenze';
 import { eigenKandidat, eigeneSpieler, type EigeneSpielerZeile } from '@/lib/szeneEigen';
 
-const ABLAGE = path.join(DATEN_ORT, 'szene-stats');
+/** Das Verzeichnis der eigenen Spieltage (nur die Eckdaten, ohne Spielerwerte) - der Stundenlauf schreibt es, die Seite liest es. */
+const VERZEICHNIS_DATEI = 'antworten/statistik_tage.json';
 
 /**
  * Wie eine Saison heisst.
  *
- * Epic zaehlt seine Saisons durch - S36, S39, S41 -, die Szene spricht in
- * Kapiteln: "CH6 S3". Die Zuordnung ist abgelesen, nicht geraten.
- *
- * Fuer S30 bis S40 steht sie woertlich in den Daten: jede Spieltagsdatei
- * traegt im Feld "name" die Schreibweise der Szene, etwa
- * "CH6S3FNCSDivision1FinalsWeek1". Alle Dateien einer Saison nennen dasselbe
- * Kapitel - bei S39 sind das 158 uebereinstimmende Belege, bei S37 98, bei
- * S30 91; keine einzige Datei weicht ab.
- *
- * S41 und S42 tragen keinen solchen Namen mehr ("Escargo_Day1", "Reload
- * Elite Series 4 - Heat 3"). Fuer sie gelten zwei andere Belege:
- *
- *   * S41 -> CH7 S3 folgt aus der Vergleichsseite der Quelle: dort war CH7 S3
- *     gewaehlt, und die Ereignisliste dazu - Escargo Day1 bis Day4, Reload
- *     Elite Series 4, FNCS Major 2 - ist genau der Inhalt unseres
- *     S41-Ordners.
- *   * S42 ist die laufende Saison und heisst entsprechend CH7 S4.
- *
- * Die fortlaufende Zaehlung passt dazu: S39 -> CH7 S1 und S40 -> CH7 S2 sind
- * aus den Daten belegt, S41 und S42 schliessen daran an.
- *
- * S32, S35 und S38 fehlen - zu ihnen liefert die Quelle keine Dateien.
+ * Epic zaehlt seine Saisons durch - S36, S39, S41 -, gesprochen wird in
+ * Kapiteln: "CH6 S3". Die Zuordnung folgt Epics oeffentlichem Saisonkalender.
  */
 /*
  * Ausgeschrieben, nicht "CH7 S4": der Betreiber will "immer Chapter und
@@ -250,10 +221,18 @@ export interface SpielerSumme {
 const eigeneDateien = new Map<string, EigeneSpielerZeile[]>();
 let eigeneMerker: { liste: ArchivEintrag[]; bis: number } | null = null;
 
-async function eigeneEintraege(quelle: ArchivEintrag[]): Promise<ArchivEintrag[]> {
+/** Ein Aufbau zugleich (28.11.2026, wie liesEpicSpieltage): summen() und heimatRechnen() fragten im selben Promise.all und bauten beide. */
+let eigeneLaeuft: Promise<ArchivEintrag[]> | null = null;
+
+async function eigeneEintraege(): Promise<ArchivEintrag[]> {
   if (eigeneMerker && Date.now() < eigeneMerker.bis) return eigeneMerker.liste;
-  const imArchiv = new Set(quelle.map((e) => e.windowId));
-  const kandidaten = (await liesEpicSpieltage()).filter((t) => eigenKandidat(t, imArchiv));
+  if (eigeneLaeuft) return eigeneLaeuft;
+  eigeneLaeuft = eigeneEintraegeBauen().finally(() => { eigeneLaeuft = null; });
+  return eigeneLaeuft;
+}
+
+async function eigeneEintraegeBauen(): Promise<ArchivEintrag[]> {
+  const kandidaten = (await liesEpicSpieltage()).filter((t) => eigenKandidat(t));
   const liste: ArchivEintrag[] = [];
   const doppelt = new Set<string>();
   let i = 0;
@@ -275,6 +254,7 @@ async function eigeneEintraege(quelle: ArchivEintrag[]): Promise<ArchivEintrag[]
     }
   }));
   eigeneMerker = { liste, bis: Date.now() + 15 * 60_000 };
+  if (liste.length) await schreibJson(VERZEICHNIS_DATEI, liste).catch(() => undefined);
   return liste;
 }
 
@@ -293,17 +273,13 @@ export async function liesVerzeichnis(): Promise<ArchivEintrag[]> {
    * Fehler hier laesst die abgelegte Antwort unberuehrt.
    */
   let gelesen: ArchivEintrag[];
-  try {
-    gelesen = JSON.parse(
-      await fs.readFile(path.join(ABLAGE, 'index.json'), 'utf8')) as ArchivEintrag[];
-  } catch (e) {
-    throw new Error(`Verzeichnis der Szene nicht lesbar: ${(e as Error).message}`);
-  }
-  if (!Array.isArray(gelesen) || !gelesen.length) throw new Error('Verzeichnis der Szene ist leer');
-  // Dazu die eigenen Spieltage seit dem Ende der Quelle (Idee 26) - nur dort, wo die Epic-Spieltage liegen (Stundenlauf), nie auf dem Host der Seite.
   if (!ohneDateien()) {
-    try { gelesen = [...gelesen, ...await eigeneEintraege(gelesen)]; } catch { /* ohne eigene Tage bleibt die Quelle */ }
+    // Wo die Epic-Spieltage und Replays liegen (Stundenlauf): die eigenen Spieltage rechnen und ihr Verzeichnis ablegen.
+    gelesen = await eigeneEintraege();
+  } else {
+    gelesen = await liesJson<ArchivEintrag[]>(VERZEICHNIS_DATEI, []).catch(() => [] as ArchivEintrag[]);
   }
+  if (!Array.isArray(gelesen) || !gelesen.length) throw new Error('Verzeichnis der Spieltage ist leer');
   verzeichnis = gelesen;
   verzeichnisBis = Date.now() + 60_000;
   return verzeichnis;
@@ -342,32 +318,9 @@ async function liesDatei(e: ArchivEintrag): Promise<Datei | null> {
   if (gemerkt && Date.now() < gemerkt.bis) return gemerkt.daten;
 
   let daten: Datei | null = null;
-  if (e.eigen) {
+  {
     const p = eigeneDateien.get(e.windowId);
-    return p ? { ...e, players: p as unknown as RohSpieler[] } : null;
-  }
-  try {
-    daten = JSON.parse(await fs.readFile(
-      path.join(ABLAGE, e.region, e.season, e.datei), 'utf8')) as Datei;
-    if (!Array.isArray(daten.players)) daten = null;
-  } catch {
-    daten = null;
-  }
-  /*
-   * Solo-Spieltage: Eliminierungen aus Epics Bestenliste statt aus der Quelle (31.10.2026, FNCS Solos Finals EU: die Quelle fuehrte tjino mit 23,
-   * Epic und Osirion mit 27). Bei Solos ist das Team ein Konto, Epics Zahl gilt also je Spieler. Nur wo Epic den Tag fuehrt - sonst bleibt die Quelle.
-   */
-  if (daten) {
-    try {
-      const tag = await epicTag(e.windowId);
-      if (tag?.teams.length && tag.teams.every((t) => t.spieler.length === 1)) {
-        const elims = new Map(tag.teams.map((t) => [t.spieler[0].toLowerCase(), t.teamElims]));
-        daten = { ...daten, players: daten.players.map((p) => {
-          const v = elims.get((p.epicId ?? '').toLowerCase());
-          return typeof v === 'number' ? { ...p, eliminations: v } : p;
-        }) };
-      }
-    } catch { /* ohne Epic-Tag bleibt die Quelle */ }
+    daten = p ? { ...e, players: p as unknown as RohSpieler[] } : null;
   }
   /*
    * Nur Gelungenes merken.
@@ -759,6 +712,16 @@ async function tagesSumme(season: string, windowId: string, tage: number) {
   return karte;
 }
 
+/*
+ * Eine Karte merken - und Abgelaufenes dabei wegwerfen (28.11.2026). Vorher blieb jede je gebaute Karte bis zum Ende des Vorgangs
+ * im Speicher (die Frist galt nur fuers Lesen, geloescht wurde nie), ueber alle Saisons Millionen Eintraege.
+ */
+function platzMerken(schluessel: string, karte: Map<string, Platzierung> | null) {
+  const jetzt = Date.now();
+  for (const [k, v] of platzCache) if (v.bis <= jetzt) platzCache.delete(k);
+  platzCache.set(schluessel, { karte, bis: jetzt + HALTBAR });
+}
+
 async function platzKarte(season: string, windowId: string, nurDerTag = false): Promise<Map<string, Platzierung> | null> {
   const schluessel = `${season}|${windowId}${nurDerTag ? '|tag' : ''}`;
   const gemerkt = platzCache.get(schluessel);
@@ -768,7 +731,7 @@ async function platzKarte(season: string, windowId: string, nurDerTag = false): 
   if (letzterTag) {
     const gesamt = await tagesSumme(season, windowId, letzterTag);
     if (gesamt) {
-      platzCache.set(schluessel, { karte: gesamt, bis: Date.now() + HALTBAR });
+      platzMerken(schluessel, gesamt);
       return gesamt;
     }
   }
@@ -827,7 +790,7 @@ async function platzKarte(season: string, windowId: string, nurDerTag = false): 
       karte = null;
     }
   }
-  platzCache.set(schluessel, { karte, bis: Date.now() + HALTBAR });
+  platzMerken(schluessel, karte);
   return karte;
 }
 
@@ -895,7 +858,8 @@ async function akteLesen(epicId: string): Promise<Akte | null> {
   const jetzt = Date.now();
   const da = aktenMerker.get(epicId);
   if (da && da.bis > jetzt) return da.wert;
-  const wert = liesJson<Akte | null>(`${AKTEN}/${epicId}.json`, null);
+  // Akten von vor dem Umstieg auf eigene Daten gelten als nicht vorhanden (lib/fremdquelleGrenze).
+  const wert = liesJson<Akte | null>(`${AKTEN}/${epicId}.json`, null).then((a) => (a && (a.stand ?? 0) < FREMD_GRENZE ? null : a));
   aktenMerker.set(epicId, { bis: jetzt + 60_000, wert });
   // Fehlschlag nicht merken - beim naechsten Mal neu versuchen.
   wert.catch(() => aktenMerker.delete(epicId));
@@ -1109,10 +1073,13 @@ export async function aktenSchreiben(teil?: { k: number; n: number }): Promise<{
    */
   const bekannt = await bekannteKonten();
   const imArchiv = new Set(verzeichnis.map((e) => e.windowId));
-  for (const tag of await liesEpicSpieltage()) {
+  const epicTage = await liesEpicSpieltage();
+  const kopien = kopierteFenster(epicTage);
+  for (const tag of epicTage) {
     if (imArchiv.has(tag.windowId)) continue;
     let vs: AktenVorstufe | null = null;
     let replays: Map<string, [number, number]> | null = null;
+    const solo = soloElimsGelten(tag, kopien);
     for (const team of tag.teams) {
       for (const id of team.spieler) {
         if (!inSchale(id)) continue;
@@ -1123,7 +1090,8 @@ export async function aktenSchreiben(teil?: { k: number; n: number }): Promise<{
         vs ??= await aktenVorstufe(tag);
         replays ??= new Map(vs.replay.map(([k, e, kn]) => [k, [e, kn]]));
         const r = replays.get(id);
-        const w = r ? { elims: r[0], knocks: r[1] } : undefined;
+        // Solo: Epics Elims sind die des Spielers, genau - sie gehen dem Replay vor (siehe soloElimsGelten). Teams: das Replay je Spieler.
+        const w = solo ? { elims: team.teamElims, knocks: r?.[1] ?? 0 } : r ? { elims: r[0], knocks: r[1] } : undefined;
         // Schaden und Clutch aus den vollen Replays, wo der Tag gelesen ist
         // (.github/workflows/clutch-rechnen.yml) - gezaehlt, nicht von Epic.
         const s = vs.schaden[id];
@@ -1136,6 +1104,7 @@ export async function aktenSchreiben(teil?: { k: number; n: number }): Promise<{
           mitspieler: team.spieler.filter((x) => x !== id),
           nurEpic: true,
           ...(w ? { replayElims: w.elims, replayKnocks: w.knocks } : {}),
+          ...(solo ? { elimsVonEpic: true as const } : {}),
           ...(sch ? { replaySchaden: sch } : {}),
           ...(typeof cl === 'number' ? { replayClutch: cl } : {}),
         });
@@ -1554,7 +1523,7 @@ export async function startseite(saison?: string, wieViele = 25, jeTag = 3) {
        * ohne die Antwort aufzublaehen.
        */
       .slice(0, LISTEN_LAENGE),
-  }));
+  })).filter((l) => l.feld === 'elims' || l.plaetze.length > 0); // Keine leere Kachel: was unsere Daten nicht fuehren (Material, Schuesse ...), faellt weg.
 
   /*
    * Die Eliminierungen ueber alle ausgewerteten Spieltage - je Spieler.
@@ -1657,7 +1626,7 @@ export async function startseite(saison?: string, wieViele = 25, jeTag = 3) {
 
   type Nachweis = {
     name: string; region: string; datum: number | null;
-    quelle: 'eigene' | 'szene'; ausgewertet: number | null; gesamt: number | null;
+    quelle: 'eigene' | 'statistik'; ausgewertet: number | null; gesamt: number | null;
   };
   const nachweis: Nachweis[] = eigene.map((t) => ({
     name: t.titel, region: t.region, datum: t.datum,
@@ -1694,7 +1663,7 @@ export async function startseite(saison?: string, wieViele = 25, jeTag = 3) {
     if (lan) lanFenster.add(e.windowId);
     nachweis.push({
       name: e.name, region: lan ? 'LAN' : e.region, datum: e.datum ?? null,
-      quelle: 'szene', ausgewertet: e.matches, gesamt: null,
+      quelle: 'statistik', ausgewertet: e.matches, gesamt: null,
     });
   }
 
@@ -1711,7 +1680,7 @@ export async function startseite(saison?: string, wieViele = 25, jeTag = 3) {
       // Die LAN ("*") ist keine eigene Region - sie zaehlt mit, steckt aber in der Heimat.
       const ohneLan = regionen.filter(([r]) => r !== '*');
       /*
-       * Die Summe ueber ALLE Regionen und die LAN - so zaehlt eucompetitive.
+       * Die Summe ueber ALLE Regionen und die LAN - so zaehlt man es ueblicherweise.
        *
        * Der Betreiber (1.10.2026) zeigte deren Liste ("Most Eliminations, CH7
        * S4, All Regions") als das, "wie die Liste eigentlich aussehen sollte":
@@ -1776,7 +1745,7 @@ export async function startseite(saison?: string, wieViele = 25, jeTag = 3) {
    * In allen Listen dieselbe Region im Kopf der Zeile: die, in der der
    * Spieler diese Saison am meisten gespielt hat. Vorher kam sie aus dem
    * ganzen Archiv - bei Veno "EU", obwohl er diese Saison NAC spielt und
-   * eucompetitive ihn als NAC fuehrt. (Hat jemand sein Land von Hand
+   * eine andere Liste ihn als NAC fuehrt. (Hat jemand sein Land von Hand
    * eingetragen, aendert das nichts: hier geht es nur um die Region des
    * Wettbewerbs.)
    */
@@ -1830,10 +1799,234 @@ export async function startseite(saison?: string, wieViele = 25, jeTag = 3) {
  * vor Juli 2026 auf demselben Spiegelungstag. Ein Kalenderjahr laesst sich
  * daraus nicht schneiden. Gezaehlt wird deshalb nach Saisons: ein Kapitel
  * beginnt Ende November oder Anfang Dezember des Vorjahres und laeuft bis
- * in den November - das Jahr 2026 sind Chapter 7 Season 1 bis 4. Die Seite
+ * in den November - das Jahr 2026 sind Chapter 7 Season 1 bis 4 und S43 (Treasure Hunters). Die Seite
  * sagt das dazu.
  */
 export { JAHR_SAISONS, jahrVonSaison };
+
+/** Ein Spieltag, der in der Preisgeldrechnung vorkam - Kopfangaben fuer den Turnierverlauf (scripts/spieler-verlauf.mjs). */
+export interface GeldFenster {
+  w: string; e: string; t: string; r: string; s: string;
+  /** Tag (ms) - aus Epics Spieltagen, sonst dem Cup-Archiv; null, wo keiner gesichert ist. */
+  d: number | null;
+  /** Teams in der Liste (0 = unbekannt: Verdienst-Akte, LAN). */
+  n: number;
+  q: 'tag' | 'akte' | 'lan';
+}
+/** [Fenster, Betrag je Person, Platz, Punkte, Mitspieler] - Platz und Punkte wie gewertet (bei Finals ueber mehrere Tage der Endstand). */
+export type GeldPosten = [string, number, number | null, number | null, string[]];
+
+/** Die Spieltage unter data/platzierungen - mit Event, Region und Namen aus der Datei selbst (zehn Minuten gemerkt). */
+let platzFensterMerker: { liste: Array<{ season: string; windowId: string; eventId: string; region: string; name: string }>; bis: number } | null = null;
+async function platzFenster() {
+  if (platzFensterMerker && Date.now() < platzFensterMerker.bis) return platzFensterMerker.liste;
+  const liste: Array<{ season: string; windowId: string; eventId: string; region: string; name: string }> = [];
+  let saisonOrdner: string[] = [];
+  try { saisonOrdner = await fs.readdir(PLATZ_ABLAGE); } catch { /* der Ordner muss nicht existieren */ }
+  for (const season of saisonOrdner) {
+    if (!/^S\d+$/.test(season)) continue;
+    let dateien: string[] = [];
+    try { dateien = await fs.readdir(path.join(PLATZ_ABLAGE, season)); } catch { continue; }
+    for (const datei of dateien) {
+      if (!datei.endsWith('.json') || datei.startsWith('_')) continue;
+      const windowId = datei.slice(0, -5);
+      let kopf: { eventId?: string; region?: string; name?: string; season?: string } = {};
+      try { kopf = JSON.parse(await fs.readFile(path.join(PLATZ_ABLAGE, season, datei), 'utf8')); } catch { continue; }
+      liste.push({
+        season: kopf.season || season, windowId, eventId: kopf.eventId ?? '',
+        region: kopf.region ?? (/_(EU|NAC|NAW|BR|ASIA|ME|OCE)(?:_|$)/.exec(windowId)?.[1] ?? ''),
+        name: kopf.name || cupNameAusKennung(windowId) || windowId,
+      });
+    }
+  }
+  platzFensterMerker = { liste, bis: Date.now() + 10 * 60_000 };
+  return liste;
+}
+
+/** Alle Saisons, die "alle Zeit" beim Preisgeld umfasst: jedes Jahr, das Verzeichnis und jede Saison der Epic-Spieltage (ohne den Ordner "LAN"). */
+async function alleGeldSaisons(verzeichnisSaisons: string[]): Promise<string[]> {
+  const epic = ohneDateien() ? [] : (await liesEpicSpieltage()).map((t) => t.season);
+  return [...new Set([...verzeichnisSaisons, ...Object.values(JAHR_SAISONS).flat(), ...epic.filter((s) => /^S\d+$/.test(s))])].sort();
+}
+
+/**
+ * Das Preisgeld je Konto fuer einen Zeitraum - die eine Rechnung hinter "Most earnings" (jahresListen) und hinter dem Preisgeld im
+ * Turnierverlauf des Profils (verdienstPostenAlle).
+ *
+ *   1. Die Spieltage des Verzeichnisses (Finals, Platzierungen aus Epics Bestenliste) und die uebrigen Epic-Spieltage: Platz und Punkte
+ *      (bei Finals ueber mehrere Tage der Endstand, platzKarte) mit Epics Auszahlungstabelle (lib/preisgeld). Ein Fenster zaehlt einmal.
+ *   2. Die Verdienst-Akte fuer Fenster, die oben nicht vorkamen (2019 bis 2024, Epics alte Bestenlisten).
+ *   3. Die LANs aus der gepflegten Datei (veroeffentlichte Preislisten), nur ganz zugeordnete.
+ *
+ * Mit `posten` kommt zu jedem Konto jeder Posten mit Fenster, Platz und Punkten - auch unbezahlte Plaetze kleiner Finallisten (hoechstens 500
+ * Konten), damit Grand Finals ohne Geld im Verlauf nicht fehlen. Die Summe der Posten ist genau der Betrag der Liste.
+ */
+async function geldRechnen(o: {
+  jahr: number; saisons: string[]; alleSaisons: string[]; region?: string; eintraege: ArchivEintrag[];
+  /** Nur fuer die LANs mit gewaehlter Region: steht das Konto in dieser Region? */
+  inRegion?: (id: string) => boolean;
+  posten?: boolean;
+}) {
+  const { jahr, saisons, alleSaisons, region, eintraege } = o;
+  const imArchiv = new Set(eintraege.map((e) => e.windowId));
+  const epicTage = await liesEpicSpieltage();
+  const weitere = epicTage
+    .filter((t) => !imArchiv.has(t.windowId) && saisons.includes(t.season)
+      && (!region || t.region === region))
+    .map((t) => ({ season: t.season, windowId: t.windowId, eventId: t.eventId,
+      region: t.region, name: t.titel }));
+  /*
+   * Dazu die Spieltage, deren Platzierungen aus Epics Bestenliste vorliegen (data/platzierungen, scripts/platzierungen-holen.mjs), die aber weder
+   * im Verzeichnis noch unter den Epic-Spieltagen stehen: die Grand Finals der Majors, die Solo Series, die Global Championship. Bis zum
+   * 17.11.2026 fuehrte sie das Verzeichnis; seit es nur noch die eigenen Spieltage kennt, fehlten sie hier ganz - und mit ihnen das groesste
+   * Preisgeld jedes Jahres (Vico, Major 2 2026 EU).
+   */
+  const schon = new Set([...imArchiv, ...weitere.map((t) => t.windowId)]);
+  for (const t of await platzFenster()) {
+    if (schon.has(t.windowId) || !saisons.includes(t.season) || (region && t.region !== region)) continue;
+    schon.add(t.windowId);
+    weitere.push(t);
+  }
+  const geld = new Map<string, number>();
+  const posten = new Map<string, GeldPosten[]>();
+  const fenster = new Map<string, GeldFenster>();
+  const merke = (id: string, p: GeldPosten) => { if (o.posten) (posten.get(id) ?? posten.set(id, []).get(id)!).push(p); };
+  let datumVon: Map<string, number> | null = null;
+  let cupTag: Map<string, number> | null = null;
+  if (o.posten) {
+    datumVon = new Map(epicTage.filter((t) => t.datum).map((t) => [t.windowId, t.datum as number]));
+    // Der Tag eines Grand Finals: aus Epics Bestenliste der Endspiele (data/fncs-endspiele.json, scripts/fncs-endspiele-holen.mjs).
+    const endspiele = await liesJson<{ endspiele?: Array<{ fenster?: string[]; datum?: number }> } | null>('fncs-endspiele.json', null).catch(() => null);
+    for (const e of endspiele?.endspiele ?? []) {
+      for (const w of e.fenster ?? []) if (typeof e.datum === 'number' && !datumVon.has(w)) datumVon.set(w, e.datum);
+    }
+    cupTag = new Map();
+    for (const f of await liesJson<Array<{ windowId?: string; begin?: number }>>('cup-archiv.json', []).catch(() => [])) {
+      if (f.windowId && typeof f.begin === 'number') cupTag.set(f.windowId, f.begin);
+    }
+  }
+  let mitRegel = 0;
+  for (const e of [...eintraege, ...weitere]) {
+    /*
+     * Erst nachsehen, ob der Spieltag ueberhaupt eine Preisgeldregel hat, dann die Platzkarte bauen (28.11.2026).
+     *
+     * Vorher wurde fuer jeden Spieltag die volle Karte gebaut und gemerkt - je Konto ein Eintrag mit eigener Mitspielerliste, bei
+     * einem Trio-Cash-Cup 30.000 - und erst am ersten Eintrag gemerkt, dass es keine Regel gibt. Gemessen an den Epic-Spieltagen
+     * vom 28.11.: S43 allein 2,8 Millionen Eintraege, 0,8 GB, S42 8 Millionen, 2,2 GB; "alle Zeit" ueber alle 3.326 Spieltage. Seit dem
+     * Nachholen alter Spieltage (18. bis 21.11.) lief der Server des Vorrechnens damit (und mit dem Aufwaermen, instrumentation-node.ts)
+     * in "heap out of memory" - die Liste von S43 blieb beim 19.11. stehen (ohne FNCS Solos Reload Final, Trios Cash Cup #3,
+     * Performance Evaluation Cup #4). Ohne Regel gibt verdienst() fuer jeden Platz null (verdienstRegelDa prueft dieselben Quellen),
+     * das Ergebnis bleibt also dasselbe.
+     */
+    if (!(await verdienstRegelDa({ windowId: e.windowId, eventId: e.eventId, region: e.region, name: e.name }))) continue;
+    const karte = await platzKarte(e.season, e.windowId);
+    if (!karte) continue;
+    let dieserTag = false;
+    const klein = karte.size <= 500;
+    for (const [id, p] of karte) {
+      const v = await verdienst({
+        windowId: e.windowId, eventId: e.eventId, region: e.region, name: e.name,
+        platz: p.platz, punkte: p.punkte,
+      });
+      if (!v) break; // keine Regel fuer diesen Spieltag - alle Konten gleich
+      dieserTag = true;
+      geld.set(id, (geld.get(id) ?? 0) + v.betrag);
+      if (v.betrag > 0 || klein) merke(id, [e.windowId, v.betrag, p.platz, p.punkte, p.mitspieler]);
+    }
+    if (dieserTag) mitRegel += 1;
+    if (dieserTag && o.posten) {
+      fenster.set(e.windowId, {
+        w: e.windowId, e: e.eventId ?? '', t: e.name ?? '', r: e.region ?? '', s: e.season,
+        d: datumVon!.get(e.windowId) ?? cupTag!.get(e.windowId) ?? ('datum' in e && typeof e.datum === 'number' ? e.datum : null),
+        n: new Set([...karte.values()].map((x) => x.platz)).size, q: 'tag',
+      });
+    }
+  }
+  /*
+   * Dazu die Verdienst-Akte: alle Jahre, die das Archiv der Szene nicht
+   * kennt (2019 bis 2023), und fuer 2024 die Spieltage vor Chapter 5
+   * Season 3. Bei "alle Zeit" (jahr 0) zaehlt die ganze Akte - sonst fehlte
+   * dort alles vor Chapter 5 Season 3, und der Betreiber sah Malibuca mit 340
+   * statt 1.070 Tausend. Ein Jahr sind seine Saisons (JAHR_SAISONS), auch
+   * hier - nicht das Kalenderjahr. Eine gewaehlte Saison nimmt genau ihre Fenster.
+   */
+  const archiv = await liesVerdienstArchiv();
+  // Ohne die Akte keine Jahresliste - sie waere falsch und laege dann als fertige Antwort am Release (siehe aktenSchreiben).
+  if (!Object.keys(archiv.konten).length) throw new Error('Verdienst-Akte fehlt - keine Jahresliste.');
+  const liveFenster = new Set([...eintraege, ...weitere].map((e) => e.windowId));
+  // Welche Spieltage der Akte hier zaehlen - fuer "N von M Spieltagen mit Tabelle".
+  const aktenFenster = new Set<string>();
+  for (const [id, liste] of Object.entries(archiv.konten)) {
+    for (const e of liste) {
+      if (liveFenster.has(e[0])) continue;
+      if (region && e[1] !== region) continue;
+      const saisonDesFensters = saisonVonFenster(e[0], e[2]);
+      if (saisons.length === 1 && alleSaisons.length > 1) {
+        if (saisonDesFensters !== saisons[0]) continue;
+      } else if (jahr > 0) {
+        const jahrDesFensters = jahrVonSaison(saisonDesFensters) || eintragJahr(e);
+        if (jahrDesFensters !== jahr) continue;
+      }
+      geld.set(id, (geld.get(id) ?? 0) + e[5]);
+      aktenFenster.add(e[0]);
+      merke(id, [e[0], e[5], e[3] ?? null, e[4] ?? null, e[6] ?? []]);
+      if (o.posten && !fenster.has(e[0])) {
+        fenster.set(e[0], {
+          w: e[0], e: '', t: cupNameAusKennung(e[0]) || '', r: e[1] ?? '', s: saisonDesFensters,
+          d: Date.parse(e[2]) || null, n: 0, q: 'akte',
+        });
+      }
+    }
+  }
+  mitRegel += aktenFenster.size;
+  // Dazu die LAN-Events - je Konto, aus der gepflegten Datei (nur ganz zugeordnete, wie lanSummen).
+  const lans = await lanSummen(saisons);
+  for (const [id, betrag] of lans) {
+    if (region && o.inRegion && !o.inRegion(id)) continue;
+    geld.set(id, (geld.get(id) ?? 0) + betrag);
+  }
+  if (o.posten) {
+    for (const e of await lanEintraege()) {
+      if (!saisons.includes(e.season) || e.offen?.length) continue;
+      for (const s of e.spieler) {
+        if (region && o.inRegion && !o.inRegion(s.epicId)) continue;
+        merke(s.epicId, [e.fenster, s.betrag, s.platz ?? null, null, e.spieler.filter((x) => x.platz === s.platz && x.epicId !== s.epicId).map((x) => x.epicId)]);
+      }
+      if (!fenster.has(e.fenster) || fenster.get(e.fenster)!.q !== 'tag') {
+        fenster.set(e.fenster, {
+          w: e.fenster, e: '', t: e.name, r: 'LAN', s: e.season,
+          d: cupTag!.get(e.fenster) ?? datumVon!.get(e.fenster) ?? (e.datum ? Date.parse(e.datum) : null),
+          n: new Set(e.spieler.map((x) => x.platz)).size, q: 'lan',
+        });
+      }
+    }
+  }
+  const lanTage = lans.size ? eintraege.filter((e) =>
+    ['Escargo_Day4', 'Bratwurst_Finals_Day3', 'Dinosauron_Day2', 'BambiRaptor_Day2'].includes(e.windowId)).length : 0;
+  mitRegel += lanTage;
+  return { geld, posten, fenster, mitRegel, nurAkte: aktenFenster.size, weitere: weitere.length };
+}
+
+/**
+ * Das Preisgeld aller Zeiten je Konto, Posten fuer Posten - fuer den Turnierverlauf im Profil (scripts/spieler-verlauf.mjs liest die
+ * vorgerechnete Antwort "ansicht=verdienst-posten" vom Release). Dieselbe Rechnung wie "Most earnings" aller Zeiten (jahresListen(0)):
+ * die Summe der Posten eines Kontos ist genau sein Betrag dort.
+ */
+export async function verdienstPostenAlle() {
+  const verzeichnis = await liesVerzeichnis();
+  const alleSaisons = [...new Set(verzeichnis.map((e) => e.season))].sort();
+  const saisons = await alleGeldSaisons(alleSaisons);
+  const r = await geldRechnen({ jahr: 0, saisons, alleSaisons, eintraege: verzeichnis, posten: true });
+  const liste = [...r.fenster.values()];
+  const nr = new Map(liste.map((f, i) => [f.w, i]));
+  const konten: Record<string, Array<[number, number, number | null, number | null, string[]]>> = {};
+  for (const [id, l] of r.posten) {
+    konten[id] = l.filter((p) => nr.has(p[0])).map((p) => [nr.get(p[0])!, p[1], p[2], p[3], p[4]]);
+  }
+  const summen: Record<string, number> = {};
+  for (const [id, b] of r.geld) if (b > 0) summen[id] = b;
+  return { erstellt: new Date().toISOString(), fenster: liste, konten, summen };
+}
 
 export async function jahresListen(jahr: number, region?: string, nurSaison?: string,
   /**
@@ -1867,78 +2060,25 @@ export async function jahresListen(jahr: number, region?: string, nurSaison?: st
    * sollst wirklich herausfinden, von wo welche Earnings kommen." Ein
    * Fenster zaehlt einmal, auch wenn es in beiden Ablagen liegt.
    */
-  const imArchiv = new Set(eintraege.map((e) => e.windowId));
-  const weitere = (await liesEpicSpieltage())
-    .filter((t) => !imArchiv.has(t.windowId) && saisons.includes(t.season)
-      && (!region || t.region === region))
-    .map((t) => ({ season: t.season, windowId: t.windowId, eventId: t.eventId,
-      region: t.region, name: t.titel }));
-  const geld = new Map<string, number>();
-  let mitRegel = 0;
-  // Spieltage, die nur in der Verdienst-Akte stehen - sie gehoeren in die Zahl der Spieltage, sonst steht "650 von 545" da.
-  let nurAkte = 0;
-  for (const e of [...eintraege, ...weitere]) {
-    const karte = await platzKarte(e.season, e.windowId);
-    if (!karte) continue;
-    let dieserTag = false;
-    for (const [id, p] of karte) {
-      const v = await verdienst({
-        windowId: e.windowId, eventId: e.eventId, region: e.region, name: e.name,
-        platz: p.platz, punkte: p.punkte,
-      });
-      if (!v) break; // keine Regel fuer diesen Spieltag - alle Konten gleich
-      dieserTag = true;
-      geld.set(id, (geld.get(id) ?? 0) + v.betrag);
-    }
-    if (dieserTag) mitRegel += 1;
-  }
   /*
-   * Dazu die Verdienst-Akte: alle Jahre, die das Archiv der Szene nicht
-   * kennt (2019 bis 2023), und fuer 2024 die Spieltage vor Chapter 5
-   * Season 3. Nach Kalenderjahr, weil diese Eintraege ein Datum haben.
+   * Die Rechnung selbst steht in geldRechnen - dieselbe fuer diese Liste und fuer die Posten je Konto, aus denen der Turnierverlauf im Profil sein
+   * Preisgeld nimmt (verdienstPostenAlle). So koennen Profil und "Most earnings" nicht mehr auseinanderlaufen (Betreiber, 17.11.2026: Vico im Profil
+   * 167.105 Dollar gesamt, in der Liste 365.025 allein fuer 2026).
+   *
+   * "Alle Zeit" rechnet ueber jede Saison, die irgendein Jahr kennt, und jede Saison der Epic-Spieltage - nicht nur die Saisons des Verzeichnisses.
+   * Vorher fehlten dort die Epic-Spieltage der Saisons ohne eigene Finals (S28, S29, S32, S35, S38, S43), die in ihrem Jahr sehr wohl zaehlten:
+   * ein Jahr konnte mehr zeigen als alle Zeit.
    */
-  // Bei "alle Zeit" (jahr 0) zaehlt die ganze Akte - sonst fehlte dort
-  // alles vor Chapter 5 Season 3, und der Betreiber sah Malibuca mit 340
-  // statt 1.070 Tausend. Ein Jahr sind seine Saisons (JAHR_SAISONS), auch
-  // hier - nicht das Kalenderjahr, sonst zaehlte der Dezember eines
-  // Kapitelanfangs anders als die Saisonwahl darunter. Eine gewaehlte
-  // Saison nimmt genau ihre Fenster.
-  {
-    const archiv = await liesVerdienstArchiv();
-    // Ohne die Akte keine Jahresliste - sie waere falsch und laege dann als
-    // fertige Antwort am Release (siehe aktenSchreiben).
-    if (!Object.keys(archiv.konten).length) throw new Error('Verdienst-Akte fehlt - keine Jahresliste.');
-    const liveFenster = new Set([...eintraege, ...weitere].map((e) => e.windowId));
-    // Welche Spieltage der Akte hier zaehlen - fuer "N von M Spieltagen mit
-    // Tabelle"; vorher stand bei 2020 "0 von 0", obwohl das Preisgeld da war.
-    const aktenFenster = new Set<string>();
-    for (const [id, liste] of Object.entries(archiv.konten)) {
-      for (const e of liste) {
-        if (liveFenster.has(e[0])) continue;
-        if (region && e[1] !== region) continue;
-        const saisonDesFensters = saisonVonFenster(e[0], e[2]);
-        if (saisons.length === 1 && alleSaisons.length > 1) {
-          if (saisonDesFensters !== saisons[0]) continue;
-        } else if (jahr > 0) {
-          const jahrDesFensters = jahrVonSaison(saisonDesFensters) || eintragJahr(e);
-          if (jahrDesFensters !== jahr) continue;
-        }
-        geld.set(id, (geld.get(id) ?? 0) + e[5]);
-        aktenFenster.add(e[0]);
-      }
-    }
-    mitRegel += aktenFenster.size;
-    nurAkte = aktenFenster.size;
-  }
-  // Dazu die LAN-Events - je Konto, aus der gepflegten Datei.
-  let lanTage = 0;
-  for (const [id, betrag] of await lanSummen(saisons)) {
-    if (region && (feld.find((s) => s.epicId === id)?.regionen ?? []).indexOf(region) === -1) continue;
-    geld.set(id, (geld.get(id) ?? 0) + betrag);
-  }
-  lanTage = (await lanSummen(saisons)).size ? eintraege.filter((e) =>
-    ['Escargo_Day4', 'Bratwurst_Finals_Day3', 'Dinosauron_Day2', 'BambiRaptor_Day2'].includes(e.windowId)).length : 0;
-  mitRegel += lanTage;
+  const geldSaisons = jahr === 0 ? await alleGeldSaisons(alleSaisons) : saisons;
+  const geldEintraege = jahr === 0 ? (await liesVerzeichnis()).filter((e) => !region || e.region === region) : eintraege;
+  const regionVon = new Map(feld.map((s) => [s.epicId, s.regionen ?? []]));
+  const gerechnet = await geldRechnen({
+    jahr, saisons: geldSaisons, alleSaisons, region, eintraege: geldEintraege,
+    inRegion: (id) => (regionVon.get(id) ?? []).includes(region ?? ''),
+  });
+  const { geld, nurAkte } = gerechnet;
+  const weitereZahl = gerechnet.weitere;
+  const mitRegel = gerechnet.mitRegel;
 
   /*
    * Mindestzahl Matches fuer die Quotenliste: ein Zehntel der Matches des aktivsten Spielers, wenigstens 10. Vorher fest 10 - fuer
@@ -1954,7 +2094,7 @@ export async function jahresListen(jahr: number, region?: string, nurSaison?: st
       .filter((s) => Number(s[k.feld]) > 0 && (k.feld === 'quote' ? s.matches >= quoteMindest : true))
       .sort((a, b) => Number(b[k.feld]) - Number(a[k.feld]))
       .slice(0, LISTEN_LAENGE),
-  }));
+  })).filter((l) => l.feld === 'elims' || l.plaetze.length > 0);
   const namen = new Map(feld.map((s) => [s.epicId, s]));
 
   /*
@@ -2023,7 +2163,7 @@ export async function jahresListen(jahr: number, region?: string, nurSaison?: st
     /** Wie viele der Spieltage ueberhaupt eine Preisgeldregel haben. */
     spieltageMitRegel: mitRegel,
     /** LANs dieses Zeitraums, deren Preisliste noch nicht ganz Konten zugeordnet ist - sie zaehlen hier nicht (lib/preisgeld, lanSummen). */
-    lanOhneZuordnung: await lanUnvollstaendig(saisons),
+    lanOhneZuordnung: await lanUnvollstaendig(jahr === 0 ? await alleGeldSaisons(alleSaisons) : saisons),
   };
   /*
    * Je Platz die Team-Eliminierungen, dazu Matches und Spieltage aus
@@ -2054,7 +2194,7 @@ export async function jahresListen(jahr: number, region?: string, nurSaison?: st
     // Zahl ist die ehrliche Zahl der Spieltage, wo das Archiv leer ist (2020:
     // "0 Spieltage" neben 937 gezaehlten).
     jahr, region: region ?? null,
-    spieltage: Math.max(eintraege.length + weitere.length + nurAkte, teamElims.spieltage, mitRegel), saisons,
+    spieltage: Math.max(geldEintraege.length + weitereZahl + nurAkte, teamElims.spieltage, mitRegel), saisons,
     saison: saisons.length === 1 && alleSaisons.length > 1 ? saisons[0] : null,
     saisonenDesJahres: alleSaisons.map((k) => ({ kennung: k, name: saisonName(k) })),
     listen: [verdienstListe, teamElimsListeFertig, ...listen],
@@ -2092,72 +2232,22 @@ export interface VerdienstPosten {
  * hier jeder Betrag seinen Tag behaelt.
  */
 export async function verdienstPosten(jahr: number, ids: Set<string>): Promise<Record<string, VerdienstPosten[]>> {
-  const saisons = JAHR_SAISONS[jahr] ?? [];
-  const raus: Record<string, VerdienstPosten[]> = {};
-  const dazu = (id: string, p: VerdienstPosten) => { if (p.betrag > 0) (raus[id] ??= []).push(p); };
-
-  const eintraege = (await liesVerzeichnis()).filter((e) => saisons.includes(e.season));
-  const imArchiv = new Set(eintraege.map((e) => e.windowId));
-  const epicTage = await liesEpicSpieltage();
-  const datumVon = new Map(epicTage.map((t) => [t.windowId, t.datum]));
-  const weitere = epicTage
-    .filter((t) => !imArchiv.has(t.windowId) && saisons.includes(t.season))
-    .map((t) => ({ season: t.season, windowId: t.windowId, eventId: t.eventId,
-      region: t.region, name: t.titel, datum: t.datum ?? null }));
   /*
-   * Der Tag eines Archiv-Finales: aus Epics Spieltagen oder dem Cup-Archiv.
-   * Nie das Datum der Archivdatei selbst - das ist der Tag, an dem sie
-   * erzeugt wurde (bei vielen Finals aus Chapter 7 Season 1 und 2 der
-   * 12.7.2026). So zaehlten Preisgelder von vor dem Beitritt fuer die Org
-   * (26.9.2026: All Gamers 466.000 statt rund 270.000). Ohne gesicherten Tag
-   * bleibt er leer - dann zaehlt der Posten nur, wo kein Beitritt bekannt ist.
+   * Seit 17.11.2026 aus geldRechnen - genau die Posten, die "Most earnings" dieses Jahres zaehlt (vorher eine eigene Kopie der Rechnung,
+   * die nach dem Wegfall des alten Verzeichnisses die Grand Finals ebenso verlor und LANs mit offener Zuordnung mitzaehlte).
    */
-  const cupTag = new Map<string, number>();
-  for (const f of await liesJson<Array<{ windowId?: string; begin?: number }>>('cup-archiv.json', [])) {
-    if (f.windowId && typeof f.begin === 'number') cupTag.set(f.windowId, f.begin);
-  }
-  const alle = [
-    ...eintraege.map((e) => ({ season: e.season, windowId: e.windowId, eventId: e.eventId,
-      region: e.region, name: e.name, datum: datumVon.get(e.windowId) ?? cupTag.get(e.windowId) ?? null })),
-    ...weitere,
-  ];
-  for (const e of alle) {
-    const karte = await platzKarte(e.season, e.windowId);
-    if (!karte) continue;
-    for (const [id, p] of karte) {
-      if (!ids.has(id)) continue;
-      const v = await verdienst({
-        windowId: e.windowId, eventId: e.eventId, region: e.region, name: e.name,
-        platz: p.platz, punkte: p.punkte,
-      });
-      if (!v) break; // keine Regel fuer diesen Spieltag
-      dazu(id, { datum: e.datum, betrag: v.betrag, titel: e.name, windowId: e.windowId });
-    }
-  }
-
-  // Die Verdienst-Akte - nur Fenster, die oben nicht schon zaehlten.
-  const liveFenster = new Set(alle.map((e) => e.windowId));
-  const archiv = await liesVerdienstArchiv();
+  const saisons = JAHR_SAISONS[jahr] ?? [];
+  const verzeichnis = await liesVerzeichnis();
+  const alleSaisons = [...new Set(verzeichnis.map((e) => e.season))].sort();
+  const r = await geldRechnen({
+    jahr, saisons, alleSaisons, eintraege: verzeichnis.filter((e) => saisons.includes(e.season)), posten: true,
+  });
+  const raus: Record<string, VerdienstPosten[]> = {};
   for (const id of ids) {
-    for (const e of archiv.konten[id] ?? []) {
-      if (liveFenster.has(e[0])) continue;
-      const jahrDesFensters = jahrVonSaison(saisonVonFenster(e[0], e[2])) || eintragJahr(e);
-      if (jahrDesFensters !== jahr) continue;
-      dazu(id, { datum: Date.parse(e[2]) || null, betrag: e[5], titel: cupNameAusKennung(e[0]) || e[0], windowId: e[0] });
-    }
-  }
-
-  // Die LANs - ihr Tag steht im Cup-Archiv (Beginn des Fensters).
-  const cupArchiv = await liesJson<Array<{ windowId?: string; begin?: number }>>('cup-archiv.json', []);
-  const lanTag = new Map<string, number>();
-  for (const f of Array.isArray(cupArchiv) ? cupArchiv : []) {
-    if (f.windowId && typeof f.begin === 'number') lanTag.set(f.windowId, f.begin);
-  }
-  for (const e of await lanEintraege()) {
-    if (!saisons.includes(e.season)) continue;
-    for (const s of e.spieler) {
-      if (!ids.has(s.epicId)) continue;
-      dazu(s.epicId, { datum: lanTag.get(e.fenster) ?? datumVon.get(e.fenster) ?? (e.datum ? Date.parse(e.datum) : null), betrag: s.betrag, titel: e.name, windowId: e.fenster });
+    for (const [w, betrag] of r.posten.get(id) ?? []) {
+      if (betrag <= 0) continue;
+      const f = r.fenster.get(w);
+      (raus[id] ??= []).push({ datum: f?.d ?? null, betrag, titel: f?.t || cupNameAusKennung(w) || w, windowId: w });
     }
   }
   for (const liste of Object.values(raus)) liste.sort((a, b) => (b.datum ?? 0) - (a.datum ?? 0));
@@ -2336,11 +2426,52 @@ export interface EpicSpieltag {
   }>;
 }
 
+/*
+ * Eliminierungen eines Solo-Spieltags aus Epics Bestenliste (18.11.2026).
+ *
+ * Bei Solos ist Epics "Team" ein Spieler, seine Elims sind also genau die des Spielers - so rechnet es auch lib/szeneEigen fuer die grossen
+ * Turniere. Die Epic-Zeilen der Akten nahmen dagegen nur das schnelle Replay, und das zaehlt an halb geladenen Tagen zu wenig: Malibuca S42
+ * Reload Solo Victory Cup Event 3 Runde 1 hatte 4 statt Epics 60, Event 4 Runde 1 30 statt 52, Solo Victory Cup Event 2 Runde 1 38 statt 52;
+ * ohne Replay (Vico S42 Arena Perf Eval, Epic 10) stand gar nichts da, und der Vergleich liess den Tag weg.
+ *
+ * Ausgenommen sind Bestenlisten, die Wort fuer Wort unter mehreren Fenstern liegen: S42 FNCS Solo Qualifiers - elf Fenster (EU, NAC, NAW,
+ * Qual1 und Qual2) mit derselben Liste, demselben Datum und 8.242 Teams, Malibuca darin elfmal Platz 659 mit 28 Elims. Welches Fenster die
+ * Liste wirklich gehoert, ist nicht zu erkennen; dort bleibt es beim Replay.
+ */
+function kopierteFenster(tage: EpicSpieltag[]): Set<string> {
+  const je = new Map<string, Set<string>>();
+  for (const t of tage) {
+    const kopf = t.teams.slice(0, 3).map((x) => `${x.platz}:${x.punkte}:${x.teamElims}:${x.spieler.join(',')}`).join(';');
+    const k = `${t.datum}|${t.teams.length}|${kopf}`;
+    je.set(k, (je.get(k) ?? new Set()).add(t.windowId));
+  }
+  const raus = new Set<string>();
+  for (const fenster of je.values()) if (fenster.size > 1) for (const w of fenster) raus.add(w);
+  return raus;
+}
+
+function soloElimsGelten(tag: EpicSpieltag, kopien: Set<string>): boolean {
+  return tag.teams.length > 0 && tag.teams.every((t) => t.spieler.length === 1 && typeof t.teamElims === 'number')
+    && !kopien.has(tag.windowId);
+}
+
 let epicListe: EpicSpieltag[] | null = null;
 let epicBis = 0;
+/*
+ * Ein Laden zugleich (28.11.2026). Wer fragt, waehrend gelesen wird, wartet auf dasselbe Laden. Vorher las jeder gleichzeitige Aufruf alle
+ * 3.326 Dateien selbst - beim Vorrechnen etwa die Startabfrage und das Aufwaermen des Servers (instrumentation-node.ts) nebeneinander:
+ * gemessen 5,5 GB lebend in liesEpicSpieltage statt 2,0 GB fuer eine Liste, der Server starb an "heap out of memory".
+ */
+let epicLaedt: Promise<EpicSpieltag[]> | null = null;
 
 async function liesEpicSpieltage(): Promise<EpicSpieltag[]> {
   if (epicListe && Date.now() < epicBis) return epicListe;
+  if (epicLaedt) return epicLaedt;
+  epicLaedt = epicSpieltageLaden().finally(() => { epicLaedt = null; });
+  return epicLaedt;
+}
+
+async function epicSpieltageLaden(): Promise<EpicSpieltag[]> {
   /*
    * Nie auf dem Host der Seite.
    *
@@ -2356,6 +2487,13 @@ async function liesEpicSpieltage(): Promise<EpicSpieltag[]> {
   }
 
   const geladen: EpicSpieltag[] = [];
+  /*
+   * Jede Konto-Id nur einmal im Speicher (28.11.2026). JSON.parse legt fuer jedes Vorkommen eine eigene Zeichenkette an - am 28.11.
+   * 3.326 Dateien mit 14,1 Mio. Teams, aber nur 3,8 Mio. verschiedenen Konten: 2,9 GB Heap, mit geteilten Ids 2,2 GB (gemessen).
+   * Die Werte bleiben dieselben, nur die Kopien fallen weg.
+   */
+  const ids = new Map<string, string>();
+  const eine = (id: string) => { const da = ids.get(id); if (da !== undefined) return da; ids.set(id, id); return id; };
   try {
     for (const saison of await fs.readdir(EPIC_ABLAGE)) {
       const ordner = path.join(EPIC_ABLAGE, saison);
@@ -2364,8 +2502,12 @@ async function liesEpicSpieltage(): Promise<EpicSpieltag[]> {
       for (const datei of dateien) {
         if (!datei.endsWith('.json')) continue;
         try {
-          geladen.push(JSON.parse(
-            await fs.readFile(path.join(ordner, datei), 'utf8')) as EpicSpieltag);
+          const tag = JSON.parse(
+            await fs.readFile(path.join(ordner, datei), 'utf8')) as EpicSpieltag;
+          if (Array.isArray(tag.teams)) {
+            for (const team of tag.teams) if (Array.isArray(team.spieler)) team.spieler = team.spieler.map(eine);
+          }
+          geladen.push(tag);
         } catch { /* eine unlesbare Datei haelt den Rest nicht auf */ }
       }
     }
@@ -2459,9 +2601,13 @@ export interface EpicZeile {
    * je Konto. Wo also ein Replay vorliegt, muss die Zeile nicht leer
    * bleiben. Schaden, Material und Bauteile stehen im Replay nicht - die
    * bleiben leer, denn geraten wird nichts.
+   *
+   * An Solo-Spieltagen steht hier Epics Zahl (je Spieler genau, siehe soloElimsGelten), sonst das Replay je Spieler.
    */
   replayElims?: number;
   replayKnocks?: number;
+  /** replayElims stammt aus Epics Solo-Bestenliste, nicht aus dem Replay. */
+  elimsVonEpic?: true;
 }
 
 export async function epicVerlauf(
@@ -2515,7 +2661,11 @@ export async function epicVerlauf(
   const imArchiv = new Set((await liesVerzeichnis()).map((e) => e.windowId));
 
   const zeilen: EpicZeile[] = [];
-  for (const tag of await liesEpicSpieltage()) {
+  const epicTage = await liesEpicSpieltage();
+  const kopien = kopierteFenster(epicTage);
+  /** Solo-Elims aus Epics Bestenliste, je Fenster (siehe soloElimsGelten) - wie in aktenSchreiben. */
+  const soloElims = new Map<string, number>();
+  for (const tag of epicTage) {
     if (imArchiv.has(tag.windowId)) continue;
     if (filter.saison && tag.season !== filter.saison) continue;
     if (filter.saisons?.length && !filter.saisons.includes(tag.season)) continue;
@@ -2523,6 +2673,7 @@ export async function epicVerlauf(
 
     const team = tag.teams.find((t) => t.spieler.includes(epicId));
     if (!team) continue;
+    if (soloElimsGelten(tag, kopien)) soloElims.set(tag.windowId, team.teamElims);
 
     zeilen.push({
       event: tag.windowId, windowId: tag.windowId, region: tag.region,
@@ -2540,6 +2691,13 @@ export async function epicVerlauf(
    */
   for (const z of zeilen) {
     const w = await replayWert(z.season, z.windowId, epicId);
+    const solo = soloElims.get(z.windowId);
+    if (typeof solo === 'number') {
+      z.replayElims = solo;
+      z.replayKnocks = w?.knocks ?? 0;
+      z.elimsVonEpic = true;
+      continue;
+    }
     if (!w) continue;
     z.replayElims = w.elims;
     z.replayKnocks = w.knocks;
@@ -2643,7 +2801,7 @@ export interface ClutchZeile { epicId: string; punkte: number; spiele: number; s
  * Solo Clutch Points der ganzen Saison, je Spieler.
  *
  * Der Betreiber (1.10.2026): unter den Saisonwerten der Startseite soll eine
- * Tabelle stehen wie bei eucompetitive - Rang, Spieler, Region, Punkte,
+ * Tabelle stehen wie auf einer Vergleichsseite - Rang, Spieler, Region, Punkte,
  * Solo-Zeit - und ein "Details" mit allen Spielern der Saison.
  *
  * Summiert werden die Spieltage, die aus den Replays gerechnet sind

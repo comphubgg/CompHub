@@ -14,6 +14,7 @@
 //                                                     alles seit dem letzten vollstaendig geglueckten Durchgang
 //                                                     (ohne Stempel: die letzten 20 Minuten)
 //   node scripts/ablage-github.mjs --probe            zeigen, nicht uebertragen
+//   node scripts/ablage-github.mjs --zuerst 'LCQ_EU'  was auf das Muster passt, geht zuerst hoch
 //   node scripts/ablage-github.mjs --erzwingen        auch, was laut Manifest schon so liegt
 //
 // Geaendert heisst: die Pruefsumme weicht von der im Manifest ab, das als
@@ -157,8 +158,7 @@ const AM_RELEASE = [
   /^akten\//,
   /^epic-spieltage\//,
   /^platzierungen\//,
-  /^szene-stats\//,
-  /^szene-quelle\//, /^spieler-kreis\//,
+  /^spieler-kreis\//,
   /^tournament-leaderboards\//,
   /^power-rankings\//,
   // Die ausgewerteten Replays - seit dem 22.9.2026 nur noch hier, nicht
@@ -170,11 +170,13 @@ const AM_RELEASE = [
   /^clutch\//,
   /^clutch-roh\//,
   /^clutch-je\//,
+  // Deep Stats je Spieltag (scripts/clutch-zusammen.mjs, lib/tiefeWerte).
+  /^clutch-tief(-je)?\//,
   // Der Stand eines laufenden Neu-Lesens daneben (scripts/clutch-zusammen.mjs, UMBAU).
   /^clutch-umbau(-je|-roh)?\//,
   /^replay-voll\//,
   /^replays-schlank\//,
-  /^(verdienst-archiv|elims-archiv|elims-summen-alt|preisgeld-tabellen|wertung-tabellen|preisgelder|lan-preisgelder|epic-namen|cup-archiv|prognose-felder|lan-konten|team-verlauf|waffen-bilder)\.json$/,
+  /^(verdienst-archiv|elims-archiv|elims-summen-alt|preisgeld-tabellen|wertung-tabellen|preisgelder|lan-preisgelder|epic-namen|cup-archiv|prognose-felder|lan-konten|fncs-endspiele|team-verlauf|waffen-bilder)\.json$/,
   // Vom Betreiber gepflegt, von der Seite viel gelesen: als Rueckfall, wenn
   // Supabase nicht antwortet. Gelesen wird zuerst die lebende Kopie dort.
   /^(prognosen|turnier-karten|karten-vorlagen|alte-maps|maps-bild|spieler-profile|spielerbilder|spieler-namen|orgtags|galerie)\.json$/,
@@ -196,7 +198,7 @@ function gewuenscht(name) {
    */
   if (/^antworten\/replays_saison_/.test(name)) return false;
   // Clutch-Dateien schreibt allein der Ablauf "Clutch rechnen" ans Release.
-  if (/^clutch(-roh|-je|-umbau|-umbau-je|-umbau-roh)?\//.test(name) && process.env.OHNE_CLUTCH === '1') return false;
+  if (/^clutch(-roh|-je|-tief|-tief-je|-umbau|-umbau-je|-umbau-roh)?\//.test(name) && process.env.OHNE_CLUTCH === '1') return false;
   // Die voll ausgelesenen Replays schreibt allein der Ablauf "Replays voll auslesen".
   if (/^replay-voll\//.test(name) && process.env.OHNE_REPLAYVOLL === '1') return false;
   // Staende, Auswertungen und schlanke Fassungen der Replays schreiben die Replay-Ablaeufe (Schnellspur, Nacharbeit, schlank) - der Stundenlauf hatte alte
@@ -515,6 +517,8 @@ async function main() {
   const aufgaben = [];
   /** Was schon beim Planen scheitert (alle Ziel-Releases voll) - zaehlt mit, damit der Lauf das nicht als geglueckt abhakt. */
   const volleZiele = new Set(); const planFehler = []; const umgeleitet = new Set();
+  /** Releases, die das letzte ihrer Schreib-Reihe sind und neue Dateien bekommen - danach ist kein Platz mehr (::warning:: am Ende). */
+  const letzteUeberlauf = new Set();
   for (const name of einzeln) {
     const daten = fs.readFileSync(path.join(DATEN, name));
     const anhang = anhangName(name);
@@ -540,7 +544,6 @@ async function main() {
       planFehler.push(`${anhang}: alle Releases zum Schreiben voll (${ziele[0]} ...) - lib/releaseTags.mjs erweitern`);
       continue;
     }
-    if (!rel.vorhandene.has(anhang)) rel.geplant = (rel.geplant ?? 0) + 1;
     if (!erzwingen && rel.manifestAlt[anhang]?.summe === summe && rel.vorhandene.has(anhang)) continue;
     /*
      * Umzug ins Saison-Release: was im alten Release schon genau so liegt und
@@ -571,6 +574,15 @@ async function main() {
       const dort = Number(rel.manifestAlt[anhang]?.inhaltZeit) || 0;
       if (!erzwingen && inhaltZeit && dort && inhaltZeit < dort && rel.vorhandene.has(anhang)) continue;
     }
+    /*
+     * Erst hier als geplant zaehlen, nicht schon vor den Pruefungen oben (18.11.2026): jede der 488 S42-Spieltage, die unveraendert in daten-spieltage
+     * liegen ("Umzug ... bleibt dort"), zaehlte bei daten-spieltage-s42 mit, obwohl sie nie hochging - 582 vorhandene + 416 = 998, und die neuen
+     * S42-Dateien dahinter kamen "in kein Release", bei einem Release mit 582 Anhaengen.
+     */
+    if (!rel.vorhandene.has(anhang)) {
+      rel.geplant = (rel.geplant ?? 0) + 1;
+      if (ziele.length > 1 && rel.tag === ziele[ziele.length - 1]) letzteUeberlauf.add(rel.tag);
+    }
     aufgaben.push({ rel, anhang, daten, summe, inhaltZeit });
   }
   for (const [anhang, dateien] of buendel) {
@@ -598,7 +610,7 @@ async function main() {
    * Innerhalb einer Gruppe geht das zuerst hoch, was am laengsten nicht mehr hochgeladen wurde - so kommt alles der Reihe nach dran, auch wenn ein Lauf nicht
    * alles schafft. Ist ein Deckel gesetzt, bekommt jede Gruppe einen Anteil (Gruppe 0 ganz, der Rest 40 / 35 / 25 Prozent); was eine Gruppe nicht braucht, geht weiter.
    */
-  const gruppeVon = (a) => (/^(power-rankings|epic-spieltage|platzierungen|cup-archiv|epic-namen|preisgeld|lan-)/.test(a.anhang) ? 0
+  const gruppeVon = (a) => (/^(power-rankings|epic-spieltage|platzierungen|cup-archiv|epic-namen|preisgeld|lan-|antworten__statistik_tage)/.test(a.anhang) ? 0
     : /^antworten/.test(a.anhang) ? 1 : /^akten/.test(a.anhang) ? 3 : 2);
   const alterVon = (a) => Date.parse(a.rel.manifestAlt[a.anhang]?.zeit ?? '') || 0;
   /*
@@ -607,7 +619,13 @@ async function main() {
    * Dateien (Saison 30 bis 33) wegen ihres Alters ganz vorn und verbrauchten das Kontingent, waehrend die neuen Spieltage warteten.
    */
   const rangVon = (a) => { const m = a.rel.manifestAlt[a.anhang]; return !m ? 0 : m.summe ? 1 : 2; };
-  aufgaben.sort((x, y) => gruppeVon(x) - gruppeVon(y) || rangVon(x) - rangVon(y) || alterVon(x) - alterVon(y));
+  /*
+   * --zuerst <muster>: was darauf passt, vor allem anderen (16.11.2026) - die Dateien eines laufenden grossen Cups (clutch-ablegen.yml) gehen vor dem
+   * Neu-Lesen aelterer Spieltage hoch, das in derselben Ablage steckt.
+   */
+  const zuerstMuster = wert('--zuerst') ? new RegExp(wert('--zuerst')) : null;
+  const zuerstVon = (a) => (zuerstMuster && zuerstMuster.test(a.anhang) ? 0 : 1);
+  aufgaben.sort((x, y) => zuerstVon(x) - zuerstVon(y) || gruppeVon(x) - gruppeVon(y) || rangVon(x) - rangVon(y) || alterVon(x) - alterVon(y));
   let zurueckgestellt = 0;
   if (HOECHSTENS && aufgaben.length > HOECHSTENS) {
     const nach = [[], [], [], []];
@@ -743,6 +761,7 @@ async function main() {
    * diese Zeilen ganz am Ende und beginnen mit "::error::"/"::warning::": GitHub zeigt sie oben am Lauf, auch wenn der Schritt gruen bleibt.
    */
   const fastVoll = [...releases.values()].filter((rel) => rel.fertig && rel.vorhandene.size >= 900).map((rel) => `${rel.tag} (${rel.vorhandene.size})`);
+  if (letzteUeberlauf.size) console.log(`::warning title=Letzter Ueberlauf in Gebrauch::Neue Dateien gehen ins letzte Release ihrer Schreib-Reihe: ${[...letzteUeberlauf].slice(0, 6).join(', ')} - lib/releaseTags.mjs erweitern, bevor es voll ist`);
   if (fastVoll.length) console.log(`::warning title=Release fast voll::${fastVoll.length} Releases mit 900+ von 1000 Anhaengen: ${fastVoll.slice(0, 6).join(', ')}`);
   const voll = fehler.filter((f) => /file_count|alle Releases zum Schreiben voll/.test(f)).length;
   if (voll) console.log(`::error title=Release voll::${voll} Dateien kamen in kein Release (1000 Anhaenge erreicht: ${[...volleZiele].slice(0, 3).join(' | ') || 'siehe oben'}) - lib/releaseTags.mjs erweitern`);

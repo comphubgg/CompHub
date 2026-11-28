@@ -6,7 +6,7 @@ import { PlatzhalterRund } from '@/app/components/SpielerPlatzhalter';
 import T from '@/app/components/T';
 import { useT } from '@/app/components/SprachProvider';
 import { fortniteKarte } from '@/lib/bildAdressen';
-import { rahmen as formRahmen, spanneBei, einheitsGroesse, anker, versatzBei, versatzTabelle, versatzFuer, zeilenMitten, ueberdeckungen, type Beschriftung, type Punkt, type Spot, type VersatzTabelle } from '@/lib/prognoseKarte';
+import { rahmen as formRahmen, einheitsGroesse, anker, versatzBei, versatzTabelle, versatzFuer, zeilenMitten, ueberdeckungen, verteilteBeschriftungen, type Beschriftung, type Punkt, type Spot, type VersatzTabelle } from '@/lib/prognoseKarte';
 import { kartenSchrift, kartenName, formFarbe, hebeFormHervor } from '@/app/lib/kartenStil';
 import KartenWasserzeichen from '@/app/components/KartenWasserzeichen';
 import { ZOOM_MAX, doppelKlickZiel } from '@/app/lib/kartenZoom';
@@ -14,7 +14,8 @@ import { useKartenVollbild } from '@/app/components/kartenVollbild';
 import { useZugang } from '@/app/lib/zugang';
 import { speichereLeinwand } from '@/app/lib/bildSpeichern';
 import { MARKE } from '@/lib/marke';
-import { NOBLE_ADRESSE, NOBLE_BILD_TEXT, NOBLE_HINWEIS } from '@/lib/kartenQuelle';
+import NobleWasserzeichen from '@/app/components/NobleWasserzeichen';
+import { zeichneNobleZeichen } from '@/lib/nobleZeichen';
 import type { SolosFenster, SolosSpieler } from '@/lib/globalsSolos';
 
 /*
@@ -107,12 +108,17 @@ function begrenze(z: number, m: Punkt): Punkt {
  * Dieselben Bausteine wie /maps und /globals/map (app/lib/kartenStil, lib/prognoseKarte, globals.css);
  * nur die Formen und wer darauf steht kommen von Noble.
  */
-export function Karte({ f, bild, rotAb = 2 }: {
+export function Karte({ f, bild, rotAb = 2, verteilen = false }: {
   f: SolosFenster;
   /** Das Kartenbild (die Wahl des Admins hat Vorrang vor dem der Spielversion); sonst Epics aktuelle Karte. */
   bild?: string | null;
   /** Ab wie vielen Teams auf einer Stelle sie rot wird. Bei Duos und Trios drei, bei Solos zwei. */
   rotAb?: number;
+  /**
+   * Mehrere Teams auf einem hohen Rechteck: die Zeilen ueber die Hoehe verteilen statt dicht in der Mitte, wo Platz ist und kein Nachbar im Weg
+   * (lib/prognoseKarte verteilteBeschriftungen). Bisher nur die Drop-Karte (Betreiber, 26.11.2026).
+   */
+  verteilen?: boolean;
 }) {
   const t = useT();
   const flaeche = useRef<HTMLDivElement | null>(null);
@@ -211,27 +217,32 @@ export function Karte({ f, bild, rotAb = 2 }: {
    * zum Rand) - dort steht ihr Name, wenn nichts im Weg ist (Betreiber, 15.11.2026: "CHAP" sass unten links, "KAAN" am Rand seiner L-Form).
    */
   const ankerJe = useMemo(() => Object.fromEntries(spots.map((sp) => [sp.id, anker(sp.punkte)])) as Record<string, Punkt>, [spots]);
-  /** Je Stelle mit Namen: die waagrechte Mitte jeder Zeile - dicht gesetzte Zeilen auf der Mitte der Stelle, verteilte je Zeile mittig in der Form. */
-  const zeilenLage = useMemo(() => Object.fromEntries(spots.filter((sp) => sp.spieler.length).map((sp) => {
-    const r = formRahmen(sp.punkte);
-    const anzahl = sp.spieler.length;
-    const gedraengt = sp.teams <= 1 || anzahl === 1;
-    return [sp.id, sp.spieler.map((_, i) => {
-      if (gedraengt) return ankerJe[sp.id].x;
-      const yProz = r.oben + r.hoehe * (0.1 + 0.8 * (i / (anzahl - 1)));
-      const spanne = sp.form === 'rechteck' ? null : spanneBei(sp.punkte, yProz);
-      return spanne && r.breite > 0 ? spanne.mitte : r.links + r.breite / 2;
-    })];
-  })) as Record<string, number[]>, [spots, ankerJe]);
-  /** Die Beschriftungen fuer den Loeser - mit Breiten je Zeile (Prozent der Kartenbreite bei Zoom 1). */
-  const beschriftungenFuer = useCallback((breite: (tx: string) => number): Beschriftung[] => spots.filter((sp) => sp.spieler.length).map((sp) => {
+  /*
+   * Je Stelle mit Namen: alle Zeilen als ein Block um die sichtbare Mitte der Stelle (anker: der Punkt mit dem groessten Abstand zum Rand), auch
+   * bei mehreren Teams (Betreiber, 16.11.2026: "CHECKMATE MARCUS" stand am oberen, "FORG PACEVE BAYN" am unteren Rand und stiessen an die Namen
+   * der Nachbarn). Zusammenstoesse loest danach versatzBei fuer die ganze Karte.
+   */
+  const zeilenLage = useMemo(() => Object.fromEntries(spots.filter((sp) => sp.spieler.length)
+    .map((sp) => [sp.id, sp.spieler.map(() => ankerJe[sp.id].x)])) as Record<string, number[]>, [spots, ankerJe]);
+  /** Die Beschriftungen fuer den Loeser - mit Breiten je Zeile (Prozent der Kartenbreite bei Zoom 1); verteilt: siehe verteiltJe. */
+  const beschriftungenRoh = useCallback((breite: (tx: string) => number, verteiltJe: Set<string>): Beschriftung[] => spots.filter((sp) => sp.spieler.length).map((sp) => {
     const r = formRahmen(sp.punkte);
     return {
       id: sp.id, oben: r.oben, hoehe: r.hoehe, breite: r.breite, ax: ankerJe[sp.id].x, ay: ankerJe[sp.id].y, punkte: sp.punkte,
-      verteilt: !(sp.teams <= 1 || sp.spieler.length === 1),
+      verteilt: verteiltJe.has(sp.id),
       zeilen: sp.spieler.map((n, i) => ({ x: zeilenLage[sp.id][i], breite: breite(kartenName(n)) })),
     };
   }), [spots, ankerJe, zeilenLage]);
+  /*
+   * Welche Stellen ihre Zeilen verteilen (nur mit verteilen, nur ab zwei Teams): einmal mit den Breiten auf dem Bildschirm entschieden und fuer
+   * Bildschirm und kopiertes Bild gleich verwendet, damit beide dieselbe Karte zeigen.
+   */
+  const verteiltJe = useMemo(() => {
+    if (!verteilen) return new Set<string>();
+    const teamsJe = Object.fromEntries(spots.map((sp) => [sp.id, sp.teams]));
+    return verteilteBeschriftungen(beschriftungenRoh((tx) => (emBreite[tx] ?? tx.length * 0.68) * groesse, new Set()), groesse, kastenEm, (b) => (teamsJe[b.id] ?? 0) > 1);
+  }, [verteilen, spots, beschriftungenRoh, emBreite, groesse, kastenEm]);
+  const beschriftungenFuer = useCallback((breite: (tx: string) => number) => beschriftungenRoh(breite, verteiltJe), [beschriftungenRoh, verteiltJe]);
   /*
    * Der Versatz je Zoomstufe: nur, wo sich Namen auf der Stufe, die gerade zu sehen ist, wirklich ueberdecken. Hineingezoomt, wo Platz ist, ist er 0
    * und jeder Name steht wieder genau auf der Mitte seiner Stelle. male() setzt beim Zoomen den Wert der aktuellen Stufe (versatzFuer).
@@ -496,12 +507,8 @@ export function Karte({ f, bild, rotAb = 2 }: {
       g.save(); g.fillStyle = 'rgba(255,255,255,0.85)'; g.font = `600 ${Math.round(G * 0.016)}px Segoe UI, system-ui, sans-serif`; g.textAlign = 'right'; g.textBaseline = 'bottom';
       g.fillText('thecomphub.com', G - rand, G - Math.round(rand * 0.5)); g.restore();
     }
-    // Quelle der Landepunkte nennen (Betreiber, 15.11.2026).
-    if (f.kartenQuelle === 'noble' && f.formen.length) {
-      const rand = Math.round(G * 0.022);
-      g.save(); g.fillStyle = 'rgba(255,255,255,0.8)'; g.font = `600 ${Math.round(G * 0.014)}px Segoe UI, system-ui, sans-serif`; g.textAlign = 'left'; g.textBaseline = 'bottom';
-      g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 6; g.fillText(NOBLE_BILD_TEXT, rand, G - Math.round(rand * 0.5)); g.restore();
-    }
+    // Landepunkte von Noble Practice: das Noble-Wasserzeichen auf dem Bild (lib/nobleZeichen - Bedingung von Noble, 16.11.2026).
+    if (f.kartenQuelle === 'noble' && f.formen.length) zeichneNobleZeichen(g, 0, 0, G, G);
     try {
       const wie = await speichereLeinwand(c, `${(f.name || 'karte').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`);
       setKopiert(wie === 'kopiert' ? t('Bild kopiert') : t('Bild gespeichert'));
@@ -512,7 +519,7 @@ export function Karte({ f, bild, rotAb = 2 }: {
   return (
     <div>
       {/*
-        * Karte und Spielerliste nebeneinander (Betreiber, 19.10.2026: "wie bei EU Competitive und Noble - eine Liste links oder rechts mit Suche, die Liste und die
+        * Karte und Spielerliste nebeneinander (Betreiber, 19.10.2026: "wie auf einer Vergleichsseite und Noble - eine Liste links oder rechts mit Suche, die Liste und die
         * Karte werden gefiltert, Enter hebt hervor"). Das Vollbild nimmt beides mit; das Bild geht dort bis an den Rand, in der Farbe des Meeres, statt schwarzer Balken.
         */}
       <div ref={huelle}
@@ -580,10 +587,8 @@ export function Karte({ f, bild, rotAb = 2 }: {
             {spots.map((sp) => {
               if (!sp.spieler.length) return null;
               const r = formRahmen(sp.punkte);
-              const anzahl = sp.spieler.length;
-              const gedraengt = sp.teams <= 1 || anzahl === 1;
-              // Dicht gesetzte Namen: der Kasten (so gross wie der Rahmen der Form) steht mit seiner Mitte auf der Mitte der Stelle; verteilte im Rahmen.
-              const kx = gedraengt ? ankerJe[sp.id].x - r.breite / 2 : r.links, ky = gedraengt ? ankerJe[sp.id].y - r.hoehe / 2 : r.oben;
+              // Alle Namen als ein Block: der Kasten (so gross wie der Rahmen der Form) steht mit seiner Mitte auf der sichtbaren Mitte der Stelle.
+              const kx = ankerJe[sp.id].x - r.breite / 2, ky = ankerJe[sp.id].y - r.hoehe / 2;
               const mitteX = kx + r.breite / 2;
               return (
                 <div key={sp.id} data-form={sp.id}
@@ -592,7 +597,8 @@ export function Karte({ f, bild, rotAb = 2 }: {
                     left: `${kx}%`, top: `${ky}%`,
                     width: `${r.breite}%`, height: `${r.hoehe}%`,
                     // Ein Team allein auf der Stelle: die Namen stehen dicht untereinander in der Mitte (Betreiber, 13.10.2026), nicht auf die Stelle verteilt.
-                    justifyContent: gedraengt ? 'center' : 'space-between',
+                    // Mehrere Teams auf einem hohen Rechteck der Drop-Karte: oben, Mitte, unten (verteiltJe, Betreiber 26.11.2026).
+                    justifyContent: verteiltJe.has(sp.id) ? 'space-between' : 'center',
                     paddingBlock: 'calc(0.45cqw / var(--z, 1))',
                     // Weg von der Nachbarstelle, wenn sich die Namen auf der aktuellen Zoomstufe sonst ueberdecken: translate setzt setzeVersatz()
                     // beim Zoomen direkt am Element (es setzt sich zum transform von .ist-hover dazu, statt es zu ersetzen).
@@ -660,13 +666,9 @@ export function Karte({ f, bild, rotAb = 2 }: {
           * "wie bei Noble", "mein Logo ganz rechts am Rand"). Beides zoomt nicht mit.
           */}
         <div className="pointer-events-none absolute inset-0 z-20"><KartenWasserzeichen dicht /></div>
-        {f.kartenQuelle === 'noble' && f.formen.length > 0 && (
-          <a href={NOBLE_ADRESSE} target="_blank" rel="noopener noreferrer"
-            className="absolute left-2 top-2 z-30 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-medium text-slate-200 transition hover:bg-black/90">
-            {NOBLE_HINWEIS} ↗
-          </a>
-        )}
-        <div aria-hidden className={`pointer-events-none absolute right-3 z-30 flex flex-col items-end opacity-90 ${voll ? 'bottom-14' : 'bottom-12'}`} style={{ width: 'clamp(56px, 7%, 110px)' }}>
+        {/* Landepunkte von Noble Practice: das kleine Noble-Zeichen in der Ecke (lib/nobleZeichen). */}
+        {f.kartenQuelle === 'noble' && f.formen.length > 0 && <NobleWasserzeichen />}
+        <div aria-hidden className="pointer-events-none absolute right-3 top-3 z-30 flex flex-col items-end opacity-90" style={{ width: 'clamp(56px, 7%, 110px)' }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logos/CompHub-Logo-frei.png" alt="" draggable={false} className="w-full drop-shadow-[0_2px_6px_rgba(0,0,0,0.55)]" />
           <span className="mt-0.5 whitespace-nowrap text-[11px] font-semibold text-white/85 drop-shadow-[0_1px_3px_rgba(0,0,0,0.6)]">thecomphub.com</span>

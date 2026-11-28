@@ -1,15 +1,15 @@
-import { promises as fs } from 'node:fs';
-import path from 'node:path';
-import { DATEN_ORT } from '@/lib/datenOrt';
+import { liesJson } from '@/lib/ablage';
 import { namensSchluessel } from '@/lib/homoglyph';
+import { landNorm } from '@/lib/spielerFlagge.mjs';
+import { landQuellen } from '@/lib/landQuellen';
 import { FNCS_FAKTEN } from '@/lib/fncsFakten';
-import { archivListe } from '@/lib/fncsBestenlisten';
 import type { MapEintrag } from '@/lib/mapsVerzeichnis';
+import { epicNamen } from '@/lib/epicNamenVorrat';
 
 /*
- * Was die Spielerliste der Szene-Quelle (data/szene-quelle/spielerliste.json) ueber die FNCS-Endspiele weiss: je Spieler Land und
- * die Platzierung bei jedem Endspiel seit Chapter 1 Season X (Spalten CH1_SX ... GLOBALS_2025, dazu FNCS_WINS). Daraus laesst sich
- * zu jedem dieser Endspiele die ganze Platzierungsliste bilden: Spieler mit derselben Platzierung sind ein Team.
+ * Die FNCS-Endspiele vor Epics Bestenlisten (vor Chapter 5 Season 3): welche Art ein Endspiel ist, das Land zu einem Spielernamen
+ * und die Platzierungen, die wir selbst haben - die ersten fuenf Plaetze aus den Eckdaten (lib/fncsFakten). Vollstaendige Tabellen
+ * aelterer Finals traegt der Admin von Hand ein (alte Maps).
  *
  * Eigene Datei, damit lib/alteMaps (Teams einer alten Karte) und lib/fncsEreignisse (FNCS-Seite) sie beide nutzen koennen,
  * ohne sich gegenseitig einzubinden.
@@ -35,96 +35,76 @@ export function endspielArt(e: MapEintrag): { art: Art; jahr?: string } | null {
   return e.windowId === 'FNCS_Major_1_Summit_Final' ? { art: 'summit' } : null;
 }
 
-/** Die Spalte der Spielerliste je Endspiel. */
-const SPALTE: Record<string, string> = {
-  'S10|gf': 'CH1_SX', 'S11|gf': 'CH2_S1', 'S12|gf': 'CH2_S2', 'S12|invitational': 'CH2_S2_INVITATIONAL', 'S13|gf': 'CH2_S3',
-  'S14|gf': 'CH2_S4', 'S15|gf': 'CH2_S5', 'S16|gf': 'CH2_S6', 'S17|allstar': 'ALL_STAR_SOLO', 'S17|gf': 'CH2_S7', 'S18|gf': 'CH2_S8',
-  'S18|royale': 'GRAND_ROYALE', 'S19|gf': 'CH3_S1', 'S20|gf': 'CH3_S2', 'S21|gf': 'CH3_S3', 'S22|invitational': 'INVITATIONAL_2022',
-  'S23|gf': 'CH4_S1', 'S24|gf': 'CH4_S2', 'S25|gf': 'CH4_S3', 'S26|gc': 'GLOBALS_2023', 'S28|gf': 'CH5_S1', 'S29|gf': 'CH5_S2',
-  'S30|gf': 'CH5_S3', 'S31|gc': 'GLOBALS_2024', 'S33|gf': 'CH6_S1', 'S34|gf': 'CH6_S2', 'S36|gf': 'CH6_S3', 'S37|gc': 'GLOBALS_2025',
-};
+/**
+ * Das Land zu einem Spielernamen - fuer Quellen, die nur Namen kennen (die Eckdaten). Aus unseren gepflegten Profilen
+ * (spieler-profile.json: Name, Anzeigename, weitere Namen -> land) und Epics Anzeigenamen mit der Fortnite-Flagge (lib/landQuellen
+ * "spiel"). Nur eindeutige Namen; kennt keine Quelle den Namen, bleibt die Weltkugel: ein Land wird nicht geraten.
+ */
+let landMerker: { bis: number; karte: Map<string, string | null> } | null = null;
+let landBau: Promise<Map<string, string | null>> | null = null;
 
-type Zeile = Record<string, unknown>;
-let merker: { bis: number; liste: Zeile[] } | null = null;
-
-async function liesListe(): Promise<Zeile[]> {
-  if (merker && merker.bis > Date.now()) return merker.liste;
-  let liste: Zeile[] = [];
-  try {
-    liste = JSON.parse(await fs.readFile(path.join(DATEN_ORT, 'szene-quelle', 'spielerliste.json'), 'utf8')) as Zeile[];
-  } catch { /* ohne Liste gibt es keine Platzierungen und kein Land aus dem Namen */ }
-  merker = { bis: Date.now() + 10 * 60_000, liste };
-  return liste;
+/*
+ * Die Karte wurde alle zehn Minuten am Stueck neu gebaut - ueber alle ~708.000 Epic-Namen. Auf dem Server stand die Ereignisschleife dabei 22-34 s
+ * (Stichproben-Profil, 18.11.2026: nach jedem Start und danach alle zehn Minuten, ausgeloest von /api/fncs-ereignisse - also von der Startseite).
+ * Jetzt: der alte Stand gilt, waehrend der neue im Hintergrund entsteht; der Bau gibt alle 5.000 Namen die Schleife frei, und der Schluessel je Name
+ * ist gemerkt (lib/homoglyph namensSchluessel) und wird nur einmal je Name gerechnet.
+ */
+const frei = () => new Promise<void>((r) => { setImmediate(r); });
+async function landKarteBauen(): Promise<Map<string, string | null>> {
+  const karte = new Map<string, string | null>();
+  const setze = (k: string, land: string) => {
+    if (!k || !land) return;
+    const da = karte.get(k);
+    if (da === undefined) karte.set(k, land);
+    else if (da !== land) karte.set(k, null);
+  };
+  const [profile, epic, quellen] = await Promise.all([
+    liesJson<Record<string, { name?: string; anzeige?: string; namen?: string[]; land?: string }>>('spieler-profile.json', {}).catch(() => ({})),
+    epicNamen(),
+    landQuellen().catch(() => null),
+  ]);
+  const ausProfil = new Set<string>();
+  for (const p of Object.values(profile ?? {})) {
+    const l = landNorm(p?.land).toUpperCase();
+    if (!l) continue;
+    for (const n of [p.name, p.anzeige, ...(p.namen ?? [])]) { const k = namensSchluessel(String(n ?? '')); setze(k, l); ausProfil.add(k); }
+  }
+  let i = 0;
+  for (const id in epic ?? {}) {
+    if (++i % 5_000 === 0) await frei();
+    const l = landNorm(quellen?.spiel[id.toLowerCase()]).toUpperCase();
+    if (!l) continue;
+    const k = namensSchluessel(epic[id]);
+    if (!ausProfil.has(k)) setze(k, l);
+  }
+  landMerker = { bis: Date.now() + 10 * 60_000, karte };
+  return karte;
 }
 
-/**
- * Das Land zu einem Spielernamen - fuer Quellen, die nur Namen kennen. Bei gleichen Namen gilt, wer bei den meisten Endspielen
- * dabei war. Kennt die Liste den Namen nicht, bleibt die Weltkugel: ein Land wird nicht geraten.
- */
-let landMerker: { bis: number; karte: Map<string, string> } | null = null;
 export async function landVonName(): Promise<(name: string) => string | null> {
   if (!landMerker || landMerker.bis < Date.now()) {
-    const karte = new Map<string, string>();
-    const punkte = new Map<string, number>();
-    for (const p of await liesListe()) {
-      const name = String(p.NAME ?? ''); const land = String(p.COUNTRY ?? '');
-      if (!name || !/^[A-Za-z]{2}$/.test(land)) continue;
-      const k = namensSchluessel(name);
-      if (!k) continue;
-      const gewicht = Object.entries(p).filter(([key, v]) => /^(CH\d|ALL_STAR|GRAND_ROYALE|INVITATIONAL|GLOBALS)/.test(key) && Number(v) > 0).length;
-      if (!karte.has(k) || gewicht > (punkte.get(k) ?? 0)) { karte.set(k, land.toUpperCase()); punkte.set(k, gewicht); }
-    }
-    landMerker = { bis: Date.now() + 10 * 60_000, karte };
+    landBau ??= landKarteBauen().finally(() => { landBau = null; });
+    // Ein alter Stand ist da: der gilt, bis der neue fertig ist - kein Aufrufer wartet auf den Bau.
+    if (!landMerker) await landBau.catch(() => undefined);
+    else landBau.catch(() => undefined);
   }
-  const karte = landMerker.karte;
+  const karte = landMerker?.karte ?? new Map<string, string | null>();
   return (name) => karte.get(namensSchluessel(name)) ?? null;
 }
 
 export interface ListenTeam {
   rang: number;
-  /** Punkte, Siege, Eliminierungen, Spiele - nur aus den archivierten Bestenlisten (lib/fncsBestenlisten). */
+  /** Punkte, Siege, Eliminierungen, Spiele - wo bekannt. */
   punkte?: number; siege?: number; elims?: number; spiele?: number;
   spieler: Array<{ id: string; name: string; land: string | null }>;
 }
 
-/** Die Laender, deren Spieler in der Region Europa spielen - die Liste mischt alle Regionen, ihre Endspiele haben je einen Ersten, Zweiten ... */
-const EUROPA = new Set('AL AD AT BY BE BA BG HR CY CZ DK EE FI FR DE GR HU IS IE IT XK LV LI LT LU MT MD MC ME NL MK NO PL PT RO RU SM RS SK SI ES SE CH UA GB TR GE AM AZ IL'.split(' '));
-
-/** Die Platzierungsliste eines Endspiels aus der Spielerliste: je Platzierung ein Team. Leer, wo die Liste das Event nicht kennt. */
-export async function listeTeams(key: string): Promise<ListenTeam[]> {
-  const spalte = SPALTE[key];
-  if (!spalte) return [];
-  // Grand Finals, Grand Royale und All-Star gibt es je Region; die Liste fuehrt alle - hier zaehlt Europa. Global Championship und Invitational sind eine Runde fuer alle.
-  const europaNur = /\|(gf|allstar|royale)$/.test(key);
-  const nach = new Map<number, ListenTeam>();
-  for (const p of await liesListe()) {
-    const rang = Number(p[spalte]);
-    const name = String(p.NAME ?? '');
-    if (!(rang > 0) || !name) continue;
-    const land = /^[A-Za-z]{2}$/.test(String(p.COUNTRY ?? '')) ? String(p.COUNTRY).toUpperCase() : null;
-    if (europaNur && !(land && EUROPA.has(land))) continue;
-    const t = nach.get(rang) ?? { rang, spieler: [] };
-    t.spieler.push({ id: String(p.ID ?? '') || `n-${namensSchluessel(name)}`, name, land });
-    nach.set(rang, t);
-  }
-  return [...nach.values()].sort((a, b) => a.rang - b.rang);
-}
-
-/**
- * Die Platzierungen eines Endspiels, so vollstaendig wie moeglich: die ersten fuenf Plaetze aus den Eckdaten (lib/fncsFakten - dort
- * stehen die ganzen Teams), danach die Liste der Szene-Quelle. In der Liste fehlt gelegentlich ein Spieler (Konten ohne
- * europaeisches Land), die ersten fuenf Teams sind darum immer die der Eckdaten.
- */
+/** Die Platzierungen eines Endspiels, die wir selbst haben: die ersten fuenf Plaetze aus den Eckdaten (lib/fncsFakten - ganze Teams). */
 export async function plaetze(key: string): Promise<ListenTeam[]> {
-  // Die archivierte Bestenliste (ganze Teams, Punkte, Siege, Eliminierungen, Spiele) geht vor: die Spielerliste unten kennt nur den Platz.
-  const archiv = await archivListe(key);
-  if (archiv?.length) return archiv;
   const fakt = FNCS_FAKTEN[key];
-  const liste = await listeTeams(key);
-  if (!fakt) return liste;
+  if (!fakt) return [];
   const land = await landVonName();
-  const kopf: ListenTeam[] = fakt.top.map((t) => ({
+  return fakt.top.map((t) => ({
     rang: t.rang, spieler: t.spieler.map((n) => ({ id: `f-${namensSchluessel(n)}`, name: n, land: land(n) })),
   }));
-  return [...kopf, ...liste.filter((t) => t.rang > fakt.top.length)];
 }

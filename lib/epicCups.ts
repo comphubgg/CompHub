@@ -13,8 +13,10 @@
 import fs from '@/lib/ablageFs';
 import path from 'path';
 import { DATEN_ORT } from './datenOrt';
+import { epicNamen } from './epicNamenVorrat';
 
-import { spielerbildGross } from './spielerbildKlein';
+import { spielerbildGross, spielerbilderFrei } from './spielerbildKlein';
+import { landAusGeoToken } from './spielerFlagge.mjs';
 // Oeffentlich dokumentierter Epic Android-Game-Client. Kein Geheimnis.
 // Der PC-Client faellt raus: der darf keine dauerhafte Geraete-Anmeldung
 // anlegen; der iOS-Client wurde von Epic abgeschaltet.
@@ -53,6 +55,11 @@ export interface CupSpieler {
   /** Der Name, unter dem das Werkzeug den Spieler fuehrt (Profil, Szene-Liste, sonst ohne Orgtag) - nicht der, den er gerade traegt. */
   anzeige?: string;
   land?: string | null;
+  /**
+   * Die Flagge, die der Spieler in Fortnite selbst gewaehlt hat - Epic fuehrt sie je Eintrag als playerFlagTokens ("GroupIdentity_GeoIdentity_germany",
+   * lib/spielerFlagge.mjs). Quelle "spiel": nach Profil und Szene-Liste, vor Noble (16.11.2026).
+   */
+  spielLand?: string;
 }
 
 export interface CupMatch {
@@ -331,7 +338,19 @@ async function tokenHolen() {
 
 // ---------------------------------------------------------------- Namen
 
-const nameCache = new Map<string, string>();
+/*
+ * Einmal je Prozess, nicht je Bauteil (17.11.2026): Next laedt diese Datei in mehrere Routen-Bauteile, jedes mit eigenem Modulzustand. Gemessen im
+ * Commit-Verlauf von comphub-daten nach dem Umstellen auf gesammeltes Schreiben: mehrere Schreiber je Minute im Abstand von fuenf Sekunden - also
+ * mehrere Zwischenspeicher, mehrere Vormerkungen, mehrere Uhren. Ueber globalThis teilen sie sich Vorrat, Vormerkung und Takt.
+ */
+type NamenZustand = {
+  cache: Map<string, string>; neu: Map<string, string>;
+  geladen: boolean; zuletzt: number; schreibt: boolean; uhr: ReturnType<typeof setTimeout> | null;
+};
+const NZ: NamenZustand = ((globalThis as { __comphubEpicNamen?: NamenZustand }).__comphubEpicNamen ??= {
+  cache: new Map(), neu: new Map(), geladen: false, zuletzt: 0, schreibt: false, uhr: null,
+});
+const nameCache = NZ.cache;
 /** Konten, zu denen Epic gerade keinen Namen nannte - kurz nicht neu fragen. */
 const ohneNamenBis = new Map<string, number>();
 
@@ -355,49 +374,84 @@ const ohneNamenBis = new Map<string, number>();
  */
 const NAMEN_ABLAGE = 'epic-namen.json';
 
-/** Wurde die Datei in diesem Vorgang schon gelesen? */
-let namenGeladen = false;
-/** Steht etwas Neues zum Schreiben an? */
-let namenSchmutzig = false;
+/**
+ * Was seit dem letzten erfolgreichen Schreiben neu aufgeloest wurde (Id -> Name) - nur das geht hinaus.
+ *
+ * Bis 17.11.2026 schrieb namenSichern() den ganzen Zwischenspeicher dieses Vorgangs als neue epic-namen.json. Mehrere Vorgaenge
+ * (Instanzen, Routen) mit unterschiedlich grossem Vorrat schrieben abwechselnd: im Archiv sprang die Datei alle ein bis drei Sekunden
+ * zwischen 8.000 und 21.000 Eintraegen (gemessen am Commit-Verlauf von comphub-daten), und was der kleinere Vorrat nicht kannte, war
+ * weg. Ausserdem war das die meiste Last in der einen Schreibreihe (lib/ablageGitDaten), in der dann die Foto-Pool-Speicherungen
+ * warteten. Jetzt: nur Neues, hoechstens einmal je NAMEN_ABSTAND_MS, und auf den frisch gelesenen Stand gesetzt (aendereJson) -
+ * vorhandene Eintraege bleiben, ein Name wird nur durch einen frisch von Epic geholten, gueltigen ersetzt.
+ */
+const namenNeu = NZ.neu;
+/*
+ * Fuenf Minuten, nicht eine (17.11.2026): jedes Schreiben liest, parst, schreibt und laedt die ganze Datei (14 MB, ~269.000 Eintraege) hoch - gemessen
+ * rund 0,5 s blockierte Ereignisschleife und +130 MB rss je Mal, und es belegt die eine Schreibreihe (lib/ablageGitDaten) mit einem 19-MB-Upload.
+ * Was dazwischen aufgeloest wird, steht in nameCache; nach einem Neustart fehlt hoechstens dieser Rest im Archiv und wird bei Epic neu geholt.
+ */
+const NAMEN_ABSTAND_MS = 5 * 60_000;
 
-async function namenLaden(): Promise<void> {
-  if (namenGeladen) return;
-  namenGeladen = true;
-  try {
-    const { liesJson } = await import('@/lib/ablage');
-    const gespeichert = await liesJson<Record<string, string>>(NAMEN_ABLAGE, {});
-    for (const [id, name] of Object.entries(gespeichert)) {
-      // Fruehere Fassungen legten auch gekuerzte Ids ab - die sind kein Name.
-      if (!nameCache.has(id) && name && name !== id.slice(0, 8)) nameCache.set(id, name);
-    }
-  } catch { /* ohne Vorrat wird eben neu aufgeloest */ }
+/** Ein Name, der in den Vorrat darf: nicht leer und keine gekuerzte Id (siehe unten). */
+const gueltigerName = (id: string, name: string | undefined): name is string => Boolean(name) && name !== id.slice(0, 8);
+
+/*
+ * Der Vorrat aus der Ablage ist der gemeinsame, nur lesende Stand aus lib/epicNamenVorrat (einmal je Prozess geparst, 17.11.2026). Bis dahin kopierte
+ * namenLaden alle ~269.000 Eintraege in nameCache (0,4 s und ~60 MB extra); nameCache haelt jetzt nur, was dieser Vorgang selbst von Epic geholt hat.
+ */
+async function namenVorrat(): Promise<Readonly<Record<string, string>>> {
+  try { return await epicNamen(); } catch { return {}; }
 }
 
 /**
- * Zurueckschreiben - beilaeufig, nicht im Weg der Antwort.
+ * Zurueckschreiben - beilaeufig, nicht im Weg der Antwort, gesammelt.
  *
- * Ein Besucher soll nicht darauf warten, dass fuenfhundert Namen abgelegt
- * werden. Schlaegt es fehl, ist auch das kein Grund, die Bestenliste nicht
- * auszuliefern: dann wird beim naechsten Mal wieder aufgeloest.
+ * Ein Besucher soll nicht darauf warten, dass Namen abgelegt werden. Schlaegt es fehl, ist auch das kein Grund, die Bestenliste nicht
+ * auszuliefern: die Namen bleiben vorgemerkt und gehen beim naechsten Mal mit.
  */
-async function namenSichern(): Promise<void> {
-  if (!namenSchmutzig) return;
-  namenSchmutzig = false;
+function namenSichern(): void {
+  if (!namenNeu.size || NZ.schreibt || NZ.uhr) return;
+  const warten = NZ.zuletzt + NAMEN_ABSTAND_MS - Date.now();
+  if (warten > 0) {
+    NZ.uhr = setTimeout(() => { NZ.uhr = null; namenSichern(); }, warten);
+    NZ.uhr.unref?.();
+    return;
+  }
+  void namenJetztSchreiben();
+}
+
+async function namenJetztSchreiben(): Promise<void> {
+  NZ.schreibt = true;
+  const teil = new Map(namenNeu);
   try {
-    const { schreibJson } = await import('@/lib/ablage');
-    await schreibJson(NAMEN_ABLAGE, Object.fromEntries(nameCache));
-  } catch { /* beim naechsten Mal wieder */ }
+    const { aendereJson } = await import('@/lib/ablage');
+    await aendereJson<Record<string, string>>(NAMEN_ABLAGE, {}, (vorrat) => {
+      for (const [id, name] of teil) if (gueltigerName(id, name)) vorrat[id] = name;
+    }, 1);
+    // Geschrieben: aus der Vormerkung nehmen, was inzwischen nicht schon wieder neuer ist. (Kein Durchlauf ueber alle Eintraege mehr - 0,4 s je Mal;
+    // es gibt einen Schreiber je Prozess, und gelesen wird ueber lib/epicNamenVorrat.)
+    for (const [id, name] of teil) if (namenNeu.get(id) === name) namenNeu.delete(id);
+  } catch { /* bleibt vorgemerkt - beim naechsten Mal wieder */ }
+  NZ.zuletzt = Date.now();
+  NZ.schreibt = false;
+  namenSichern();
 }
 
 let namenGebremstBis = 0;
 
 export async function loeseNamenAuf(ids: string[], token: string) {
-  await namenLaden();
+  const vorrat = await namenVorrat();
+  const bekannt = (id: string): string | undefined => {
+    const c = nameCache.get(id);
+    if (c) return c;
+    const v = vorrat[id];
+    return gueltigerName(id, v) ? v : undefined;
+  };
 
   const out: Record<string, string> = {};
   const fehlend: string[] = [];
   for (const id of new Set(ids)) {
-    const c = nameCache.get(id);
+    const c = bekannt(id);
     if (c && c !== id.slice(0, 8)) out[id] = c; else if ((ohneNamenBis.get(id) ?? 0) > Date.now()) out[id] = id.slice(0, 8); else fehlend.push(id);
   }
 
@@ -462,15 +516,18 @@ export async function loeseNamenAuf(ids: string[], token: string) {
        * auch wenn Epic den Namen spaeter wieder kennt.
        */
       // Auch nicht im Speicher des Vorgangs (15.11.2026: sonst blieb ein Konto bis zum Neustart "b830d2ba"); nur eine Minute nicht neu fragen.
-      if (name !== acc.id.slice(0, 8)) { namenSchmutzig = true; nameCache.set(acc.id, name); } else ohneNamenBis.set(acc.id, Date.now() + 60_000);
+      if (gueltigerName(acc.id, name)) {
+        if (bekannt(acc.id) !== name) namenNeu.set(acc.id, name);
+        nameCache.set(acc.id, name);
+      } else ohneNamenBis.set(acc.id, Date.now() + 60_000);
       if (ohneNamenBis.size > 50_000) ohneNamenBis.clear();
       out[acc.id] = name;
     }
   }
   for (const id of fehlend) if (!out[id]) out[id] = id.slice(0, 8);
 
-  // Beilaeufig ablegen, ohne die Antwort aufzuhalten.
-  void namenSichern();
+  // Beilaeufig ablegen, ohne die Antwort aufzuhalten (gesammelt, siehe namenNeu).
+  namenSichern();
   return out;
 }
 
@@ -547,6 +604,8 @@ export interface RohEintrag {
   percentile?: number;
   teamId?: string;
   teamAccountIds?: string[];
+  /** Je Konto die Flagge, die der Spieler in Fortnite gewaehlt hat ("GroupIdentity_GeoIdentity_<land>"). */
+  playerFlagTokens?: Record<string, string>;
   /** Epics Aufschluesselung der Punkte: je Stufe "PLACEMENT_STAT_INDEX:12" bzw. "TEAM_ELIMS_STAT_INDEX:1" Punkte und wie oft erreicht. */
   pointBreakdown?: Record<string, { pointsEarned?: number; timesAchieved?: number }>;
   sessionHistory?: Array<{
@@ -660,9 +719,10 @@ function formeEintrag(e: RohEintrag, namen: Record<string, string>): CupEintrag 
     punktePlatz: stufen.size ? +punktePlatz.toFixed(2) : undefined,
     punkteElims: elimWert ? +punkteElims.toFixed(2) : undefined,
     matches,
-    players: (e.teamAccountIds ?? []).map((id) => ({
-      id, name: namen[id] || id.slice(0, 8),
-    })),
+    players: (e.teamAccountIds ?? []).map((id) => {
+      const spielLand = landAusGeoToken(e.playerFlagTokens?.[id]);
+      return { id, name: namen[id] || id.slice(0, 8), ...(spielLand ? { spielLand } : {}) };
+    }),
   };
 }
 
@@ -935,7 +995,7 @@ export async function turnierOptik(): Promise<Record<string, TurnierOptik>> {
         untertitel: ti.title_line_2 || undefined,
         beschreibung: (ti.details_description || ti.flavor_description || '').trim() || undefined,
         kurzTitel: ti.short_format_title || undefined,
-        bild: ti.playlist_tile_image || ti.loading_screen_image || undefined,
+        bild: ti.playlist_tile_image || ti.loading_screen_image || ti.poster_front_image || ti.poster_back_image || undefined,
         posterVorn: ti.poster_front_image || undefined,
         farbe: ti.primary_color ? `#${ti.primary_color}` : undefined,
       };
@@ -1467,25 +1527,66 @@ type RohEvents = { events?: RohEvent[];
                resolvedWindowLocations?: Record<string, string[]> };
 
 /*
- * Die Events einer Region - wie ein PC und wie ein Handy sie sieht.
+ * Die Events einer Region - wie ein PC, ein Handy und eine PlayStation sie sehen.
  *
  * Epic zeigt je Plattform andere Events: am PC heisst ein Mobile Cup "...MobileCupAll" und hat kein einziges Spiel, die echten Spieltage
  * ("S42_HamiKumaMobileCup_EU", 1.111 Matches auf drei Seiten) sieht nur ein Handy (Betreiber, 29.10.2026: "Osirion hat Mobile-Statistics ...
- * wieso kann Osirion das und wir nicht"). Beide Listen werden zusammengelegt; ein leeres "All"-Fenster faellt in cupsGruppiert weg.
+ * wieso kann Osirion das und wir nicht").
+ *
+ * Und die konsolen-exklusiven Cups sieht nur eine Konsole: den PlayStation Cup liefert Epic ausschliesslich unter platform=PS4/PS5, nie
+ * unter Windows oder Android (Fortnite Tracker, 23.11.2026: der laufende BR PlayStation Cup mit ~17k Spielern fehlte im Katalog - die
+ * Diagnose scripts/abgleich-playstation.mjs zeigte das live Fenster "sichtbar nur unter: BR/PS4, BR/PS5"; nur ASIA war zusaetzlich unter
+ * Windows sichtbar, weshalb vorher ausgerechnet das veraltete ASIA-Fenster allein im Katalog stand). Darum wird auch PS5 abgefragt.
+ *
+ * Alle Listen werden zusammengelegt; ein leeres "All"-Fenster faellt in cupsGruppiert weg.
  */
 async function rohEvents(region: string): Promise<RohEvents> {
-  const [pc, handy] = await Promise.all([rohEventsFuer(region, 'Windows'), rohEventsFuer(region, 'Android').catch(() => ({} as RohEvents))]);
-  const ids = new Set((pc.events ?? []).map((e) => e.eventId));
-  const vorlagen = new Set((pc.templates ?? []).map((t) => t.eventTemplateId));
-  return {
-    events: [...(pc.events ?? []), ...(handy.events ?? []).filter((e) => !ids.has(e.eventId))],
-    templates: [...(pc.templates ?? []), ...(handy.templates ?? []).filter((t) => !vorlagen.has(t.eventTemplateId))],
-    payoutTables: { ...(handy.payoutTables ?? {}), ...(pc.payoutTables ?? {}) },
-    resolvedWindowLocations: { ...(handy.resolvedWindowLocations ?? {}), ...(pc.resolvedWindowLocations ?? {}) },
-  };
+  const leer = () => ({} as RohEvents);
+  const [pc, handy, konsole] = await Promise.all([
+    rohEventsFuer(region, 'Windows'),
+    rohEventsFuer(region, 'Android').catch(leer),
+    // PS5 deckt denselben PlayStation-Cup ab wie PS4 (Epic fuehrt beide identisch) - ein Abruf genuegt.
+    rohEventsFuer(region, 'PS5').catch(leer),
+  ]);
+  return mischeRohEvents([pc, handy, konsole]);
 }
 
-async function rohEventsFuer(region: string, plattform: 'Windows' | 'Android') {
+/*
+ * Mehrere Plattform-Abrufe einer Region zu einer Liste zusammenlegen.
+ *
+ * Die Reihenfolge ist Vorrang: der erste Abruf (Windows) bleibt die massgebliche Quelle fuer Titel, Metadaten und Auszahlungstabellen,
+ * spaetere steuern nur bei, was er nicht hatte. Zusammengelegt wird auf Fenster-Ebene, nicht nur auf Event-Ebene: taucht dasselbe Event
+ * unter zwei Plattformen mit verschiedenen Fenstern auf, bleibt die Vereinigung - sonst ginge ein Fenster verloren, das nur eine
+ * Plattform zeigt (etwa ein live PlayStation-Fenster eines Events, das Windows nur mit seinen alten Fenstern kennt).
+ */
+function mischeRohEvents(antworten: RohEvents[]): RohEvents {
+  const events = new Map<string, RohEvent>();
+  for (const a of antworten) {
+    for (const ev of a.events ?? []) {
+      const da = events.get(ev.eventId);
+      if (!da) {
+        events.set(ev.eventId, { ...ev, eventWindows: [...(ev.eventWindows ?? [])] });
+        continue;
+      }
+      const fensterIds = new Set((da.eventWindows ?? []).map((w) => w.eventWindowId));
+      for (const w of ev.eventWindows ?? []) if (!fensterIds.has(w.eventWindowId)) da.eventWindows!.push(w);
+      // Plattformen vereinen, damit die Kachel "PlayStation" auch dann zeigt, wenn das Event zuerst ueber Windows kam.
+      da.platforms = [...new Set([...(da.platforms ?? []), ...(ev.platforms ?? [])])];
+    }
+  }
+  const vorlagen = new Map<string, NonNullable<RohEvents['templates']>[number]>();
+  for (const a of antworten) for (const t of a.templates ?? []) if (!vorlagen.has(t.eventTemplateId)) vorlagen.set(t.eventTemplateId, t);
+  // Auszahlungen und Orte: bei gleichem Schluessel gewinnt der erste Abruf (Windows) - er wird zuletzt angewandt.
+  const payoutTables: Record<string, RohAuszahlung[]> = {};
+  const resolvedWindowLocations: Record<string, string[]> = {};
+  for (const a of [...antworten].reverse()) {
+    Object.assign(payoutTables, a.payoutTables ?? {});
+    Object.assign(resolvedWindowLocations, a.resolvedWindowLocations ?? {});
+  }
+  return { events: [...events.values()], templates: [...vorlagen.values()], payoutTables, resolvedWindowLocations };
+}
+
+async function rohEventsFuer(region: string, plattform: 'Windows' | 'Android' | 'PS5') {
   const { token, accountId } = await getToken();
   return req<{ events?: RohEvent[];
                templates?: Array<{ eventTemplateId: string; matchCap?: number; playlistId?: string }>;
@@ -1501,6 +1602,44 @@ async function rohEventsFuer(region: string, plattform: 'Windows' | 'Android') {
     { headers: { Authorization: token } });
 }
 
+/*
+ * Wann Epic zuletzt erfolgreich einen Katalog lieferte (eine Region genuegt).
+ *
+ * Ueber globalThis, weil Next diese Datei je Routen-Bauteil laedt (siehe NZ oben) - sonst
+ * haette jedes Bauteil seine eigene Uhr, und der Waechter in app/api/cup-catalog saehe mal
+ * die eine, mal die andere. Gebraucht fuer den Hinweis "Epic liefert seit X Minuten nicht".
+ */
+const EPIC_STAND = ((globalThis as { __comphubEpicKatalogStand?: { erfolg: number } })
+  .__comphubEpicKatalogStand ??= { erfolg: 0 });
+function epicErfolgMerken(): void { EPIC_STAND.erfolg = Date.now(); }
+/** Zeitpunkt (ms) des letzten erfolgreichen Epic-Katalogabrufs, oder 0, wenn noch keiner glueckte. */
+export function epicKatalogErfolgStand(): number { return EPIC_STAND.erfolg; }
+
+/**
+ * Wie viele Cups gerade ein laufendes oder noch kommendes Fenster haben - aus Beginn und Ende,
+ * Stand jetzt. Ein Fenster ist "aktuell", wenn es noch nicht begonnen hat (kommt) oder noch
+ * nicht geendet ist (live); nachgetragene Fenster ohne Endzeit zaehlen nur, solange sie in der
+ * Zukunft liegen.
+ */
+export function katalogAktuell(cups: CupGruppe[]): number {
+  const jetzt = Date.now();
+  return cups.filter((c) => Object.values(c.regionen ?? {}).flat()
+    .some((w) => jetzt < w.begin || (typeof w.end === 'number' && jetzt <= w.end))).length;
+}
+
+/**
+ * Soll der letzte gute Katalog stehen bleiben, statt durch den frisch gerechneten ersetzt zu werden?
+ *
+ * Ja, wenn der neue kein einziges laufendes oder kommendes Fenster mehr hat, der alte aber welche
+ * hatte. Dass wirklich alle Live- und Demnaechst-Cups im selben Augenblick enden, kommt nicht vor;
+ * ein solcher Einbruch stammt aus einem Epic-Ausfall (einzelne Regionen gescheitert, der Rest ohne
+ * aktuelle Cups). Dann ist der alte Stand der richtige - der neue wird ausgeliefert, aber nicht abgelegt.
+ */
+export function katalogVerschlechtert(neu: CupGruppe[], alt: CupGruppe[] | null | undefined): boolean {
+  if (!alt?.length) return false;
+  return katalogAktuell(neu) === 0 && katalogAktuell(alt) > 0;
+}
+
 // Alle Regionen einsammeln und je Cup zusammenfassen - so, wie ein Cup
 // tatsaechlich beworben wird: ein Turnier, mehrere Regionen.
 export async function cupsGruppiert(regionen: readonly string[] = REGIONEN) {
@@ -1510,12 +1649,29 @@ export async function cupsGruppiert(regionen: readonly string[] = REGIONEN) {
   const spuren = new Map<string, SperrSpur[]>();
 
   const alle = await Promise.all(regionen.map(async (r) => {
-    try { return { region: r, daten: await rohEvents(r) }; }
-    catch { return null; }
+    try { const daten = await rohEvents(r); epicErfolgMerken(); return { region: r, daten }; }
+    catch (e) { return { region: r, fehler: e as Error }; }
   }));
 
-  for (const eintrag of alle) {
-    if (!eintrag) continue;
+  /*
+   * Scheitern ALLE angefragten Regionen (Epic abgemeldet, gedrosselt, Zeitueberschreitung),
+   * ist das Ergebnis kein leerer Katalog, sondern ein unbekannter - und der Fehler muss hoch.
+   *
+   * Vorher wurde jede gescheiterte Region still zu null und uebersprungen; waren alle null,
+   * kam [] heraus. Dieses [] wurde als gueltige Antwort abgelegt und ueberschrieb den letzten
+   * guten Katalog. Die Events-Seite (modus=alle) baut dann nur noch aus dem Archiv - und zeigte
+   * fuer einige Minuten ausschliesslich alte, beendete Cups, waehrend Live und Demnaechst
+   * verschwanden (Betreiber: "alles eingefroren auf den 13. Nov."). Mit dem geworfenen Fehler
+   * behalten die Zwischenspeicher (gecacht, fertigeAntwort) stattdessen den letzten guten Stand,
+   * und eine abgelaufene Anmeldung kommt als EpicLoginNoetig/401 durch statt als leerer Liste.
+   */
+  const erfolgreich = alle.filter((e): e is { region: string; daten: RohEvents } => 'daten' in e);
+  if (regionen.length && erfolgreich.length === 0) {
+    const fehler = alle.map((e) => ('fehler' in e ? e.fehler : null)).find(Boolean);
+    throw fehler ?? new Error('Epic ist gerade nicht erreichbar.');
+  }
+
+  for (const eintrag of erfolgreich) {
     const { region, daten } = eintrag;
 
     // Wie viele Matches zaehlen - steht in der Vorlage, nicht im Fenster.
@@ -2074,7 +2230,8 @@ async function bilderNachKonto(): Promise<{
   const platzhalter = new Set<string>();
   try {
     const roh = await fs.readFile(path.join(DATEN_ORT, 'spielerbilder.json'), 'utf8');
-    const liste = JSON.parse(roh);
+    // Ohne die gesperrten alten Fotos (17.11.2026, lib/fotoSperre.mjs).
+    const liste = spielerbilderFrei(JSON.parse(roh));
     for (const e of (Array.isArray(liste) ? liste : Object.values(liste ?? {}))) {
       const id = (e as { epicId?: string })?.epicId;
       const datei = (e as { datei?: string })?.datei;

@@ -3,7 +3,7 @@
 /*
  * "Solo Stats" und "Team Stats" eines Cups wie bei Osirion: oben ein Konto-Auswahlfeld (das eigene, verifizierte Epic-Konto - oder die
  * Karte "Verify with Epic Games") und eine Spielersuche; darunter die Werte des gewaehlten Spielers. Bei einem Team-Cup stehen die
- * Mitspieler nebeneinander (Duo: zwei Spalten, Trio: drei), die eigene Spalte umrahmt, mit Pfeilen: wer bei einem Wert vorn liegt und wer
+ * Mitspieler nebeneinander (Duo: zwei Spalten, Trio: drei, Squad: vier - auf dem Handy bricht der Squad auf zwei mal zwei um), die eigene Spalte umrahmt, mit Pfeilen: wer bei einem Wert vorn liegt und wer
  * hinten. Bei einem Solo-Cup steht eine Spalte da, dazu rechts je Wert eine Kurve ueber die Matches.
  *
  * Der Betreiber (13.10.2026): "genau eins zu eins, nur mit meinen Farben ... bei Teams nebeneinander ... zu jedem einzelnen Stat eine
@@ -36,7 +36,7 @@ interface Eintrag {
 interface Replay { farmHolz?: number; farmStein?: number; farmMetall?: number; samHolz?: number; samStein?: number; samMetall?: number; killsNachAus?: number; jeSpiel?: Array<Array<string | number | null>>; schussEcht?: number; editOk?: number; schildHeilEcht?: number; schildWegEcht?: number; sturmSchaden?: number; busDank?: number; lebenWeg?: number; schadenAlle?: number; schadenBoden?: number; selbstHolz?: number; selbstStein?: number; selbstMetall?: number; editZahl?: number; editSek?: number; heilHp?: number; schildWeg?: number; schuss?: number; axt?: number; bauHolz?: number; bauStein?: number; bauMetall?: number; clutch?: number; lebenSek?: number; streckeM?: number; kills: number | null; knocks: number | null; tode: number | null; spiele: number | null; damage?: number; damageTaken?: number; hits?: number; headshots?: number; sturmSek?: number; wiederbelebt?: number; rebootet?: number }
 interface Mitglied { id: string; name: string; land: string | null; ich: boolean; szene: Record<string, number> | null; replay: Replay | null }
 interface Antwort {
-  ok: boolean; error?: string; id: string; name: string; dabei: boolean; ausserhalbListe?: boolean;
+  ok: boolean; error?: string; id: string; name: string; dabei: boolean; ausserhalbListe?: boolean; frischerStand?: boolean;
   rank: number | null; gesamt: number; top: number | null; eintrag: Eintrag | null;
   mitglieder: Mitglied[]; aktualisiert: string | null; szeneStand: string | null; szeneMatches: number;
   replayTeil?: { matches?: number; vonMindestens?: number } | null;
@@ -579,7 +579,10 @@ export default function SpielerDetail({ eventId, windowId, rueckPfad, solo, star
       {wahl && fehler && !laedt && <p className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/5 px-4 py-3 text-sm text-rose-300"><T>{fehler}</T></p>}
       {wahl && daten && !laedt && !daten.dabei && (
         <p className="mt-4 rounded-xl border border-white/[0.08] bg-zinc-900/50 px-4 py-3 text-sm text-slate-300">
-          <b className="text-slate-100">{daten.name || wahl.name}</b> <T>war in diesem Cup nicht dabei.</T>
+          <b className="text-slate-100">{daten.name || wahl.name}</b>{' '}
+          {daten.frischerStand
+            ? <T>steht noch nicht in der Bestenliste dieses Cups — solange der Cup läuft, kann es dauern, bis du auftauchst; nach dem Cup kommen die Werte aus den Replays.</T>
+            : <T>war in diesem Cup nicht dabei.</T>}
         </p>
       )}
 
@@ -589,13 +592,20 @@ export default function SpielerDetail({ eventId, windowId, rueckPfad, solo, star
           <div className="grid gap-4 lg:grid-cols-2">
             <div>
               <div className="rounded-xl border border-white/[0.06] bg-zinc-900/40 p-4">
-                <div className={`grid items-center gap-x-4 border-b border-white/[0.06] pb-3 ${team ? (mitglieder.length >= 3 ? 'grid-cols-3' : 'grid-cols-2') : 'grid-cols-1'}`}>
-                  {mitglieder.map((m, i) => (
-                    <p key={m.id} className={`flex items-center justify-center gap-2 text-center text-[14px] font-bold text-slate-50 ${i > 0 ? 'border-l border-white/[0.08]' : ''}`}>
+                {/* Eine Spalte je Mitglied - Duo zwei, Trio drei, Squad vier nebeneinander. Vorher griff fuer alles ab drei "grid-cols-3", dann
+                    stand bei einem Squad der vierte Spieler allein unter den ersten dreien statt neben ihnen. Auf Handybreite bricht der Squad auf zwei mal zwei um. */}
+                <div className={`grid items-center gap-x-4 border-b border-white/[0.06] pb-3 ${!team ? 'grid-cols-1' : mitglieder.length >= 4 ? 'grid-cols-2 sm:grid-cols-4' : mitglieder.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  {mitglieder.map((m, i) => {
+                    // Trennlinie links jeder Spalte ausser der ersten. Beim Squad, der auf dem Handy zweispaltig umbricht, traegt der dritte Spieler (erste Spalte der zweiten Reihe) die Linie erst ab sm, sonst saesse sie am linken Rand.
+                    const vierer = team && mitglieder.length >= 4;
+                    const trenner = i === 0 ? '' : vierer && i === 2 ? 'sm:border-l sm:border-white/[0.08]' : 'border-l border-white/[0.08]';
+                    return (
+                    <p key={m.id} className={`flex items-center justify-center gap-2 text-center text-[14px] font-bold text-slate-50 ${trenner}`}>
                       <span className="truncate">{m.name}</span>
                       <TeamFlagge groesse={16} laender={[m.land ?? undefined]} />
                     </p>
-                  ))}
+                    );
+                  })}
                 </div>
                 <div className="mt-3 flex items-baseline justify-between gap-3">
                   <p className="flex items-baseline gap-2">
@@ -758,7 +768,7 @@ export default function SpielerDetail({ eventId, windowId, rueckPfad, solo, star
 
           <p className="mt-3 text-[11px] leading-relaxed text-slate-600">
             {mitglieder.some((m) => m.szene)
-              ? <><T>Schaden, Treffer, Material, Sturm und Strecke stammen aus der Szene-Quelle und gelten je Spieltag zusammen, nicht je Match.</T> </>
+              ? <><T>Schaden, Treffer, Sturm und Strecke stammen aus unserer eigenen Replay-Auswertung und gelten je Spieltag zusammen, nicht je Match.</T> </>
               : daten.eigeneAuswertung
                 ? <><T>Schaden, Treffer und Kopftreffer sind aus den Replays deiner Lobbys gezählt; Eliminierungen, Zeit und Punkte kommen von Epic.</T> </>
               : mitglieder.some((m) => m.replay)

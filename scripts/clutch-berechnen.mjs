@@ -103,6 +103,13 @@ function vollAus(datei) {
 
 /** Bis so viele gelesene Matches wird ein Spieltag nach einer neuen Schadensregel ganz neu gelesen. */
 const NEU_LESEN_BIS = 400;
+/*
+ * Einzelne Spieltage einmal ganz neu lesen (ueber den Umbau: die veroeffentlichte Datei bleibt bis zum Ende), weil ihre Datei nachweislich nicht stimmt -
+ * Fenster -> Zeitpunkt. Gilt, bis ein Stand dieses Spieltags nach dem Zeitpunkt leer angefangen hat (clutch-zusammen.mjs schreibt "angefangen").
+ *   Performance Evaluation Cup Round 1 EU (16.11.2026): 207 Matches gelistet, bei 11 fehlen Spiele, Schaden und Treffer (Rohdaten aus einem fremden Stand,
+ *   siehe clutch-neu-rechnen.mjs) - 726 Spieler mit zu wenig Spielen, die Leaders ohne Builds und mit falschem Kreis.
+ */
+const NEU_LESEN = { S43_PerformanceEvaluation_Event2Round1_EU: '2026-11-16T15:30:00Z' };
 
 async function tag(eventId, windowId, idsVorab = null, teilweise = null) {
   const regeln = await wertung(eventId, windowId);
@@ -209,6 +216,22 @@ if (arg[0] === '--plan') {
   const grenze = Date.now() - 31 * 864e5;
   const liesDatei = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
   const LISTEN = path.join(ZIEL, '_listen.json');
+  const VORRANG = process.env.CLUTCH_VORRANG === '1';
+  let zurueck = 0;
+  /*
+   * --im-flug <ordner>: Teile juengerer Runden, die noch nicht abgelegt sind (scripts/clutch-teile-holen.mjs). Seit die naechste Runde nicht mehr auf die
+   * Ablage wartet (16.11.2026), stuenden ihre Matches sonst noch einmal im Plan - und ein Teil mit schon vorhandenen Matches wird beim Einarbeiten ganz
+   * uebersprungen.
+   */
+  const imFlug = new Map(); const imFlugNeu = new Set(); let imFlugZahl = 0;
+  const flugOrdner = wert('--im-flug');
+  for (const n of flugOrdner && fs.existsSync(flugOrdner) ? fs.readdirSync(flugOrdner).filter((x) => /__\d+\.json$/.test(x)) : []) {
+    const t = liesDatei(path.join(flugOrdner, n));
+    if (!t?.windowId) continue;
+    if (t.neuAnfang) imFlugNeu.add(t.windowId);
+    const s = imFlug.get(t.windowId) ?? imFlug.set(t.windowId, new Set()).get(t.windowId);
+    for (const id of [...(t.matches ?? []).map((m) => m.id), ...(t.ohne ?? [])]) { if (!s.has(id)) imFlugZahl += 1; s.add(id); }
+  }
   const listen = liesDatei(LISTEN) ?? {};
   const fenster = new Map();
   const epicOrdner = path.join(DATEN, 'epic-spieltage');
@@ -306,7 +329,13 @@ if (arg[0] === '--plan') {
       || ((da.schadenFassung ?? 0) < 19 && f.ids.size <= 3000 && Date.now() > Date.UTC(2026, 10, 15, 21, 25))
       // Fassung 20 (15.11.2026): Mats Farmed exakt (nur Spitzhacke; Aufheben mit der Menge des Pickups getrennt, vorher rund 13 % zu viel), Mats Collected je Quelle,
       // Strecke am Boden wie Epic (vorher Proben alle 10 s, hochgerechnet: Median 12 % daneben). Spieltage der letzten 14 Tage bis 3.000 Matches neu.
-      || ((da.schadenFassung ?? 0) < 20 && f.ids.size <= 3000 && Date.now() - f.datum < 14 * 864e5));
+      || ((da.schadenFassung ?? 0) < 20 && f.ids.size <= 3000 && Date.now() - f.datum < 14 * 864e5)
+      // Fassung 21 (16.11.2026): Damage auch aus Gameplay-Effekten (LoudKiwi-Explosion, MoonFlax-Bolzen, Rakete) und vom Jagdgewehr-Geschoss - vorher je Spieler
+      // rund 1,3-2,2 % zu wenig gegen Epics DamageDealt. Im Team-Modus gibt es nur den Replay-Wert, deshalb neu lesen: Spieltage der letzten 14 Tage bis 3.000
+      // Matches, erst nach der EU LCQ vom 16.11. (18:00-20:30 UTC) und ihrer Auswertung. Die veroeffentlichte Datei bleibt bis zum Ende stehen (clutch-umbau).
+      || ((da.schadenFassung ?? 0) < 21 && f.ids.size <= 3000 && Date.now() - f.datum < 14 * 864e5 && Date.now() > Date.UTC(2026, 10, 16, 21, 30))
+      // Einzeln angeordnet (NEU_LESEN oben).
+      || (!!NEU_LESEN[f.windowId] && !(String(da.angefangen ?? '') > NEU_LESEN[f.windowId])));
     /*
      * Werte je Match verloren (15.11.2026): "Clutch ablegen" lud clutch-je/ nicht hoch, der naechste Lauf verwarf die Zeilen des vorigen (scripts/clutch-je-abgleich.mjs zaehlt
      * sie als jeFehlt). Solche Spieltage einmal ganz neu lesen - nur die der letzten 14 Tage (Epic haelt Replays 31 Tage, mit Abstand) bis 3.000 Matches, nicht, wenn sie
@@ -332,10 +361,20 @@ if (arg[0] === '--plan') {
      */
     const ohneNochmal = Date.now() - f.datum < 3 * 864e5 && Date.now() - Date.parse(da?.ohneVersucht ?? da?.gerechnet ?? 0) > 2 * 3600_000;
     const fertig = new Set(gilt ? [...(da.matches ?? []).map((m) => m.id), ...(ohneNochmal ? [] : (da.ohne ?? []))] : []);
+    // Unterwegs (gelesen, noch nicht abgelegt) - nicht ein zweites Mal planen. Ein Neuanfang plant alles neu - ausser er ist schon unterwegs (Teile mit
+    // neuAnfang im Flug): dann gehoeren deren Matches zum neuen Stand.
+    if ((!neuAnfang && !jeNeu && !haengt) || imFlugNeu.has(f.windowId)) for (const id of imFlug.get(f.windowId) ?? []) fertig.add(id);
     const offen = [...f.ids].filter((id) => !fertig.has(id));
     if (!offen.length) continue;
+    /*
+     * Vorrang fuer einen grossen Cup (CLUTCH_VORRANG=1, 16.11.2026): solange einer laeuft oder vor kurzem endete (scripts/frischer-cup.mjs --gross), nur
+     * Spieltage der letzten zwei Tage, kein Neu-Lesen aelterer - die Runde ist dann in Minuten durch und die naechste holt die neuen Matches.
+     */
+    if (VORRANG && (Date.now() - f.datum > 2 * 864e5 || ((neuAnfang || jeNeu || haengt) && Date.now() - f.datum > 6 * 3600_000))) { zurueck += offen.length; continue; }
     raus.push({ eventId: f.eventId, windowId: f.windowId, datum: f.datum, eu: /_EU$/i.test(f.windowId), gesamt: f.ids.size, offen, neuAnfang: neuAnfang || jeNeu || haengt });
   }
+  if (zurueck) console.log(`Vorrang fuer einen grossen Cup: ${zurueck} offene Matches aelterer Spieltage und Neu-Lesen warten`);
+  if (imFlugZahl) console.log(`Unterwegs (gelesen, noch nicht abgelegt): ${imFlugZahl} Matches - nicht neu geplant`);
   // Was in den letzten zwei Tagen endete zuerst (Europa vor dem Rest, das aelteste zuerst - es hat die naechste Frist), dann der Rest (Europa zuerst,
   // das neueste zuerst).
   const frisch = (t) => Date.now() - t.datum < 2 * 864e5;
@@ -346,14 +385,17 @@ if (arg[0] === '--plan') {
    * stand nach zehn Tagen noch ohne Schaden da. Frisch Beendetes bleibt vorn.
    */
   const klein = (t) => t.gesamt <= 300;
-  raus.sort((a, b) => (Number(frisch(b)) - Number(frisch(a))) || (Number(klein(b)) - Number(klein(a))) || (cupVorrang(a.windowId) - cupVorrang(b.windowId)) || (Number(b.eu) - Number(a.eu)) || (frisch(a) ? b.datum - a.datum : b.datum - a.datum));
+  // Bei Vorrang zuerst die grossen Cups selbst (cupVorrang 0), dann erst die kleinen - sonst kamen Ranked-Spieltage mit 220 Matches vor die laufende LCQ.
+  raus.sort((a, b) => (Number(frisch(b)) - Number(frisch(a))) || (VORRANG ? cupVorrang(a.windowId) - cupVorrang(b.windowId) : 0) || (Number(klein(b)) - Number(klein(a))) || (cupVorrang(a.windowId) - cupVorrang(b.windowId)) || (Number(b.eu) - Number(a.eu)) || (frisch(a) ? b.datum - a.datum : b.datum - a.datum));
   const offenGesamt = raus.reduce((n, t) => n + t.offen.length, 0);
   // 150 Matches je Rechner: das sind bei rund 40 je Minute keine vier Minuten - je mehr Rechner, desto eher ist ein frischer Cup fertig.
-  const rechner = Math.min(Math.max(1, Number(process.env.CLUTCH_RECHNER) || 8), Math.max(1, Math.ceil(offenGesamt / 150)));
+  const rechner = Math.min(Math.max(1, Number(process.env.CLUTCH_RECHNER) || 8), Math.max(1, Math.ceil(offenGesamt / (VORRANG ? 60 : 150))));
   // Die Punktetabelle holt der Planer einmal fuer alle Rechner - acht Rechner, die sie zugleich bei Epic holen, laufen leicht in "zu viele Anmeldungen",
   // und ein Rechner ohne Tabelle rechnete bisher still ohne Clutch-Punkte weiter.
   for (const t of raus) { try { t.regeln = await wertungSicher(t.eventId, t.windowId); } catch { t.regeln = []; } }
-  fs.writeFileSync(ziel, JSON.stringify({ erstellt: new Date().toISOString(), fenster: raus }));
+  // stand: wann der Stand vom Release geholt wurde (CLUTCH_STAND_ZEIT, clutch-rechnen.yml) - danach richtet sich, ob ein verlangter Neuanfang noch gilt
+  // (scripts/clutch-zusammen.mjs).
+  fs.writeFileSync(ziel, JSON.stringify({ erstellt: new Date().toISOString(), stand: process.env.CLUTCH_STAND_ZEIT || null, fenster: raus }));
   for (const t of raus.slice(0, 15)) console.log(`  ${t.windowId.padEnd(52)} ${String(t.offen.length).padStart(6)} offen von ${t.gesamt}`);
   console.log(`Plan: ${offenGesamt} offene Matches aus ${raus.length} Spieltagen - ${offenGesamt ? rechner : 0} Rechner`);
   if (process.env.GITHUB_OUTPUT) {
@@ -405,6 +447,8 @@ if (arg[0] === '--plan') {
     const teil = liesDatei(teilDatei) ?? neuerTeil({ eventId: t.eventId, windowId: t.windowId, regeln, gesamt: t.gesamt });
     teil.strecke ??= {};
     teil.neuAnfang = !!t.neuAnfang;
+    // Wann der Plan entstand - clutch-zusammen.mjs beachtet neuAnfang nur, wenn der jetzige Stand vorher anfing (ein Teil kann mehrmals vorbeikommen).
+    teil.geplant = plan.stand || plan.erstellt || null;
     // Matches, die in diesem Lauf scheiterten (Download oder Leser) - clutch-zusammen.mjs zaehlt die Fehlversuche ueber die Laeufe.
     teil.fehler ??= [];
     teil.gesamt = Math.max(teil.gesamt ?? 0, t.gesamt);

@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { vipWerkzeug, wer } from '@/lib/pov';
-import { finde } from '@/lib/matchFinder';
+import { finde, alleFreunde } from '@/lib/matchFinder';
 import { getToken } from '@/lib/epicCups';
+import { dienstAbruf } from '@/lib/epicFreundeStatus';
 
 /*
  * Der Match-ID-Finder fuer VIPs (lib/matchFinder): GET ?ids=<Konto>,<Konto> (hoechstens zwoelf) - je Spieler das laufende Match (Match-ID zum Zuschauen im
  * Spiel) und die gespielten Matches der laufenden und eben beendeten Cups. Nur fuer VIPs und den Admin; der Admin bekommt dazu den Rohwert von Epics
- * "liveSessions", bis feststeht, wie Epic ihn waehrend eines Cups fuellt.
+ * "liveSessions", bis feststeht, wie Epic ihn waehrend eines Cups fuellt. Dazu je Spieler der Verlauf (lib/matchVerlauf): jede gesehene Sitzung bleibt stehen.
+ * ?ansicht=freunde (nur Admin): alle Epic-Freunde des Bot-Kontos "comphub." (nicht die des persoenlichen Kontos des Betreibers).
  */
 
 export const dynamic = 'force-dynamic';
@@ -21,6 +23,24 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: false, error: 'Nur für VIPs.' }, { status: 403, headers: nie });
   }
   if (!vipWerkzeug(ich, 'matchfinder')) return NextResponse.json({ ok: false, error: 'Für dein Konto nicht freigeschaltet.' }, { status: 403, headers: nie });
+  // ?ansicht=diagnose&id=<epicId>: nur fuer den Admin - was beim Bot-Konto vom Status dieses Kontos ankommt (scripts/xmpp-dienst.mjs, GET /diagnose).
+  if (new URL(request.url).searchParams.get('ansicht') === 'diagnose') {
+    if (ich.rolle !== 'admin') return NextResponse.json({ ok: false, error: 'Nur für den Admin.' }, { status: 403, headers: nie });
+    const id = (new URL(request.url).searchParams.get('id') ?? '').replace(/-/g, '').toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(id)) return NextResponse.json({ ok: false, error: 'id fehlt' }, { status: 400, headers: nie });
+    const versuch = new URL(request.url).searchParams.get('versuch') === '1' ? '&versuch=1' : '';
+    const d = await dienstAbruf<Record<string, unknown>>(`/diagnose?id=${id}${versuch}`);
+    return NextResponse.json(d ? { ok: true, ...d } : { ok: false, error: 'XMPP-Dienst nicht erreichbar oder noch alte Fassung' }, { headers: nie });
+  }
+  // ?ansicht=freunde: nur fuer den Admin - alle Epic-Freunde des Bot-Kontos "comphub." mit Live-Status, Match-ID und Verlauf (lib/matchFinder alleFreunde).
+  if (new URL(request.url).searchParams.get('ansicht') === 'freunde') {
+    if (ich.rolle !== 'admin') return NextResponse.json({ ok: false, error: 'Nur für den Admin.' }, { status: 403, headers: nie });
+    try {
+      return NextResponse.json({ ok: true, jetzt: Date.now(), ...(await alleFreunde()) }, { headers: nie });
+    } catch {
+      return NextResponse.json({ ok: false, error: 'Nicht ladbar' }, { status: 424, headers: nie });
+    }
+  }
   // ?name=<Epic-Name>: das Konto zu einem genauen Anzeigenamen (fuer Spieler, die die Szene-Suche nicht kennt - etwa aus offenen Cups).
   const name = (new URL(request.url).searchParams.get('name') ?? '').trim();
   if (name) {

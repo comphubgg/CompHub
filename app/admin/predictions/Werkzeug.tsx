@@ -30,7 +30,11 @@ import { useT } from '@/app/components/SprachProvider';
 import { MARKE } from '@/lib/marke';
 import { brBildFuer, inselAusPlaylist } from '@/lib/inseln';
 import { speichereLeinwand } from '@/app/lib/bildSpeichern';
-import { NOBLE_BILD_TEXT, zeigtNoble } from '@/lib/kartenQuelle';
+import { spotQuelle, zeigtNoble } from '@/lib/kartenQuelle';
+import { nobleSpotsAnzeige } from '@/lib/nobleAnzeige';
+import { anker } from '@/lib/prognoseKarte';
+import { zeichneNobleZeichen } from '@/lib/nobleZeichen';
+import NobleWasserzeichen from '@/app/components/NobleWasserzeichen';
 import { gruppenName } from '@/lib/fensterName';
 import type { FeldErgebnis, FeldHinweis } from '@/lib/prognoseFeld';
 import { GLOBALS_EVENT } from '@/lib/globalsCup';
@@ -189,24 +193,6 @@ function imPolygon(p: Punkt, ecken: Punkt[]) {
       && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) drin = !drin;
   }
   return drin;
-}
-
-/**
- * Wie breit ist die Form auf einer bestimmten Hoehe, und wo liegt dort ihre
- * Mitte? Bei schraegen oder spitz zulaufenden Formen ist das je Zeile
- * verschieden - das umschliessende Rechteck wuerde die Beschriftung neben
- * die Flaeche setzen.
- */
-function spanneBei(punkte: Punkt[], y: number): { mitte: number; breite: number } | null {
-  const schnitte: number[] = [];
-  for (let i = 0, j = punkte.length - 1; i < punkte.length; j = i++) {
-    const a = punkte[i], b = punkte[j];
-    if ((a.y > y) === (b.y > y)) continue;
-    schnitte.push(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x));
-  }
-  if (schnitte.length < 2) return null;
-  const links = Math.min(...schnitte), rechts = Math.max(...schnitte);
-  return { mitte: (links + rechts) / 2, breite: rechts - links };
 }
 
 /**
@@ -571,6 +557,12 @@ export default function PrognosenWerkzeug({ globals = false, eigen = false }: {
    */
   const [formenAn, setFormenAn] = useState(false);
   const [gewaehlteForm, setGewaehlteForm] = useState<string | null>(null);
+  /*
+   * Was gezeichnet wird: Noble-Formen leicht vereinfacht (lib/formVereinfachen - Wunsch von Noble Practice, 16.11.2026). Bearbeitet und
+   * gespeichert werden die Originale (spots); die gerade gewaehlte Form steht beim Bearbeiten im Original da.
+   */
+  const anzeigeSpots = useMemo(() => nobleSpotsAnzeige(spots, (sp) => spotQuelle({ region: ziel?.region, windowId: ziel?.windowId }, sp) === 'noble'),
+    [spots, ziel?.region, ziel?.windowId]);
   const [formenStand, setFormenStand] = useState('');
   /** Welches Zeichenwerkzeug liegt an? */
   const [werkzeug, setWerkzeug] = useState<'rechteck' | 'polygon' | null>(null);
@@ -1005,7 +997,7 @@ export default function PrognosenWerkzeug({ globals = false, eigen = false }: {
    */
   const einheitsGroesse = useMemo(() => {
     const werte: number[] = [];
-    for (const sp of spots) {
+    for (const sp of anzeigeSpots) {
       const keys = aufSpot[sp.id] ?? [];
       const r = rahmen(sp.punkte);
       const anzahl = keys.length || 1;
@@ -1022,7 +1014,7 @@ export default function PrognosenWerkzeug({ globals = false, eigen = false }: {
     if (!werte.length) return 1.2;
     werte.sort((a, b) => a - b);
     return Math.max(1.1, Math.min(werte[Math.floor(werte.length / 3)], 2.0));
-  }, [spots, aufSpot, zeilenFuer]);
+  }, [anzeigeSpots, aufSpot, zeilenFuer]);
 
   /**
    * Karte und Rangliste als ein Bild.
@@ -1092,7 +1084,7 @@ export default function PrognosenWerkzeug({ globals = false, eigen = false }: {
     const zuX = (x: number) => RAND + (x / 100) * KARTE;
     const zuY = (y: number) => RAND + (y / 100) * KARTE;
 
-    for (const sp of spots) {
+    for (const sp of anzeigeSpots) {
       const keys = aufSpot[sp.id] ?? [];
       g.beginPath();
       sp.punkte.forEach((p, i) => {
@@ -1115,24 +1107,22 @@ export default function PrognosenWerkzeug({ globals = false, eigen = false }: {
         : (sp.name ? [[sp.name]] : []);
       if (!saetze.length) continue;
 
-      const r = rahmen(sp.punkte);
-      const mx = zuX(r.links + r.breite / 2);
+      // Alle Namen als ein Block um die sichtbare Mitte der Form (anker) - wie auf dem Bildschirm, nie an den Rand verteilt (Betreiber, 16.11.2026).
+      const ak = anker(sp.punkte);
+      const mx = zuX(ak.x);
       const grad = (einheitsGroesse / 100) * KARTE;
       g.font = `700 ${grad}px Inter, system-ui, sans-serif`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
 
-      const hoeheProTeam = (r.hoehe / saetze.length / 100) * KARTE;
-      saetze.forEach((texte, i) => {
-        const oben = zuY(r.oben) + i * hoeheProTeam;
-        texte.forEach((text, z) => {
-          const y = oben + (hoeheProTeam / (texte.length + 1)) * (z + 1);
-          g.lineWidth = Math.max(2, grad * 0.18);
-          g.strokeStyle = 'rgba(0,0,0,0.85)';
-          g.strokeText(text, mx, y);
-          g.fillStyle = '#ffffff';
-          g.fillText(text, mx, y);
-        });
+      const alle = saetze.flat();
+      alle.forEach((text, z) => {
+        const y = zuY(ak.y) + (z - (alle.length - 1) / 2) * grad * 1.12;
+        g.lineWidth = Math.max(2, grad * 0.18);
+        g.strokeStyle = 'rgba(0,0,0,0.85)';
+        g.strokeText(text, mx, y);
+        g.fillStyle = '#ffffff';
+        g.fillText(text, mx, y);
       });
     }
 
@@ -1239,13 +1229,8 @@ export default function PrognosenWerkzeug({ globals = false, eigen = false }: {
       logo.src = '/logos/CompHub-Logo-frei.png';
     });
 
-    // Quelle der Landepunkte unten links in der Karte - wie auf /globals-solos. Nur Noble, nie Vital (lib/kartenQuelle).
-    if (zeigtNoble({ region: ziel?.region, windowId: ziel?.windowId }, spots)) {
-      const rand = Math.round(KARTE * 0.022);
-      g.save(); g.fillStyle = 'rgba(255,255,255,0.8)'; g.font = `600 ${Math.round(KARTE * 0.014)}px Segoe UI, system-ui, sans-serif`;
-      g.textAlign = 'left'; g.textBaseline = 'bottom'; g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 6;
-      g.fillText(NOBLE_BILD_TEXT, RAND + rand, RAND + KARTE - Math.round(rand * 0.5)); g.restore();
-    }
+    // Landepunkte von Noble Practice: das Noble-Wasserzeichen auf der Karte im Bild (lib/nobleZeichen - Bedingung von Noble, 16.11.2026). Nur Noble, nie Vital.
+    if (zeigtNoble({ region: ziel?.region, windowId: ziel?.windowId }, spots)) zeichneNobleZeichen(g, RAND, RAND, KARTE, KARTE);
 
     try {
       await speichereLeinwand(
@@ -2696,11 +2681,14 @@ export default function PrognosenWerkzeug({ globals = false, eigen = false }: {
 
               {/* thecomphub.com, wie auf jeder Karte - unter den Formen. */}
               <div className="pointer-events-none absolute inset-0 overflow-hidden"><KartenWasserzeichen /></div>
+              {/* Landepunkte von Noble Practice: Noble-Wasserzeichen und Hinweis (Bedingung von Noble, 16.11.2026). */}
+              {zeigtNoble({ region: ziel?.region, windowId: ziel?.windowId }, spots) && <NobleWasserzeichen />}
 
               <svg viewBox="0 0 100 100" preserveAspectRatio="none"
                 className={`absolute inset-0 h-full w-full ${formenAn
                   ? '' : 'pointer-events-none'}`}>
-                {spots.map((sp) => {
+                {anzeigeSpots.map((a, ai) => {
+                  const sp = formenAn && gewaehlteForm === a.id ? spots[ai] : a;
                   const belegt = (aufSpot[sp.id] ?? []).length;
                   const dran = formenAn && gewaehlteForm === sp.id;
                   // Farben wie beim Vorbild (app/lib/kartenStil); Randstaerke,
@@ -2772,35 +2760,28 @@ export default function PrognosenWerkzeug({ globals = false, eigen = false }: {
                 * Zoomen auf dem Bildschirm gleich gross, ohne dass die Karte
                 * neu gezeichnet werden muss.
                 */}
-              {spots.map((sp) => {
+              {anzeigeSpots.map((a, ai) => {
+                const sp = formenAn && gewaehlteForm === a.id ? spots[ai] : a;
                 const keys = aufSpot[sp.id] ?? [];
                 if (!keys.length) return null;
                 const r = rahmen(sp.punkte);
                 const anzahl = keys.length;
-                const mitteX = r.links + r.breite / 2;
+                // Alle Namen als ein Block um die sichtbare Mitte der Form (lib/prognoseKarte anker: groesster Abstand zum Rand) - nie an den Rand verteilt (Betreiber, 16.11.2026).
+        const ak = anker(sp.punkte);
 
                 return (
                   <div key={sp.id} data-form={sp.id}
                     className="karten-beschriftung pointer-events-none absolute z-10 flex
                                flex-col items-center text-center"
                     style={{
-                      left: `${r.links}%`, top: `${r.oben}%`,
+                      left: `${ak.x - r.breite / 2}%`, top: `${ak.y - r.hoehe / 2}%`,
                       width: `${r.breite}%`, height: `${r.hoehe}%`,
-                      justifyContent: anzahl === 1 ? 'center' : 'space-between',
+                      justifyContent: 'center',
                       paddingBlock: 'calc(0.45cqw / var(--z, 1))',
                     }}>
-                    {keys.map((k, i) => {
+                    {keys.map((k) => {
                       const texte = zeilenFuer(k, anzahl === 1);
                       if (!texte.length) return null;
-                      // Waagerecht mittig in der Spanne auf der Hoehe der Zeile -
-                      // bei einer schraegen Form liegt die anders als die Mitte
-                      // des umschliessenden Rechtecks.
-                      const yProz = anzahl === 1
-                        ? r.oben + r.hoehe / 2
-                        : r.oben + r.hoehe * (0.1 + 0.8 * (i / (anzahl - 1)));
-                      const spanne = sp.form === 'rechteck' ? null : spanneBei(sp.punkte, yProz);
-                      const versatz = spanne && r.breite > 0
-                        ? ((spanne.mitte - mitteX) / r.breite) * 100 : 0;
                       return (
                         <div key={k} draggable={!karteFest}
                           onDragStart={(ev) => {
@@ -2809,7 +2790,7 @@ export default function PrognosenWerkzeug({ globals = false, eigen = false }: {
                           onClick={() => vonForm(sp.id, k)}
                           title={karteFest ? undefined : uebs('Klick entfernt das Team von dieser Form')}
                           className={`relative ${karteFest ? '' : 'pointer-events-auto cursor-pointer'}`}
-                          style={versatz ? { left: `${versatz}%` } : undefined}>
+                         >
                           {texte.map((t, z) => (
                             <p key={z} className="karten-name"
                               style={{ fontSize: `calc(${einheitsGroesse}cqw / var(--z, 1))` }}>

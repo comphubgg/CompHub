@@ -118,6 +118,18 @@ export type MitteGrund = {
   fertig: boolean;
 };
 
+/** Was je Spieltag in prognose-mitte.json steht. fassung 3: vorabFest (eingefroren), einmalGesetzt (das eine Update kleiner Cups), live (nur gemerkt). */
+type MitteMerk = {
+  wert: number | null; nachSpielen: number; zeit: number; fassung?: number; grund?: MitteGrund;
+  vorabFest?: number | null; einmalGesetzt?: boolean; live?: { wert: number; nachSpielen: number; grund: MitteGrund };
+};
+
+/** Grosse Cups: die Prognose bleibt den ganzen Cup ueber eine Zahl (Betreiber, 19.11.2026). */
+const GROSSE_CUPS = /FNCS|Heat|LastChance|LCQ|Divisional|PerformanceEval|GlobalChampionship|Major|Finals?/i;
+function istGrosserCup(windowId: string, eventId: string): boolean {
+  return GROSSE_CUPS.test(windowId) || GROSSE_CUPS.test(eventId);
+}
+
 /** Die Prognose aus Grenze, Stand und Vorab-Prognose - nie unter der Grenze von jetzt. */
 function mitteRechnen(art: 'lobby' | 'offen', grenze: number, stand: number, spiele: number, vorab: number | null): { wert: number; grund: MitteGrund } | null {
   const basis = { grenze, stand: Math.round(stand * 100) / 100, spiele, vorab };
@@ -332,14 +344,23 @@ async function holeRoh(request: Request) {
    * ist mit Runde 1 vergleichbar, nicht mit einem Finale - dort gelten
    * andere Punktzahlen, weil weniger Teams antreten.
    */
-  const meine = reihe(window_);
-  let frueher = alle
-    .filter((f) => f.windowId !== window_
-      && reihe(f.windowId) === meine
-      && f.begin < dieser.begin
-      && f.status === 'vorbei')
-    .sort((a, b) => b.begin - a.begin)
-    .slice(0, AUSGABEN);
+  /*
+   * Die Vorsaison nur, solange die laufende Saison noch nicht genug hergibt (Betreiber, 19.11.2026: Performance Evaluation Event 3 EU - die letzten beiden
+   * echten Grenzen lagen bei 324 und 325, der Schnitt nahm S42 Event 9 mit 390 dazu). Gibt es zwei Ausgaben derselben Reihe aus der Saison des Spieltags,
+   * zaehlen nur diese - die Vorsaison hatte ein anderes Feld und andere Punkte. "rein" heisst: die Vorlage besteht nur aus der laufenden Saison.
+   */
+  const saisonVon = (w: string) => /^S(\d+)_/i.exec(w)?.[1] ?? '';
+  const vorgaenger = (f: typeof alle[number]) => {
+    const liste = alle
+      .filter((x) => x.windowId !== f.windowId && reihe(x.windowId) === reihe(f.windowId) && x.begin < f.begin && x.status === 'vorbei')
+      .sort((a, b) => b.begin - a.begin)
+      .slice(0, AUSGABEN);
+    const eigene = liste.filter((x) => saisonVon(x.windowId) === saisonVon(f.windowId));
+    return eigene.length >= 2 ? { liste: eigene, rein: true } : { liste, rein: false };
+  };
+  const eigeneReihe = vorgaenger(dieser);
+  let frueher = eigeneReihe.liste;
+  let saisonrein = eigeneReihe.rein;
   /*
    * Kein frueherer Lauf desselben Cups (einmalige Skin-Cups): die letzten Ausgaben aehnlicher Cups - gleiche Art (Skin-Cup, Cash Cup, ...), gleiche
    * Teamgroesse, gleiche Region, nicht aelter als 60 Tage. Die Titel stehen in der Antwort, damit nachpruefbar bleibt, woher die Zahl kommt.
@@ -367,7 +388,7 @@ async function holeRoh(request: Request) {
   if (/Heat\d+/i.test(dieser.windowId)) {
     const heats = alle.filter((f) => f.eventId === dieser.eventId && f.windowId !== dieser.windowId && f.status === 'vorbei'
       && f.windowId.replace(/Heat\d+/i, 'Heat#') === dieser.windowId.replace(/Heat\d+/i, 'Heat#'));
-    if (heats.length) { frueher = heats.sort((x, y) => y.begin - x.begin).slice(0, AUSGABEN); aehnlich = true; vortag = true; heatVorlage = true; }
+    if (heats.length) { frueher = heats.sort((x, y) => y.begin - x.begin).slice(0, AUSGABEN); aehnlich = true; vortag = true; heatVorlage = true; saisonrein = false; }
   }
   if (!frueher.length) {
     const art = artVon.get(dieser.windowId);
@@ -519,7 +540,8 @@ async function holeRoh(request: Request) {
   const ZUSCHLAG = 5; // wie QUAL_ZUSCHLAG auf der Event-Seite
   // Offene LCQ und LCQ-Finale haben dieselbe Event-Kennung ("..._LastChanceQualifier_<R>") - ohne den Zusatz lernte das Finale aus der offenen Runde (16.11.2026).
   const art = `${dieser.eventId.replace(/^epicgames_S\d+_/i, '').replace(/_[A-Z]+$/, '')}|${/Round(\d+)/i.exec(dieser.windowId)?.[1] ?? (/Heat/i.test(dieser.windowId) ? 'heat' : '')}${stufe(dieser) === 'lcq-finale' ? '|finale' : ''}`;
-  type Lern = { windowId: string; art: string; prognose: number; tatsaechlich: number; zeit: number };
+  /* rein/schwelle: seit 19.11.2026 mitgeschrieben - ob die Vorlage nur aus der laufenden Saison bestand, und fuer welchen Platz. */
+  type Lern = { windowId: string; art: string; prognose: number; tatsaechlich: number; zeit: number; rein?: boolean; schwelle?: number };
   let korrektur = 0; let gelernt = 0;
   /* Woraus die Korrektur gelernt ist - fuer die Erklaerung an der Prognose. */
   let korrekturAus: Array<{ windowId: string; prognose: number; tatsaechlich: number }> = [];
@@ -528,18 +550,64 @@ async function holeRoh(request: Request) {
     const lern = await liesJson<Lern[]>('prognose-lernen.json', []);
     const fertig = !laeuft && typeof dieser.end === 'number' && jetzt > dieser.end + 30 * 60_000;
     if (fertig && tatsaechlich !== null && schnitt !== null && !lern.some((l) => l.windowId === dieser.windowId)) {
-      lern.push({ windowId: dieser.windowId, art, prognose: schnitt + (aehnlich ? 0 : ZUSCHLAG), tatsaechlich, zeit: Date.now() });
+      lern.push({ windowId: dieser.windowId, art, prognose: schnitt + (aehnlich ? 0 : ZUSCHLAG), tatsaechlich, zeit: Date.now(), rein: saisonrein, schwelle });
       await schreibJson('prognose-lernen.json', lern.slice(-400)).catch(() => { /* beim naechsten Aufruf */ });
     }
-    const gleiche = lern.filter((l) => l.art === art && l.windowId !== dieser.windowId).slice(-6);
+    /*
+     * Gelernt wird nur aus Spieltagen, deren Vorlage gleich gebaut war (Betreiber, 19.11.2026: Performance Evaluation Event 3 EU, Schnitt 346 - 65 = 286, obwohl
+     * die letzten beiden Grenzen 324 und 325 waren). Die -65 waren der Fehler alter Prognosen, die auf der Vorsaison standen - steht die Vorlage jetzt auf der
+     * laufenden Saison, ist dieser Fehler schon heraus und wurde ein zweites Mal abgezogen. Deshalb:
+     *  - "rein" muss passen: Vorlage nur aus der laufenden Saison oder nicht. Fuer aeltere Eintraege ohne den Vermerk aus dem Katalog nachgerechnet, und bei
+     *    "rein" die Prognose neu - so, wie diese Fassung sie damals gestellt haette (Schnitt der Vorgaenger aus der laufenden Saison + Zuschlag).
+     *  - dieselbe Region zuerst (NA Central lag 77 daneben, Europa 47 - das ist kein Fehler, den Europa erbt). Nur ohne eigene Region die anderen, und dann
+     *    als Verhaeltnis Ergebnis/Prognose statt in Punkten.
+     */
+    const regionVon = (w: string) => /_([A-Z]+)$/.exec(w)?.[1] ?? '';
+    const fensterVon = new Map(alle.map((f) => [f.windowId, f]));
+    const fensterHier = (w: string) => fensterVon.get(w) ?? fensterVon.get(w.replace(/_[A-Z]+$/, `_${region}`));
+    const istVon = new Map<string, number>();
+    for (const l of lern) if (regionVon(l.windowId) === region) istVon.set(l.windowId, l.tatsaechlich);
+    for (const a of ausgaben) if (typeof a.punkte === 'number' && a.punkte > 0 && !a.rang && regionVon(a.windowId) === region) istVon.set(a.windowId, a.punkte);
+    /** Die Prognose dieser Fassung fuer einen frueheren Spieltag mit reiner Vorlage, oder null, wo die Werte nicht zu haben sind. */
+    const neuePrognose = async (f: typeof alle[number]): Promise<number | null> => {
+      const werteDamals: number[] = [];
+      for (const v of vorgaenger(f).liste) {
+        let p = istVon.get(v.windowId) ?? null;
+        if (p === null) {
+          try {
+            const b = await gecacht(`qual|${v.eventId}|${v.windowId}|${schwelle}`, 30 * 60_000, () => umRang(v.eventId, v.windowId, schwelle));
+            const t = b.entries.find((e) => e.rank === schwelle);
+            p = t && t.points > 0 ? t.points : null;
+          } catch { p = null; }
+        }
+        if (p === null) return null;
+        werteDamals.push(p);
+      }
+      return werteDamals.length ? Math.round(werteDamals.reduce((s, x) => s + x, 0) / werteDamals.length) + ZUSCHLAG : null;
+    };
+    const passend: Lern[] = [];
+    for (const l of lern.filter((x) => x.art === art && x.windowId !== dieser.windowId)) {
+      if (typeof l.schwelle === 'number' && l.schwelle !== schwelle) continue;
+      if (typeof l.rein === 'boolean') { if (l.rein === saisonrein) passend.push(l); continue; }
+      const f = fensterHier(l.windowId);
+      const rein = f ? vorgaenger(f).rein : false;
+      if (rein !== saisonrein) continue;
+      if (!rein) { passend.push(l); continue; }
+      // Nur in der eigenen Region nachrechenbar (die Werte der Vorgaenger stehen in ihrer Bestenliste).
+      if (!f || f.windowId !== l.windowId) continue;
+      const p = await neuePrognose(f);
+      if (p !== null) passend.push({ ...l, prognose: p });
+    }
+    const eigeneRegion = passend.filter((l) => regionVon(l.windowId) === region);
+    const gleiche = (eigeneRegion.length ? eigeneRegion : passend).slice(-6);
     // Mit einem schon gespielten Heat als Vorlage keine Korrektur obendrauf - der Wert ist bereits das echte Ergebnis.
     if (gleiche.length && !heatVorlage) {
       /*
        * Stammt die Vorlage aus einem aehnlichen, aber anderen Cup (FNCS Solos Reload LCQ nach der S42 LCQ ohne Reload, 16.11.2026), liegt das ganze Niveau
        * daneben, nicht ein fester Betrag: dann gilt das Verhaeltnis Ergebnis/Prognose der schon fertigen Regionen, auf den eigenen Schnitt angewandt (OCE
-       * 341 -> 365 macht aus EU 365 rund 391). Sonst wie bisher der mittlere Fehler in Punkten.
+       * 341 -> 365 macht aus EU 365 rund 391). Ebenso, wenn nur andere Regionen gelernt haben. Sonst wie bisher der mittlere Fehler in Punkten.
        */
-      if (aehnlich && schnitt !== null && gleiche.every((l) => l.prognose > 0)) {
+      if ((aehnlich || !eigeneRegion.length) && schnitt !== null && gleiche.every((l) => l.prognose > 0)) {
         const faktor = gleiche.reduce((s, l) => s + l.tatsaechlich / l.prognose, 0) / gleiche.length;
         korrektur = Math.round(schnitt * (faktor - 1)); korrekturArt = 'anteil';
       } else {
@@ -561,34 +629,89 @@ async function holeRoh(request: Request) {
    * (KURVEN), und diese Hochrechnung mit der Vorab-Prognose gewichtet - je nachdem, wie genau beide an diesem Punkt waren (inverse Varianz). Nie unter der Grenze
    * von jetzt (Punkte gehen nicht verloren, die Grenze kann nur steigen). Mittlerer Fehler bei den Reload-Heats: 10 statt 45 Punkte mit der alten Sperre.
    */
+  /*
+   * Eine Zahl je Cup (Betreiber, 19.11.2026, Performance Evaluation Event 3 EU: "die Prediction aendert sich bei jedem Neuladen - 323, 324, 314"). Die Mischung
+   * aus Vorab-Prognose und Hochrechnung wurde bei jedem Abruf neu gerechnet. Jetzt:
+   *  - Die Vorab-Prognose wird beim ersten Abruf ab kurz vor dem Start je Spieltag festgehalten (prognose-mitte.json, fassung 3, vorabFest) - danach zaehlt im
+   *    Cup nur noch sie, auch wenn sich Lernstand oder Ausgaben aendern.
+   *  - Grosse Cups (istGrosserCup): die ganze Zeit diese Zahl. Die Hochrechnung laeuft nur intern weiter (live) - fuer das Nachrechnen, nicht fuer die Anzeige.
+   *  - Kleine Cups: genau ein Update, sobald die Teams an der Grenze die Haelfte der Spiele gespielt haben (ab dort ist die Streuung der Kurven klein), dann fest.
+   *  - Mehrere Instanzen oder Abrufe zugleich: der erste geschriebene Wert gilt - vor dem Schreiben wird neu gelesen, und was schon steht, bleibt.
+   */
   let mitte: number | null = null;
   let mitteGrund: MitteGrund | null = null;
+  /** fest: grosser Cup, eine Zahl; halbzeit: kleiner Cup, noch vor dem einen Update; einmal: kleiner Cup, Update gemacht. */
+  let mitteArt: 'fest' | 'halbzeit' | 'einmal' | null = null;
   try {
     const cap = dieser.matchCap ?? 0;
     const alt = schnitt !== null ? schnitt + (aehnlich ? 0 : ZUSCHLAG) + korrektur : null;
-    const gemerkt = await liesJson<Record<string, { wert: number | null; nachSpielen: number; zeit: number; fassung?: number; grund?: MitteGrund }>>('prognose-mitte.json', {});
-    const da = gemerkt[dieser.windowId];
-    if (laeuft && !tagRunde && cap >= 4 && tatsaechlich !== null && stand !== null) {
-      const r = mitteRechnen(/Heat\d+/i.test(dieser.windowId) ? 'lobby' : 'offen', tatsaechlich, stand, cap, alt);
-      if (r) {
-        mitte = r.wert; mitteGrund = r.grund;
-        // Gemerkt wird je neuem Spielstand (hoechstens einmal je Spiel), damit nach dem Cup die letzte Prognose stehen bleibt.
-        if (!da || da.fassung !== 2 || da.nachSpielen !== gespielt) {
-          gemerkt[dieser.windowId] = { wert: r.wert, nachSpielen: gespielt, zeit: Date.now(), fassung: 2, grund: r.grund };
-          await schreibJson('prognose-mitte.json', gemerkt).catch(() => { /* beim naechsten Aufruf */ });
-        }
+    const gross = istGrosserCup(dieser.windowId, dieser.eventId);
+    const w = dieser.windowId;
+    const lies = () => liesJson<Record<string, MitteMerk>>('prognose-mitte.json', {});
+    /** Schreibt dazu, ohne einen schon gesetzten festen Wert oder das eine Update zu ueberschreiben - der erste gewinnt. */
+    const merke = async (neu: Partial<MitteMerk>): Promise<MitteMerk> => {
+      const frisch = await lies();
+      const vor = frisch[w]?.fassung === 3 ? frisch[w] : undefined;
+      const naechst: MitteMerk = { wert: null, nachSpielen: 0, ...vor, ...neu, fassung: 3, zeit: Date.now() };
+      if (vor?.vorabFest != null) naechst.vorabFest = vor.vorabFest;
+      if (vor?.einmalGesetzt) { naechst.einmalGesetzt = true; naechst.wert = vor.wert; naechst.grund = vor.grund; }
+      frisch[w] = naechst;
+      await schreibJson('prognose-mitte.json', frisch).catch(() => { /* beim naechsten Aufruf */ });
+      return naechst;
+    };
+    let da: MitteMerk | undefined = (await lies())[w];
+    const KURZ_VOR = 15 * 60_000;
+    const imCup = laeuft || (dieser.begin > jetzt && dieser.begin - jetzt <= KURZ_VOR);
+    if (imCup && alt !== null && (da?.fassung !== 3 || da.vorabFest == null)) da = await merke({ vorabFest: alt, wert: alt });
+    if (imCup && da?.fassung === 3 && da.vorabFest != null) {
+      const fest = da.vorabFest;
+      // Die Hochrechnung von jetzt - angezeigt nur beim einen Update der kleinen Cups, sonst nur gemerkt.
+      const r = laeuft && !tagRunde && cap >= 4 && tatsaechlich !== null && stand !== null
+        ? mitteRechnen(/Heat\d+/i.test(w) ? 'lobby' : 'offen', tatsaechlich, stand, cap, fest) : null;
+      if (gross) {
+        mitte = fest; mitteArt = 'fest';
+        if (r && da.live?.nachSpielen !== gespielt) await merke({ live: { wert: r.wert, nachSpielen: gespielt, grund: r.grund } });
+      } else if (da.einmalGesetzt) {
+        mitte = da.wert ?? fest; mitteGrund = da.grund ?? null; mitteArt = 'einmal';
+      } else if (r && stand !== null && stand / cap >= 0.5) {
+        const m = await merke({ einmalGesetzt: true, wert: r.wert, grund: r.grund, nachSpielen: gespielt });
+        mitte = m.wert ?? fest; mitteGrund = m.grund ?? null; mitteArt = 'einmal';
+      } else {
+        mitte = fest; mitteArt = 'halbzeit';
       }
-    } else if (laeuft && tatsaechlich !== null && alt !== null && tatsaechlich > alt) {
-      // Ohne gemessene Kurve fuer diesen Fall (Grenze tiefer als Platz 300, Runde ueber mehrere Tage): nur der Boden - nie unter der Grenze von jetzt.
-      mitte = tatsaechlich;
-      mitteGrund = { grenze: tatsaechlich, stand: stand ?? gespielt, spiele: cap, vorab: alt, hochgerechnet: null, anteil: null, gewicht: 1, fertig: false };
+    } else if (!laeuft && da?.fassung === 3) {
+      // Nach dem Cup: was im Cup galt, bleibt als "Prognose war" stehen.
+      mitte = da.einmalGesetzt ? da.wert ?? da.vorabFest ?? null : da.vorabFest ?? null;
+      mitteGrund = da.einmalGesetzt ? da.grund ?? null : null;
+      mitteArt = gross ? 'fest' : da.einmalGesetzt ? 'einmal' : 'halbzeit';
     } else if (!laeuft && da && da.fassung === 2) { mitte = da.wert; mitteGrund = da.grund ?? null; }
     // Werte der alten Sperre (ohne fassung) gelten nicht mehr - sie lagen nachweislich daneben.
   } catch { /* dann bleibt die Prognose von vorher */ }
 
+  /*
+   * Die angezeigte Prognose nie unter der Ist-Grenze von jetzt (Betreiber: die Verzerrung immer leicht nach oben; "Platz 300 steht aktuell auf 435, bei
+   * Qualifying stehen 408 - das musst du live updaten"). Der eingefrorene Wert - vorab/halbzeit (fest), das eine Update (einmal), auch die alte fassung 2 -
+   * zieht nicht mit, wenn die echte Grenze waehrend des Cups weiter steigt: dann kostet der letzte Qualiplatz schon mehr, als die eingefrorene Prognose sagt,
+   * und die Zahl stuende unter dem, was Epics Liste daneben zeigt. Hier wird die Ausgabe nachgezogen - waehrend des Cups mindestens Ist + kleiner Aufschlag
+   * (die Grenze steigt weiter), danach mindestens das Ergebnis. Nur der Boden, kein Ueberschiessen: liegt die Prognose ohnehin darueber, bleibt sie, wie sie ist.
+   */
+  if (mitte !== null && tatsaechlich !== null) {
+    const aufschlag = laeuft ? Math.max(3, Math.round(tatsaechlich * 0.02)) : 0;
+    const boden = tatsaechlich + aufschlag;
+    if (mitte < boden) {
+      mitte = boden;
+      // Die Erklaerung unter der Zahl ehrlich halten: die Grenze von jetzt hat die eingefrorene Prognose ueberholt, darum steht die Prognose auf ihr.
+      mitteGrund = mitteGrund
+        ? { ...mitteGrund, grenze: tatsaechlich, hochgerechnet: null, anteil: null, gewicht: 0, fertig: false }
+        : null;
+    }
+  }
+
   return NextResponse.json({
     /* Die Prognose waehrend des Spieltags (null: die Vorab-Prognose bleibt) und woraus sie besteht - die Seite zeigt es an. */
     mitte, mitteGrund,
+    /* fest: grosser Cup, eine Zahl fuer den ganzen Cup; halbzeit: kleiner Cup vor seinem einen Update; einmal: das Update ist gemacht. */
+    mitteArt,
     vorhanden: schnitt !== null || tatsaechlich !== null,
     /* Was dieser Spieltag tatsaechlich kostet - waehrend er laeuft der
        Stand von jetzt, danach das Ergebnis. Steht das hier, ist der Schnitt
@@ -600,6 +723,8 @@ async function holeRoh(request: Request) {
     hergeleitet,
     /* Die Schwelle ist der letzte Platz mit Belohnung (Skin-Cup), und die Ausgaben stammen aus aehnlichen Cups statt aus demselben. */
     fuerBelohnung, aehnlich, ausVorlauf,
+    /* Die Ausgaben stammen nur aus der laufenden Saison (es gab mindestens zwei) - die Vorsaison ist dann weggelassen. */
+    saisonrein,
     /* Die Schwelle gilt fuer die Summe aller Tage dieser Runde. */
     kumuliert: tagRunde,
     /* Gelernte Korrektur aus frueheren Spieltagen derselben Art (Punkte) und aus wie vielen. */

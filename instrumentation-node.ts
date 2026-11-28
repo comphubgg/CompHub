@@ -57,6 +57,11 @@ export async function registerNode() {
    * oeffentliche Adresse auf; das kommt ueber Cloudflare als Besuch bei
    * Render an. Eine Anfrage, zwanzig Byte.
    */
+  // Die Ereignisschleife von Anfang an beobachten (lib/schleifenWaechter, /api/stand "schleife").
+  try { (await import('./lib/schleifenWaechter')).schleifenWaechter(); } catch { /* nur eine Messung */ }
+  // Und womit sie stand: Stichproben-Profiler in 30-s-Fenstern, Bloecke ab 1 s mit Aufrufkette (lib/schleifenProfil, /api/stand?bloecke=1).
+  try { (await import('./lib/schleifenProfil')).schleifenProfil(); } catch { /* nur eine Messung */ }
+
   const wach = process.env.COMPHUB_WACH_URL;
   if (wach) {
     const ping = () => { void fetch(`${wach}?wach=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(30_000) }).catch(() => {}); };
@@ -86,11 +91,33 @@ export async function registerNode() {
         '/api/startvitrine',
         '/api/globals-solos?region=EU&kurz=1',
         '/api/cup-catalog?modus=alle',
-        '/api/szene-stats?spieler=02c93e4588f241baa6cb5040632326b4',
       ].map(rufe));
-      for (const weg of ['/api/maps-liste', '/api/fncs-ereignisse', '/api/globals-solos?region=EU']) await rufe(weg);
+      // Was die Startseite sonst noch fragt, dann die uebrigen Uebersichten. Das Profil zuletzt und allein (18.11.2026): es liest jede grosse
+      // clutch/<w>.json des Spielers (100-340 MB je Cup) - zusammen mit dem Rest hielt das die Schleife nach dem Neustart 35 s an.
+      for (const weg of ['/api/szene-stats?ansicht=jahr&jahr=alle&kurz=1', '/api/szene-stats', '/api/replays?zahl=1', '/api/sektionen?nur=staende',
+        '/api/fncs-ereignisse', '/api/globals-solos?region=EU&reihe=S42', '/api/maps-liste', '/api/globals-solos?region=EU',
+        '/api/szene-stats?spieler=02c93e4588f241baa6cb5040632326b4']) await rufe(weg);
+      // Fuer den Wechsel ohne Ausfall (deploy/comphub-update.sh): erst wenn das hier durch ist, bekommt dieser Container Besucher.
+      (globalThis as { __comphubWarm?: number }).__comphubWarm = Date.now();
     };
-    setTimeout(() => { void aufwaermen(); }, 4_000).unref?.();
+    /*
+     * Nicht beim Vorrechnen des stuendlichen Laufs (COMPHUB_VORRECHNEN=1, daten-erneuern.yml): dort startet fuer jede Portion ein frischer
+     * Server ohne Besucher, und das Aufwaermen rechnete neben der Portion "alle Zeit" (jahr=alle), die Spielerliste und ein Profil - gemessen
+     * am 28.11.2026 (Messlauf 46126385723) ohne eine einzige Abfrage 5,5 GB nach anderthalb Minuten. Zusammen mit der ersten Abfrage der
+     * Portion lief der Server ueber seine 7 GB und starb ("heap out of memory"); seit dem 21.11. kam so keine Portion mehr durch, und die
+     * Liste von S43 blieb beim 19.11. stehen.
+     */
+    if (process.env.COMPHUB_VORRECHNEN !== '1') setTimeout(() => { void aufwaermen(); }, 4_000).unref?.();
+
+    /*
+     * Fortnites Entdecken lueckenlos aufzeichnen (lib/fnEntdecken, lib/fnVerlauf; 28.11.2026: Hoechststand aller Zeiten und Discover-Verlauf fuer die
+     * Inselseite) - auch wenn eine Weile niemand die Seiten oeffnet. Nur im Dienst "web" auf dem Server (deploy/server-compose*.yml): nur dort steht
+     * XMPP_DIENST_URL zusammen mit COMPHUB_KEIN_HINTERGRUND. Die Laufrechner (Vorrechnen, Proben) und "hintergrund" zeichnen nicht auf.
+     */
+    if (process.env.COMPHUB_VORRECHNEN !== '1' && process.env.XMPP_DIENST_URL && process.env.COMPHUB_KEIN_HINTERGRUND) {
+      (globalThis as { __comphubFnDauernd?: boolean }).__comphubFnDauernd = true;
+      setTimeout(() => { void rufe('/api/fn-entdecken'); }, 60_000).unref?.();
+    }
 
     /*
      * Bestenlisten vorbauen (Betreiber, 30.10.2026: "13 Sekunden?! Maximal 3 ... bei anderen Webseiten geht das schneller"). Die ganze Liste eines

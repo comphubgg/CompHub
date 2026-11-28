@@ -2,40 +2,32 @@
 
 // Der Statistikbereich.
 //
-// Aufgebaut wie das Vorbild aus der Szene: links eine feste Leiste mit den
-// Bereichen und darunter die laufende Bestenliste, rechts der Inhalt. Oben in
-// der Uebersicht der juengste Spieltag als grosse Karte, darunter die
-// Bestenlisten der Saison in einem Raster.
-//
-// Zwei Unterschiede sind Absicht, nicht Nachlaessigkeit:
-//
-//   * Die Akzentfarbe ist das Blau der Startseite, nicht das Gold des
-//     Vorbilds - im Werkzeug gilt durchgehend eine Farbe.
-//   * Es gibt kein "Rating". Es steht in keiner offenen Datei der Quelle, und
-//     eine geratene Formel waere eine erfundene Zahl. Wo dort das Rating die
-//     Kopfzahl ist, stehen hier Eliminierungen - und die Ueberschrift sagt es.
-//
-// Ebenso fehlen die Spielerfotos: das sind lizenzierte Pressebilder.
+// Links eine feste Leiste mit den Bereichen und darunter die laufende
+// Bestenliste, rechts der Inhalt. Oben in der Uebersicht der juengste
+// Spieltag als grosse Karte, darunter die Bestenlisten der Saison in einem
+// Raster. Alle Zahlen kommen aus Epics Turnierdaten und unserer eigenen
+// Replay-Auswertung (lib/szeneStats, lib/szeneEigen).
 
-import TurnierLeader from '@/app/components/TurnierLeader';
-import Konstanz from './Konstanz';
 import Prospects from './Prospects';
 import MerkStern from '@/app/components/MerkStern';
 import Lieblinge from '@/app/components/Lieblinge';
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
-import SpielerPlatzhalter from '@/app/components/SpielerPlatzhalter';
+import SpielerPlatzhalter, { PlatzhalterRund } from '@/app/components/SpielerPlatzhalter';
 import StatistikZahlen from './StatistikZahlen';
 import StatistikAufmacher from './StatistikAufmacher';
 import { useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import TeamFlagge from '@/components/TeamFlagge';
 import { ohneZierrat } from '@/lib/homoglyph';
 
 import T from '@/app/components/T';
+import FotoHinweis from '@/app/components/FotoHinweis';
+import FotoQuellen from '@/app/components/FotoQuellen';
 import StatistikIntro from './StatistikIntro';
 import KonstanzKarte from './KonstanzKarte';
 import TurnierVerlauf, { type VerlaufKopf } from './TurnierVerlauf';
-import Aufsteiger from './Aufsteiger';
 import { FncsReiter, ErfolgeReiter, KarriereBest, type TafelZeile, type Erfolg } from './ProfilFncs';
+import { EarningsVerlauf, PlatzVerteilung, ElimsVerlauf, SpielerRadar, IndexBalken, Spark } from './ProfilCharts';
 import { bildPfad } from '@/app/components/ArchivTeile';
 import type { GalerieEintrag } from '@/lib/galerieTypen';
 import ProfilVerlauf from './ProfilVerlauf';
@@ -48,6 +40,7 @@ import { useSprache, useT } from '@/app/components/SprachProvider';
 import { useZugang } from '@/app/lib/zugang';
 import { sichtbarerTakt } from '@/app/lib/takt';
 import Vergleich, { type VglSpieler } from './Vergleich';
+import Duellreihe, { spielstand, zeigeReihe, type DuellWert } from './Duellreihe';
 import RueckblickBild from './RueckblickBild';
 /**
  * In welcher Reihenfolge die Regionen stehen.
@@ -66,7 +59,7 @@ function nachRegionReihe(regionen: string[]): string[] {
   return [...regionen].sort((a, b) => rang(a) - rang(b));
 }
 
-type Bereich = 'start' | 'turniere' | 'regional' | 'spieler' | 'aufsteiger' | 'konstanz' | 'prospects' | 'jahr' | 'orgs' | 'vergleich' | 'bilder';
+type Bereich = 'start' | 'turniere' | 'regional' | 'spieler' | 'prospects' | 'jahr' | 'orgs' | 'vergleich' | 'bilder';
 
 /** Das Jahr der Jahresansicht - siehe JAHR_SAISONS in lib/szeneStats. */
 const JAHR = 2026;
@@ -80,7 +73,7 @@ const JAHR = 2026;
  */
 type Sichtbar = 'alle' | 'vip' | 'admin';
 const SICHTBAR_STANDARD: Record<Bereich, Sichtbar> = {
-  start: 'alle', turniere: 'alle', regional: 'alle', spieler: 'alle', aufsteiger: 'alle', konstanz: 'alle', prospects: 'alle', jahr: 'alle',
+  start: 'alle', turniere: 'alle', regional: 'alle', spieler: 'alle', prospects: 'alle', jahr: 'alle',
   orgs: 'alle', vergleich: 'vip', bilder: 'admin',
 };
 const SICHTBAR_REIHE: Sichtbar[] = ['alle', 'vip', 'admin'];
@@ -316,6 +309,8 @@ interface VerlaufZeile {
   replayElims?: number;
   /** Ebenfalls aus dem Replay - steht im Mouseover neben den Elims. */
   replayKnocks?: number;
+  /** replayElims kommt aus Epics Solo-Bestenliste (je Spieler genau), nicht aus dem Replay. */
+  elimsVonEpic?: boolean;
   /** Aus Epics Bestenliste - fehlt, wo Epic das Fenster nicht mehr vorhaelt. */
   platz: number | null;
   punkte: number | null;
@@ -330,11 +325,7 @@ const BEREICHE: Array<[Bereich, string]> = [
   ['turniere', 'Cups'],
   ['regional', 'Regionen'],
   ['spieler', 'Spieler'],
-  ['aufsteiger', 'Aufsteiger'],
-  // Konstanz je Region und Cup-Serie (Konstanz.tsx, Betreiber 15.11.2026).
-  ['konstanz', 'Konstanz'],
-  // Wer neu oben ankommt (Prospects.tsx, Betreiber 15.11.2026).
-  ['prospects', 'Prospects'],
+  // Prospects nicht in der Leiste (Betreiber, 16.11.2026); die Konstanz-Ansicht und die Aufsteiger sind seit dem 17.11.2026 entfernt.
   ['jahr', String(JAHR)],
   // Die E-Sports-Organisationen (Organisationen.tsx).
   ['orgs', 'Orgs'],
@@ -379,8 +370,6 @@ function Zeichen({ art }: { art: Bereich }) {
     regional: 'M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z M12 10.5a1.5 1.5 0 1 0 0-3'
       + 'a1.5 1.5 0 0 0 0 3z',
     spieler: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0',
-    aufsteiger: 'M4 17l6-6 4 4 6-7 M15 8h5v5',
-    konstanz: 'M5 12h.01 M9 12h.01 M13 12h.01 M17 12h.01 M5 7h.01 M9 7h.01 M13 7h.01 M5 17h.01 M9 17h.01 M13 17h.01 M17 17h.01',
     // Ein Stern mit Aufwaertsstrich - wer neu nach oben kommt.
     prospects: 'M12 3l2.2 4.6 5 .6-3.7 3.4 1 5-4.5-2.5-4.5 2.5 1-5L4.8 8.2l5-.6z M12 21v-3',
     jahr: 'M4 5h16v15H4z M4 9h16 M8 3v4 M16 3v4 M8 13h2 M14 13h2 M8 17h2 M14 17h2',
@@ -489,6 +478,28 @@ function turnierArt(name: string): { wort: string; farbe: string } {
  */
 function grossName(name: string, gepflegt = false) {
   return (gepflegt ? (name || '') : ohneZierrat(name || '')).toUpperCase();
+}
+
+/**
+ * Der Name in einer Ranglisten-Zeile (Betreiber, 23.11.2026, nach dem
+ * Live-Sehen umgedreht): oben gross der gepflegte Szene-Name, darunter klein
+ * der Ingame-Name (Epics roher Name) - aber nur, wenn beide sich unterscheiden.
+ * Ohne gepflegten Namen steht der Ingame-Name gross. Ausschliesslich in den
+ * Ranglisten-Tabellen; Profilkopf, Overlay, Podest, Duell, Cup-Kopf und Poster
+ * zeigen ohnehin schon den gepflegten Namen.
+ */
+function RangName({ sp, grossKlasse }: { sp: { name: string; anzeige: string; gepflegt?: boolean }; grossKlasse: string }) {
+  const ingame = grossName(sp.name);
+  const sauber = grossName(sp.anzeige, sp.gepflegt);
+  const gross = sauber || ingame;
+  return (
+    <span className="block min-w-0">
+      <span className={`block truncate ${grossKlasse}`}>{gross || '—'}</span>
+      {ingame && ingame !== gross && (
+        <span className="block truncate text-[0.7rem] font-normal leading-tight tracking-normal text-slate-500">{ingame}</span>
+      )}
+    </span>
+  );
 }
 
 /**
@@ -808,8 +819,7 @@ function Duellzeile({ titel, links, rechts, nachkomma = 0, einheit = '', linksUn
 /**
  * Welche Werte im Duell gegenuebergestellt werden.
  *
- * Der Betreiber (1.10.2026): das Head to Head soll klein sein wie bei
- * eucompetitive - Eliminierungen, Schaden, Kopftreffer, Treffer,
+ * Der Betreiber (1.10.2026): das Head to Head soll klein sein - Eliminierungen, Schaden, Kopftreffer, Treffer,
  * Schadensquote. Elf Zeilen waren eine Tabelle, kein Duell. Das "Avg.
  * Rating" der Vorlage fehlt mit Absicht: das rechnet nur der Anbieter, und
  * eine geratene Formel waere eine erfundene Zahl. Die uebrigen Werte
@@ -885,55 +895,64 @@ function DuellTafel({ links, rechts, zeitraum, aufKlick, gross = false, schlicht
   /** Ohne Fotos: nur die beiden Namen oben und die Zahlen darunter (Uebersicht). */
   schlicht?: boolean;
 }) {
+  const { sprache } = useSprache();
   if (schlicht) {
+    /*
+     * Kopf an Kopf auf der Startseite (Betreiber, 17.11.2026): ohne die zwei grossen Fotos und ohne gespiegelte Balken - oben ein
+     * schmaler Kopf mit rundem Foto, Flagge, Name und Region beider Spieler und dem Stand der gewonnenen Werte ("3 – 2"), darunter je Wert eine
+     * neutrale Zeile (Duellreihe). Werte, die bei beiden 0 sind oder fehlen, fallen weg.
+     */
+    const werte: DuellWert[] = DUELL_WERTE.map(([titel, feld, nk, einheit]) => ({
+      titel, nk, suffix: einheit,
+      a: quotientUnbekannt(links, feld as string) ? null : Number(links[feld] ?? 0),
+      b: quotientUnbekannt(rechts, feld as string) ? null : Number(rechts[feld] ?? 0),
+    })).filter(zeigeReihe);
+    const [standL, standR] = spielstand(werte);
+    /*
+     * Das Foto beider Spieler zurueck (Betreiber, 17.11.2026) - aber in unserer eigenen Form: ein rundes Bild neben Name und Region,
+     * nicht die zwei grossen gespiegelten Fotos von frueher. Ohne Foto der Platzhalter.
+     */
     const kopf = (s: Spieler, rechtsRum: boolean) => (
       <button type="button" onClick={() => aufKlick?.(s)} disabled={!aufKlick}
-        className={`flex min-w-0 flex-1 items-center gap-2 ${rechtsRum ? 'flex-row-reverse text-right' : ''}
-                    ${aufKlick ? 'cursor-pointer transition hover:text-sky-300' : ''}`}>
-        <TeamFlagge groesse={22} laender={[s.land ?? undefined]} />
-        <span className="truncate text-lg font-black uppercase tracking-wide text-slate-50">
-          {grossName(s.anzeige, s.gepflegt)}
-        </span>
-      </button>
-    );
-    // Mit Fotos (Betreiber, 19.10.2026): das Foto ganz am Rand, links der linke, rechts der rechte Spieler - ohne Rahmen und ohne verwischten Grund.
-    // Der Rest der Kopfflaeche hat die Farbe von "VS"; der Name steht in der Mitte der Hoehe neben dem Foto (links: rechts vom Bild, rechts: links vom Bild).
-    const foto = (s: Spieler, rechtsRum: boolean) => (
-      <button type="button" onClick={() => aufKlick?.(s)} disabled={!aufKlick}
-        className={`group relative h-full w-[36%] max-w-[240px] shrink-0 overflow-hidden ${rechtsRum ? 'order-last' : ''}`}>
+        className={`flex min-w-0 flex-1 items-center gap-3 ${rechtsRum ? 'flex-row-reverse text-right' : 'text-left'}
+                    ${aufKlick ? 'cursor-pointer transition hover:text-sky-500' : ''}`}>
         {s.bild ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={s.bild} alt={s.anzeige} className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
+          /* eslint-disable-next-line @next/next/no-img-element */
+          <img src={s.bild} alt="" loading="lazy"
+            className="h-14 w-14 shrink-0 rounded-full border border-white/15 object-cover object-top" />
         ) : (
-          <SpielerPlatzhalter name={(s.anzeige || '?')} />
+          <PlatzhalterRund name={s.anzeige || s.name} groesse={56} className="shrink-0 border border-white/10" />
         )}
-      </button>
-    );
-    const nameVon = (s: Spieler, rechtsRum: boolean) => (
-      <button type="button" onClick={() => aufKlick?.(s)} disabled={!aufKlick}
-        className={`flex min-w-0 flex-1 flex-col justify-center gap-2 px-3 sm:px-6 ${rechtsRum ? 'items-end text-right' : 'items-start text-left'} ${aufKlick ? 'cursor-pointer transition hover:text-sky-500' : ''}`}>
-        <TeamFlagge groesse={24} laender={[s.land ?? undefined]} />
-        <span className="max-w-full break-words text-xl font-extrabold uppercase leading-tight tracking-wide text-slate-100 sm:text-3xl">{grossName(s.anzeige, s.gepflegt)}</span>
+        <span className={`flex min-w-0 flex-col gap-1.5 ${rechtsRum ? 'items-end' : 'items-start'}`}>
+          <span className={`flex max-w-full items-center gap-2 ${rechtsRum ? 'flex-row-reverse' : ''}`}>
+            <TeamFlagge groesse={22} laender={[s.land ?? undefined]} />
+            <span className="min-w-0 truncate text-lg font-extrabold uppercase tracking-wide text-slate-100 sm:text-2xl">{grossName(s.anzeige, s.gepflegt)}</span>
+          </span>
+          {(s.heimat || s.regionen?.[0]) && <RegionMarke region={s.heimat || s.regionen?.[0] || ''} />}
+        </span>
       </button>
     );
     return (
       <div className="overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-900 shadow-[0_10px_30px_rgba(15,23,42,.10)]">
-        <div className="relative flex h-72 items-stretch bg-zinc-800 sm:h-80">
-          {foto(links, false)}
-          {nameVon(links, false)}
-          <span className="flex shrink-0 items-center px-1 text-3xl font-black italic text-sky-500 sm:px-4 sm:text-5xl">VS</span>
-          {nameVon(rechts, true)}
-          {foto(rechts, true)}
-          <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center">
-            <span className="rounded-full bg-zinc-900/80 px-4 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300 backdrop-blur">{zeitraum}</span>
+        <div className="bg-zinc-800 px-4 pb-4 pt-3 sm:px-6">
+          <div className="mb-3 flex justify-center">
+            <span className="rounded-full bg-zinc-900/80 px-4 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300">{zeitraum}</span>
+          </div>
+          <div className="flex items-center gap-3 sm:gap-6">
+            {kopf(links, false)}
+            <span className="flex shrink-0 flex-col items-center">
+              <span className="schrift-anzeige text-2xl font-black tabular-nums leading-none text-slate-100 sm:text-3xl">
+                <span className={standL > standR ? 'text-sky-400' : ''}>{standL}</span>
+                <span className="px-1.5 text-slate-500">–</span>
+                <span className={standR > standL ? 'text-sky-400' : ''}>{standR}</span>
+              </span>
+              <span className="mt-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500"><T>Werte vorn</T></span>
+            </span>
+            {kopf(rechts, true)}
           </div>
         </div>
-        <div className="px-5 py-4">
-          {DUELL_WERTE.map(([titel, feld, nk, einheit]) => (
-            <Duellzeile key={feld as string} titel={titel} nachkomma={nk} einheit={einheit}
-              links={Number(links[feld] ?? 0)} rechts={Number(rechts[feld] ?? 0)}
-              linksUnbekannt={quotientUnbekannt(links, feld as string)} rechtsUnbekannt={quotientUnbekannt(rechts, feld as string)} />
-          ))}
+        <div className="px-4 py-2 sm:px-6">
+          {werte.map((w) => <Duellreihe key={w.titel} wert={w} format={(x, nk) => zahl(x, nk, sprache)} />)}
         </div>
       </div>
     );
@@ -957,8 +976,7 @@ function DuellTafel({ links, rechts, zeitraum, aufKlick, gross = false, schlicht
           className="absolute inset-0 h-full w-full object-cover object-top
                      transition duration-300 group-hover:scale-105" />
       ) : (
-        <div className="flex h-full items-center justify-center text-3xl
-                        text-zinc-700">?</div>
+        <SpielerPlatzhalter />
       )}
       <div className={`absolute bottom-0 w-full bg-gradient-to-t from-black/90
                        to-transparent px-2.5 pb-2 pt-6
@@ -1472,9 +1490,8 @@ function VerlaufTabelle({ zeilen, fuss }: {
     w.damageTakenFromPlayers > 0 ? w.damageDealt / w.damageTakenFromPlayers : 0;
 
   /** Warum eine Spalte leer bleibt - einmal geschrieben, viermal verwendet. */
-  const ohneWert = t('Zu diesem Spieltag hat die Szene-Quelle noch nichts '
-    + 'veröffentlicht. Epics Bestenliste führt Schaden, Material und Bauteile '
-    + 'nicht, und im Replay stehen sie ebenfalls nicht.');
+  const ohneWert = t('Zu diesem Spieltag liegt noch keine vollständige Replay-Auswertung vor. '
+    + 'Epics Bestenliste führt Schaden, Material und Bauteile nicht.');
   const replayHinweis = t('Schaden, Treffer und Kopftreffer aus den Server-Replays gezählt. Bei Solo-Cups stehen für die besten 10.000 Spieler Epics eigener Schaden und Kopftreffer.');
 
   return (
@@ -1577,7 +1594,9 @@ function VerlaufTabelle({ zeilen, fuss }: {
                 {!z.nurEpic ? z.werte.eliminations
                   : typeof z.replayElims === 'number' ? (
                     <span
-                      title={t('Aus dem eigenen Replay dieses Spieltags '
+                      title={z.elimsVonEpic
+                        ? t('Aus Epics Bestenliste — im Solo sind die Eliminierungen des Teams die des Spielers.')
+                        : t('Aus dem eigenen Replay dieses Spieltags '
                         + 'gezählt — Epic gibt Eliminierungen nur je Team '
                         + 'heraus. Schaden, Material und Bauteile stehen im '
                         + 'Replay nicht.')
@@ -1903,7 +1922,7 @@ function ListenKarte({ liste, aufVoll, aufSpieler }: {
 }
 
 /**
- * Die Solo Clutch Points der Saison als Tabelle - wie bei eucompetitive:
+ * Die Solo Clutch Points der Saison als Tabelle - wie auf einer Vergleichsseite:
  * Rang, Spieler, Region, Punkte, Solo-Zeit. Zehn Zeilen, darunter "Details"
  * mit allen Spielern der Saison (Betreiber, 1.10.2026).
  *
@@ -2090,8 +2109,10 @@ function ClutchTabelle({ daten, saison, saisonTitel, aufKonto }: {
 }
 
 /** Eine Zeile in einer Bestenliste. */
-function Platz({ nr, s, wert, aufKlick, zusatz, mitBild, hervor, aufZeigen }: {
+function Platz({ nr, s, wert, aufKlick, zusatz, mitBild, hervor, aufZeigen, ingame }: {
   nr: number; s: Spieler; wert: string; aufKlick?: () => void;
+  /** In einer Ranglisten-Tabelle: Ingame-Name gross, gepflegter Name klein darunter (siehe RangName). */
+  ingame?: boolean;
   /**
    * Derselbe Spieler steht gerade unter der Maus - in dieser oder einer
    * anderen Liste. Der Betreiber (28.9.2026, nach Osirions Vorbild): wer
@@ -2126,8 +2147,7 @@ function Platz({ nr, s, wert, aufKlick, zusatz, mitBild, hervor, aufZeigen }: {
           <img src={s.bild} alt="" loading="lazy"
             className="h-16 w-16 shrink-0 rounded-lg border border-zinc-800 object-cover object-top" />
         ) : (
-          <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg
-                           border border-zinc-800 bg-zinc-900 text-xl text-zinc-700">?</span>
+          <PlatzhalterRund groesse={64} eckig className="border border-zinc-800" />
         )
       ) : (
         <TeamFlagge groesse={18} laender={[s.land ?? undefined]} />
@@ -2135,9 +2155,13 @@ function Platz({ nr, s, wert, aufKlick, zusatz, mitBild, hervor, aufZeigen }: {
       <span className="min-w-0 flex-1">
         <span className={`flex items-center gap-2 ${mitBild ? 'text-base' : 'text-[12px]'}`}>
           {mitBild && <TeamFlagge groesse={18} laender={[s.land ?? undefined]} />}
-          <span className={`truncate text-slate-200 ${mitBild ? 'font-bold uppercase tracking-wide' : 'font-medium'}`}>
-            {grossName(s.anzeige, s.gepflegt)}
-          </span>
+          {ingame ? (
+            <RangName sp={s} grossKlasse={`text-slate-200 ${mitBild ? 'font-bold uppercase tracking-wide' : 'font-medium'}`} />
+          ) : (
+            <span className={`truncate text-slate-200 ${mitBild ? 'font-bold uppercase tracking-wide' : 'font-medium'}`}>
+              {grossName(s.anzeige, s.gepflegt)}
+            </span>
+          )}
         </span>
         {zusatz && (
           <span className="block truncate text-[10px] tabular-nums text-slate-500">{zusatz}</span>
@@ -2203,14 +2227,15 @@ function SpielerFaecher({ spieler, aufAlle, aufOeffnen }: { spieler: Spieler[]; 
     let weg = false;
     const namen = Object.values(FEST).flat();
     Promise.all(namen.map((n) => fetch(`/api/szene-stats?ansicht=suche&q=${encodeURIComponent(n)}`).then((r) => r.json())
-      .then((j) => ((j?.spieler ?? []) as Spieler[]).find((p) => p.bild && p.anzeige.toLowerCase() === n.toLowerCase()) ?? null)
+      .then((j) => ((j?.spieler ?? []) as Spieler[]).find((p) => p.anzeige.toLowerCase() === n.toLowerCase()) ?? null)
       .catch(() => null)))
       .then((l) => { if (!weg) setFest(l.filter((x): x is Spieler => !!x)); });
     return () => { weg = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const karten = useMemo(() => {
-    const mit = spieler.filter((x) => x.bild);
+    // Mit Foto zuerst; ohne Foto (seit 17.11.2026 fast alle - die alten Fotos sind entfernt) danach, mit dem Platzhalter - sonst bliebe die Reihe leer.
+    const mit = [...spieler.filter((x) => x.bild), ...spieler.filter((x) => !x.bild)];
     const regionVon = (x: Spieler) => x.heimat || x.regionen[0] || '';
     // Einer je Region (Betreiber, 19.10.2026: zwei Reihen Fotos untereinander sahen nicht sauber aus - zurueck zum Faecher, nur mit einem je Region).
     const je = new Map<string, Spieler[]>();
@@ -2264,8 +2289,10 @@ function SpielerFaecher({ spieler, aufAlle, aufOeffnen }: { spieler: Spieler[]; 
             <li key={x.epicId} style={{ ['--d' as string]: i - mitte, ['--i' as string]: i + 1 }}>
               <button type="button" onClick={() => setAuf(x)} aria-label={x.anzeige}
                 className="foto-dunkel group relative block h-52 w-36 overflow-hidden rounded-2xl border border-white/10 bg-zinc-900 text-left shadow-[0_14px_34px_rgba(2,6,23,.35)] max-sm:h-44 max-sm:w-28">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={x.bild as string} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-105" />
+                {x.bild
+                  // eslint-disable-next-line @next/next/no-img-element
+                  ? <img src={x.bild} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-105" />
+                  : <SpielerPlatzhalter />}
                 <span aria-hidden className="foto-unten absolute inset-0" />
                 <span className="absolute left-2.5 top-2.5"><RegionMarke region={x.heimat || x.regionen[0] || ''} /></span>
                 <span className="absolute inset-x-2.5 bottom-2.5 flex items-center gap-1.5 rounded-xl bg-[rgba(6,10,18,.6)] px-2 py-1.5 backdrop-blur">
@@ -2284,10 +2311,10 @@ function SpielerFaecher({ spieler, aufAlle, aufOeffnen }: { spieler: Spieler[]; 
             className="faecher-schleier absolute inset-0 bg-[rgba(6,10,18,.66)] backdrop-blur-sm" />
           <div className="faecher-pop relative flex w-full max-w-3xl overflow-hidden rounded-3xl border border-zinc-700 bg-zinc-900 shadow-2xl max-sm:flex-col">
             <div className="relative h-72 shrink-0 sm:h-auto sm:w-[44%]">
-              {auf.bild && (
+              {auf.bild ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={auf.bild} alt="" className="absolute inset-0 h-full w-full object-cover object-top" />
-              )}
+              ) : <SpielerPlatzhalter />}
               <span aria-hidden className="foto-unten absolute inset-0" />
             </div>
             <div className="flex min-w-0 flex-1 flex-col p-6 sm:p-8">
@@ -2473,13 +2500,10 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
   /**
    * Finale, die gerade laufen oder eben zu Ende gingen.
    *
-   * Warum es das braucht: die Einzelwerte hier stammen von eucompetitive,
-   * und die veroeffentlicht sie erst ein bis zwei Tage nach einem Cup. Ein
-   * Finale von gestern Abend fehlt deshalb in dieser Liste - fuer den
-   * Betreiber sah es so aus, als haette ich es schlicht vergessen. Epic
-   * selbst fuehrt das Fenster dagegen sofort. Beide Quellen
-   * nebeneinandergelegt laesst sich sagen, was noch fehlt und warum, statt
-   * es stillschweigend auszulassen.
+   * Warum es das braucht: die Einzelwerte hier stehen erst, wenn die Replays
+   * eines Spieltags ausgewertet sind. Epic selbst fuehrt das Fenster dagegen
+   * sofort. Beides nebeneinandergelegt laesst sich sagen, was noch fehlt und
+   * warum, statt es stillschweigend auszulassen.
    */
   const [laufende, setLaufende] = useState<Array<{
     titel: string; region: string; windowId: string; live: boolean;
@@ -2667,6 +2691,11 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
   const [indexTreffer, setIndexTreffer] = useState<IndexTreffer[]>([]);
   const [indexSucht, setIndexSucht] = useState<'' | 'laeuft' | 'nichts'>('');
   const [verlaufKopf, setVerlaufKopf] = useState<(VerlaufKopf & { epicId: string }) | null>(null);
+  /**
+   * Die bezahlten Spieltage aus dem Turnierverlauf (/api/spieler-verlauf) - dieselben Posten wie "Most earnings" (lib/szeneStats geldRechnen).
+   * Der Reiter "Verdienst" nimmt sie, wo sie da sind; so zeigen Verlauf, Verdienst und die Preisgeldliste dieselbe Summe (Betreiber, 17.11.2026).
+   */
+  const [indexGeld, setIndexGeld] = useState<{ epicId: string; zeilen: VerlaufZeile[] } | null>(null);
   const aufVerlaufKopf = useCallback((k: VerlaufKopf, epicId: string) => {
     setVerlaufKopf({ ...k, epicId });
     // Ohne Namen geoeffnet (Link mit Konto-Id): der Name aus dem Index.
@@ -2834,7 +2863,7 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
      * window.location, das beim Seitenwechsel noch die alte Adresse traegt.
      */
     const gewuenscht = suchParameter?.get('bereich');
-    if (gewuenscht && ['turniere', 'regional', 'spieler', 'aufsteiger', 'konstanz', 'prospects', 'jahr', 'orgs', 'vergleich', 'bilder'].includes(gewuenscht)) {
+    if (gewuenscht && ['turniere', 'regional', 'spieler', 'prospects', 'jahr', 'orgs', 'vergleich', 'bilder'].includes(gewuenscht)) {
       setBereich(gewuenscht as Bereich);
       /* Jahresbilanz: "?bereich=jahr&jahr=2025&jregion=EU&jsaison=S37" ("jahr" = alle oder ein Jahr der Auswahl; sonst bleibt der Standard). */
       if (gewuenscht === 'jahr') {
@@ -3543,7 +3572,7 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
         titel: string; windowId: string; region: string; season: string;
         datum: number | null; platz: number; punkte: number; matches: number;
         mitspieler: Mitspieler[];
-        replayElims?: number; replayKnocks?: number;
+        replayElims?: number; replayKnocks?: number; elimsVonEpic?: boolean;
         replaySchaden?: { dmg: number; erlitten: number; treffer: number; krit: number };
         verdienst?: number | null;
       }) => ({
@@ -3559,6 +3588,7 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
         nurEpic: true,
         replayElims: z.replayElims,
         replayKnocks: z.replayKnocks,
+        elimsVonEpic: z.elimsVonEpic === true,
         replaySchaden: z.replaySchaden,
         /*
          * Das Preisgeld der Epic-Zeilen ging hier verloren - die Verdienst-
@@ -3914,6 +3944,17 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
       .then((j) => {
         if (weg || !j?.ok) return;
         aufVerlaufKopf({ name: j.name ?? null, region: j.region ?? '', zuletzt: j.zuletzt ?? null, events: (j.zeilen ?? []).length }, id);
+        type IndexZeile = { w: string; titel: string; runde: string; region: string; saison: string; datum: number | null; platz: number; punkte: number;
+          preis: number; mitspieler: Array<{ id: string; name: string | null }> };
+        setIndexGeld({
+          epicId: id,
+          zeilen: ((j.zeilen ?? []) as IndexZeile[]).filter((z) => z.preis > 0).map((z) => ({
+            event: [z.titel, z.runde].filter(Boolean).join(' · '), windowId: z.w, region: z.region, season: z.saison,
+            datum: z.datum ?? undefined, platz: z.platz || null, punkte: z.platz ? z.punkte : null, verdienst: z.preis,
+            mitspieler: z.mitspieler.map((m) => ({ epicId: m.id, name: m.name ?? m.id.slice(0, 8), land: null })),
+            werte: {} as VerlaufZeile['werte'], nurEpic: true,
+          })),
+        });
       })
       .catch(() => { /* ohne Index bleibt der Kopf, wie er ist */ });
     return () => { weg = true; };
@@ -4221,6 +4262,70 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                       .filter(Boolean).join(' · ')],
                 ];
 
+  /*
+   * Die abgeleiteten Reihen fuers neue Profil (Aufmacher-Glas, Stat-Kacheln,
+   * Diagramme) - alle aus echten Daten: Verdienst aus Verlauf und LAN-Datei,
+   * Platzierungen und Elims aus den Spieltagen, Perzentile fuers Radar.
+   */
+  const neuProfil = useMemo(() => {
+    const alle = [...verlauf, ...epicZeilen];
+    // Verdienst-Posten: Zeilen mit Preisgeld plus LAN-Betraege, die nicht schon als Zeile stecken.
+    const geld: Array<{ datum: number; betrag: number; season: string; event: string }> = alle
+      .filter((z) => typeof z.verdienst === 'number' && (z.verdienst ?? 0) > 0)
+      .map((z) => ({ datum: z.datum ?? 0, betrag: z.verdienst as number, season: z.season, event: turnierName(z.event, t) }));
+    for (const l of lanErgebnisse) {
+      if ((l.betrag ?? 0) <= 0) continue;
+      const kern = (l.fenster ?? '').split('_')[0];
+      if (alle.some((z) => (z.verdienst ?? 0) > 0 && z.windowId.split('_')[0] === kern)) continue;
+      geld.push({ datum: l.datum ?? 0, betrag: l.betrag, season: l.season, event: l.name || l.fenster || l.season });
+    }
+    const careerTotal = geld.reduce((a, z) => a + z.betrag, 0);
+    // Je Jahr: Preisgeld, Spieltage, Siege - fuer den Karriere-Streifen und das Glas.
+    const jahrMap = new Map<number, { betrag: number; events: number; wins: number }>();
+    const jahrVon = (ms: number) => (ms ? new Date(ms).getUTCFullYear() : 0);
+    for (const z of geld) { const j = jahrVon(z.datum); if (!j) continue; const e = jahrMap.get(j) ?? { betrag: 0, events: 0, wins: 0 }; e.betrag += z.betrag; jahrMap.set(j, e); }
+    for (const z of alle) { const j = jahrVon(z.datum ?? 0); if (!j || z.gesamt) continue; const e = jahrMap.get(j) ?? { betrag: 0, events: 0, wins: 0 }; e.events += 1; if (z.platz === 1) e.wins += 1; jahrMap.set(j, e); }
+    const jahre = [...jahrMap.entries()].sort((a, b) => a[0] - b[0]);
+    const jahrGeldMax = Math.max(1, ...jahre.map(([, v]) => v.betrag));
+    // Je Saison (alt -> neu): fuer die Sparklines der Kacheln.
+    const saisonSet = [...new Set(alle.filter((z) => !z.gesamt).map((z) => z.season))].sort((a, b) => saisonRang(a) - saisonRang(b));
+    const proS = (f: (z: VerlaufZeile) => number) => saisonSet.map((s) => alle.filter((z) => z.season === s && !z.gesamt).reduce((a, z) => a + f(z), 0));
+    const platzListe = alle.filter((z) => !z.gesamt && typeof z.platz === 'number' && (z.platz ?? 0) > 0).map((z) => z.platz as number);
+    const top10 = platzListe.filter((p) => p <= 10).length;
+    const wins = platzListe.filter((p) => p === 1).length;
+    const avgPlatz = platzListe.length ? platzListe.reduce((a, b) => a + b, 0) / platzListe.length : 0;
+    // Elims je Match, Spieltag fuer Spieltag (nur mit echten Werten) - mit Event und Datum fuers Mouseover.
+    const elimsSerie = alle.filter((z) => !z.gesamt && !z.nurEpic && z.werte.matchesPlayed > 0 && z.werte.eliminations > 0)
+      .sort((a, b) => (a.datum ?? 0) - (b.datum ?? 0))
+      .map((z) => ({ event: turnierName(z.event, t), datum: z.datum ?? 0, wert: z.werte.eliminations / z.werte.matchesPlayed }));
+    // Perzentile in Klartext: welche Achse, Wert 0-100 (besser als X % des Feldes).
+    // Ein Perzentil von genau 0 ist in der Praxis ein fehlender Wert (z. B. Trefferquote
+    // ohne Datengrundlage) - solche Achsen fallen weg, statt "Top 100 %" vorzutaeuschen.
+    const radar = perzentile ? ([
+      ['Eliminierungen', perzentile.elims], ['Schaden', perzentile.damage], ['Trefferquote', perzentile.genauigkeit],
+      ['Überleben', perzentile.timeAlive], ['Schadensquote', perzentile.quote],
+    ] as Array<[string, number | null]>).filter(([, v]) => typeof v === 'number' && v > 0).map(([label, v]) => ({ label, wert: v as number })) : [];
+    return {
+      earningsPosten: geld, careerTotal, jahre, jahrGeldMax,
+      platzListe, top10, wins, avgPlatz, elimsSerie, radar,
+      sparkEarn: proS((z) => z.verdienst ?? 0),
+      sparkEvents: saisonSet.map((s) => alle.filter((z) => z.season === s && !z.gesamt).length),
+      sparkMatches: proS((z) => z.werte.matchesPlayed),
+      sparkWins: saisonSet.map((s) => alle.filter((z) => z.season === s && z.platz === 1).length),
+      sparkElims: proS((z) => z.werte.eliminations),
+      // Durchschnittsplatz je Saison, invertiert (kleiner Platz = hoeherer Balken).
+      sparkPlatz: saisonSet.map((s) => {
+        const ps = alle.filter((z) => z.season === s && !z.gesamt && (z.platz ?? 0) > 0).map((z) => z.platz as number);
+        if (!ps.length) return 0;
+        const avg = ps.reduce((a, b) => a + b, 0) / ps.length;
+        return Math.max(1, 100 - avg);
+      }),
+    };
+  }, [verlauf, epicZeilen, lanErgebnisse, perzentile, t]);
+
+  /** Das Preisgeld des laufenden Jahres (JAHR) und die Spieltage dazu - fuers Aufmacher-Glas. */
+  const jahrEintrag = neuProfil.jahre.find(([j]) => j === JAHR)?.[1];
+
   /** Die laufende Bestenliste in der Leiste. */
   const seitenliste = useMemo(() => listen.find((l) => l.feld === 'elims'), [listen]);
 
@@ -4388,9 +4493,7 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                   className="h-8 w-8 shrink-0 rounded object-cover
                              object-top" />
               ) : (
-                <span className="flex h-8 w-8 shrink-0 items-center
-                                 justify-center rounded bg-zinc-900
-                                 text-xs text-zinc-700">?</span>
+                <PlatzhalterRund groesse={32} eckig />
               )}
               <TeamFlagge groesse={16} laender={[sp.land ?? undefined]} />
               <span className="min-w-0 flex-1 truncate text-xs font-semibold
@@ -4516,6 +4619,8 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                 <T>Nicht gespeichert. Bitte noch einmal umschalten.</T>
               </span>
             )}
+            {/* Von wem die Spielerfotos sind - eine Liste statt eines Credits an jedem Foto (Betreiber, 17.11.2026). */}
+            <FotoQuellen className="ml-auto self-start" />
 
           </div>
 
@@ -4552,17 +4657,6 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                 zuRegionen={() => wechsleBereich('regional')}
                 zuSpielern={() => wechsleBereich('spieler')}
                 oeffneSpieler={(id, name) => { void oeffneKonto(id, name); }} />
-
-              {/* Event MVP und Tournament Leaders des juengsten Turniers (Betreiber, 15.11.2026) - dieselbe Ansicht wie in den Player Stats. */}
-              {(() => {
-                const neu = [...kacheln].filter((kk) => kk.turnier.windowId && !kk.turnier.gesamt).sort((x, y) => (y.turnier.datum ?? 0) - (x.turnier.datum ?? 0))
-                  .find((kk) => kk.turnier.region === 'EU') ?? kacheln[0];
-                return neu?.turnier.windowId ? (
-                  <div className="mt-8">
-                    <TurnierLeader key={neu.turnier.windowId} eventId={neu.turnier.eventId ?? ''} windowId={neu.turnier.windowId} />
-                  </div>
-                ) : null;
-              })()}
 
               {startFehlt && !listen.length && (
                 <p className="mt-8 rounded-xl border border-zinc-800 bg-zinc-950/60 p-8 text-center text-sm text-slate-500">
@@ -4610,7 +4704,6 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                           {sp.quelle === 'eigene' && sp.ausgewertet !== null && (
                             <span className="text-slate-600">{' · '}{sp.ausgewertet}{/* Eine Gesamtzahl unter der ausgewerteten Zahl ist falsch ("230/64") - dann nur die ausgewertete. */}{sp.gesamt && sp.gesamt >= sp.ausgewertet ? `/${sp.gesamt}` : ''}{' '}<T>Matches</T></span>
                           )}
-                          {sp.quelle === 'szene' && <span className="text-slate-600"> · <T>Szene-Quelle</T></span>}
                         </li>
                       ))}
                     </ul>
@@ -4790,13 +4883,6 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                 </div>
               )}
 
-              {/* Tournament Leaders des Cups (Betreiber, 15.11.2026): Event MVP und die besten fuenf je Kennzahl - je Tag oder alle Tage zusammen. */}
-              {cup.windowId && (
-                <TurnierLeader key={`${cup.windowId}|${tagWahl}`} eventId={cup.eventId ?? ''}
-                  windowId={tagWahl !== 'gesamt' ? tagWahl : (cup.tage?.length ? cup.tage[cup.tage.length - 1].windowId : cup.windowId)}
-                  windows={tagWahl === 'gesamt' && (cup.tage?.length ?? 0) > 1 ? cup.tage!.map((x) => x.windowId) : null} />
-              )}
-
               {cupLaedt && !cupFeld.length ? (
                 <LadeSchirm />
               ) : !cupFeld.length ? (
@@ -4878,8 +4964,7 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                               className="absolute inset-0 h-full w-full object-cover
                                          transition group-hover:scale-105" />
                           ) : (
-                            <div className="flex h-full min-h-[230px] items-center
-                                            justify-center text-4xl text-zinc-700">?</div>
+                            <div className="relative h-full min-h-[230px]"><SpielerPlatzhalter /></div>
                           )}
                           <span className="absolute right-3 top-3 rounded bg-sky-500 px-2
                                            py-0.5 text-[11px] font-bold tracking-wider
@@ -5327,8 +5412,6 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
 
           {/* -------------------------------------------------- Regionen */}
           {/* ---------------------------------------- Organisationen */}
-          {bereich === 'aufsteiger' && <Aufsteiger aufSpieler={(id, name) => { void oeffneKonto(id, name); }} />}
-          {bereich === 'konstanz' && <Konstanz aufSpieler={(id, name) => { void oeffneKonto(id, name); }} />}
           {bereich === 'prospects' && <Prospects aufSpieler={(id, name) => { void oeffneKonto(id, name); }} />}
           {bereich === 'orgs' && <Organisationen aufSpieler={oeffneKonto} />}
 
@@ -5487,8 +5570,7 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                                            object-top transition duration-300
                                            group-hover:scale-105" />
                             ) : (
-                              <span className="absolute inset-0 flex items-center justify-center
-                                               text-4xl text-zinc-800">?</span>
+                              <SpielerPlatzhalter />
                             )}
                             <span className={`absolute left-2 top-2 rounded bg-black/70 px-1.5
                                               py-0.5 text-[10px] font-bold tabular-nums ${
@@ -5793,19 +5875,8 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                               className="absolute inset-0 h-full w-full object-cover object-top
                                          transition group-hover:scale-105" />
                           ) : (
-                            /* Ohne Foto: kein leerer Kasten, sondern die Zahl,
-                               die sagt, warum dieser Spieler hier oben steht. */
-                            <div className="flex h-full flex-col items-center
-                                            justify-center gap-1">
-                              <span className="text-2xl font-bold tabular-nums
-                                               text-zinc-700">
-                                {zahl(sp.elims, 0, sprache)}
-                              </span>
-                              <span className="text-[9px] font-semibold uppercase
-                                               tracking-[0.14em] text-zinc-800">
-                                <T>Elims</T>
-                              </span>
-                            </div>
+                            // Ohne Foto der Platzhalter der ganzen Seite (17.11.2026).
+                            <SpielerPlatzhalter />
                           )}
                           <span className="absolute left-1.5 top-1.5 rounded
                                            bg-black/70 px-1.5 py-0.5 text-[9px]
@@ -5862,9 +5933,19 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                   <p className="text-xs font-bold uppercase tracking-[0.2em] text-sky-500"><T>Archiv</T></p>
                   <h2 className="schrift-anzeige mt-1 text-3xl font-extrabold tracking-tight text-slate-100 sm:text-4xl"><T>Alle Spieler</T></h2>
                 </div>
-                <p className="text-sm text-slate-500">{zahl(gesamt, 0, sprache)} <T>Spieler</T>
-                  {standDatum(region) && <span className="block text-right text-xs"><T>Stand:</T> {standDatum(region)}</span>}
-                </p>
+                <div className="flex items-end gap-3">
+                  {/* Nur fuer den Admin: der Foto-Pool (Fotos ohne Namen Spielern zuordnen, 17.11.2026). Die Seite und ihre Schnittstellen
+                      pruefen das selbst - der Link ist nur der Weg dorthin. */}
+                  {istAdmin && (
+                    <Link href="/admin/fotos-pool" data-admin-fotos
+                      className="rounded-full border border-rose-500/40 bg-rose-500/10 px-3 py-1 text-xs font-bold text-rose-200 hover:bg-rose-500/20">
+                      <T>Fotos</T> <span className="font-normal opacity-70">(Admin)</span>
+                    </Link>
+                  )}
+                  <p className="text-sm text-slate-500">{zahl(gesamt, 0, sprache)} <T>Spieler</T>
+                    {standDatum(region) && <span className="block text-right text-xs"><T>Stand:</T> {standDatum(region)}</span>}
+                  </p>
+                </div>
               </div>
               <div className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-900 p-2 shadow-sm">
                 <button onClick={() => setRegion('')}
@@ -5967,8 +6048,7 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                                      object-top transition duration-300
                                      group-hover:scale-105" />
                       ) : (
-                        <span className="absolute inset-0 flex items-center justify-center
-                                         text-4xl text-zinc-800">?</span>
+                        <SpielerPlatzhalter />
                       )}
                       <span className="absolute left-2 top-2">
                         <RegionMarke region={sp.heimat || sp.regionen[0] || ''} />
@@ -6030,9 +6110,7 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                             <td className="px-3 py-2.5">
                               <div className="flex items-center gap-2.5">
                                 <TeamFlagge groesse={20} laender={[sp.land ?? undefined]} />
-                                <span className="truncate font-medium text-slate-200">
-                                  {grossName(sp.anzeige, sp.gepflegt)}
-                                </span>
+                                <RangName sp={sp} grossKlasse="font-medium text-slate-200" />
                                 <RegionMarke region={sp.heimat || sp.regionen.join('/')} />
                               </div>
                             </td>
@@ -6182,12 +6260,13 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
             {istElims && (
               <p className="border-b border-zinc-900 px-4 py-2 text-[11px] text-slate-500">
                 {/* Vorher stand hier "nur Heimatregion" - gezaehlt wird aber ueber alle Regionen und die LAN (lib/szeneStats, Betreiber 1.10.2026). */}
-                <T>Gezählt sind die Finals in allen Regionen samt LAN (Szene-Quelle und eigene Replays). Darunter, getrennt: was in den Opens dazukam.</T>
+                <T>Gezählt sind die Finals in allen Regionen samt LAN (Epics Bestenlisten und eigene Replays). Darunter, getrennt: was in den Opens dazukam.</T>
               </p>
             )}
             <div className="divide-y divide-zinc-900">
               {zeigen.map(({ sp, nr }) => (
                 <Platz key={sp.epicId} nr={nr} s={sp}
+                  ingame
                   mitBild={istGeld}
                   wert={volleListe.format === 'zeit' ? alsZeit(Number(sp[volleListe.feld]))
                     : volleListe.format === 'km' ? `${zahl(Number(sp[volleListe.feld]) / 1000, 1, sprache)} km`
@@ -6213,98 +6292,116 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
          * Platz des Inhalts ein; die Bereiche links bleiben, und Zurueck
          * fuehrt zur Liste.
          */
-        <div>
+        <div className="profilneu">
           {/* Ohne Rahmen: es ist die Seite selbst, kein Kasten auf der Seite. */}
           <div className="w-full">
 
             {/*
-              * Der Kopf (Betreiber, 14.10.2026): das Foto steht gross hinter dem Namen und blendet zur Seite hin in die Karte aus - wie bei den
-              * Spitzenreitern der Rangliste. Gesicht und Hals bleiben frei; ohne Foto steht nur der Text da.
+              * Der Aufmacher (14.11.2026, freigegebener Entwurf): editorialer
+              * Scheinwerfer - das Foto gross im blauen Lichtkegel rechts, der
+              * Name riesig in Anton, Flagge/Region/Org/Socials als Pillen, und
+              * ein Glas-Block mit Jahres- und Karriere-Preisgeld. Ohne Foto
+              * bleibt der Text fuer sich; alles andere erscheint nur, wo es
+              * wirklich Daten gibt.
               */}
-            <section className="relative isolate overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-900 shadow-sm">
-              {offen.bild && (
-                <>
-                  {/* Dasselbe Foto verwischt und gross als Grund: so traegt die Flaeche links die Farben des Bildes statt eines grauen Kastens. */}
+            <section className="profilneu-hero">
+              <span aria-hidden className="profilneu-beam" />
+              <span aria-hidden className="profilneu-cone" />
+              {/* Das grosse Foto im Lichtkegel. Hat der Spieler kein echtes Foto, steht
+                  dort stattdessen das CompHub-Maskottchen als Portraet (Kopf + Oberkoerper,
+                  gleicher Rahmen wie ein echtes LAN-Foto) - genau gleich dargestellt, nur
+                  eine andere Quelle. Kein Schweben: ein Foto wippt nicht. Nur im Profil. */}
+              {(offen.echtesFoto ? offen.bild : '/comphub-maskottchen-portrait.webp') && (
+                <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 z-0 w-[62%] sm:w-[52%] md:w-[46%] xl:w-[42%]"
+                  style={{ WebkitMaskImage: 'linear-gradient(90deg,transparent 0%,#000 30%,#000 100%)', maskImage: 'linear-gradient(90deg,transparent 0%,#000 30%,#000 100%)' }}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={offen.bild} alt="" aria-hidden className="absolute inset-0 -z-10 h-full w-full scale-150 object-cover opacity-45 blur-3xl" />
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={offen.bild} alt="" className="foto-maske-rechts absolute inset-y-0 right-0 -z-10 h-full w-full object-cover md:w-[46%] xl:w-[40%]"
-                    style={{ objectPosition: 'center top' }} />
-                  <span aria-hidden className="foto-folie absolute inset-0 -z-10 md:hidden" />
-                </>
+                  <img src={offen.echtesFoto ? (offen.bild as string) : '/comphub-maskottchen-portrait.webp'} alt="" className="absolute inset-0 h-full w-full object-cover object-top opacity-95"
+                    style={{ filter: 'drop-shadow(0 26px 52px rgba(0,0,0,.6))' }} />
+                </div>
               )}
-              <div className={`flex min-h-[22rem] flex-col justify-between gap-8 p-6 sm:p-8 ${offen.bild ? 'md:min-h-[34rem] md:max-w-[62%]' : ''}`}>
-                <button onClick={profilSchliessen}
-                  className="w-fit rounded-full border border-zinc-700 bg-zinc-950/60 px-4 py-1.5 text-xs font-semibold text-slate-400 backdrop-blur transition hover:border-sky-500/60 hover:text-sky-500">
-                  ← <T>Zurück</T>
-                </button>
+              <span aria-hidden className="absolute inset-x-0 bottom-0 z-[1] h-36"
+                style={{ background: 'linear-gradient(180deg,transparent,#070b14 92%)' }} />
+              <div className={`relative z-[2] flex min-h-[24rem] flex-col justify-between gap-7 p-6 sm:p-8 ${(offen.bild && offen.echtesFoto) || !offen.echtesFoto ? 'md:min-h-[32rem] md:max-w-[66%]' : ''}`}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <button onClick={profilSchliessen}
+                    className="w-fit rounded-full border border-white/15 bg-black/40 px-4 py-1.5 text-xs font-semibold text-slate-300 backdrop-blur transition hover:border-sky-400/70 hover:text-sky-300">
+                    ← <T>Zurück</T>
+                  </button>
+                  <span className="mono flex items-center gap-2 text-[10.5px] uppercase tracking-[0.2em] text-slate-500">
+                    <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: '#34d399', boxShadow: '0 0 8px #34d399' }} />
+                    {t('Spielerprofil')}
+                  </span>
+                </div>
 
                 <div>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <TeamFlagge groesse={34} laender={[offen.land ?? undefined]} />
+                  <div className="mb-3 flex flex-wrap items-center gap-3">
+                    <TeamFlagge groesse={26} laender={[offen.land ?? undefined]} />
                     {(offen.heimat || offen.regionen?.[0]) ? (
                       <RegionMarke region={offen.heimat || offen.regionen[0]} />
                     ) : kopfVerlauf?.region ? (
-                      /* Ohne gepflegtes Profil keine Flagge (die kennen wir nicht) - dafuer die Region aus dem Turnierverlauf. */
                       <RegionMarke region={kopfVerlauf.region} />
                     ) : null}
                     <MerkStern epicId={offen.epicId} name={grossName(offen.anzeige, offen.gepflegt)} bild={offen.bild ?? null} />
+                  </div>
+                  <h2 className="profilneu-name">{grossName(offen.anzeige, offen.gepflegt)}</h2>
+                  {(() => {
+                    const epic = String((offen as { epicName?: string }).epicName || offen.name || '').trim();
+                    return epic && epic.toLowerCase() !== String(offen.anzeige || '').trim().toLowerCase()
+                      ? <p className="mt-2 text-xs text-slate-400" data-epic-name>Epic: {epic}</p> : null;
+                  })()}
+
+                  {/* Pillen: aktuelle Org, globaler Rang, Socials - nur, wo es sie gibt. */}
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    {rang?.global && (
+                      <span className="profilneu-pill hl">{t('Welt')} #{zahl(rang.global, 0, sprache)}</span>
+                    )}
+                    {(() => {
+                      const org = teamVerlauf.find((e) => e.aktuell);
+                      return org ? <span className="profilneu-pill"><span className="org">{org.team}</span></span> : null;
+                    })()}
                     {offen.x && (
-                      <a href={`https://x.com/${offen.x}`} target="_blank" rel="noreferrer"
-                        className="text-xs text-slate-500 transition hover:text-sky-500">
-                        @{offen.x}
+                      <a href={`https://x.com/${offen.x}`} target="_blank" rel="noreferrer" className="profilneu-pill transition hover:border-sky-400/60">
+                        <span className="text-[13px] text-slate-400">𝕏</span> @{offen.x}
                       </a>
                     )}
                   </div>
-                  <h2 className="schrift-anzeige mt-3 break-words text-4xl font-extrabold leading-[1.05] tracking-tight text-slate-100 sm:text-5xl">
-                    {grossName(offen.anzeige, offen.gepflegt)}
-                  </h2>
-                  <p className="mt-2 text-sm text-slate-500">
+
+                  <p className="mt-4 text-sm text-slate-400">
                     {offen.events
                       ? `${zahl(offen.events, 0, sprache)} ${t('Spieltage')} · ${zahl(offen.matches, 0, sprache)} ${t('Matches')}`
                       : kopfVerlauf
                         ? `${zahl(kopfVerlauf.events, 0, sprache)} ${t('Turniere')}`
                         : profilLaedt ? t('Werte werden geladen …') : ''}
                   </p>
-                  {/* Konto-Id und zuletzt gesehen (aus dem Turnierverlauf) - fuer jedes Konto. */}
-                  <p className="mt-1 break-all font-mono text-[11px] text-slate-600">
+                  <p className="mono mt-1 break-all text-[11px] text-slate-600">
                     {offen.epicId}
                     {kopfVerlauf?.zuletzt ? <span className="font-sans"> · <T>zuletzt gesehen</T> {datumText(kopfVerlauf.zuletzt, sprache)}</span> : null}
                   </p>
 
-                  {/* Die Marken.
-                      Sie erscheinen nur, wenn es sie zu diesem Spieler wirklich gibt - wer nie eine FNCS gewonnen hat, bekommt hier auch
-                      keinen leeren Kasten. Ein Druck darauf oeffnet die Liste dahinter. */}
+                  {/* Die Marken (FNCS-Sieger, Tagesbester) und Ranked - nur, wo vorhanden. */}
                   <div className="mt-5 flex flex-wrap items-stretch gap-2">
                     {((fncs?.titel ?? 0) > 0 || lanErgebnisse.some((l) => l.platz <= 3)) && (
                       <button onClick={() => setMarke('fncs')}
                         className="rounded-xl border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-center backdrop-blur transition hover:border-amber-400 hover:bg-amber-500/20">
-                        <span className="flex items-center justify-center gap-0.5 text-amber-500">
+                        <span className="flex items-center justify-center gap-0.5 text-amber-400">
                           {[...Array(Math.min(fncs!.titel, 8))].map((_, i) => <Pokal key={i} />)}
                           {fncs!.titel > 8 && <span className="ml-1 text-[11px] font-bold">×{fncs!.titel}</span>}
                         </span>
-                        <span className="mt-1 block text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-500/90"><T>FNCS-Sieger</T></span>
+                        <span className="mt-1 block text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-400/90"><T>FNCS-Sieger</T></span>
                       </button>
                     )}
                     {tagesbest.length > 0 && (
                       <button onClick={() => setMarke('tage')}
                         className="rounded-xl border border-sky-500/50 bg-sky-500/10 px-3 py-2 text-center backdrop-blur transition hover:border-sky-400 hover:bg-sky-500/20">
-                        <span className="flex max-w-[132px] flex-wrap items-center justify-center gap-0.5 text-sky-500">
+                        <span className="flex max-w-[132px] flex-wrap items-center justify-center gap-0.5 text-sky-400">
                           {[...Array(Math.min(tagesbest.length, 12))].map((_, i) => <Stern key={i} />)}
                           {tagesbest.length > 12 && <span className="ml-1 text-[11px] font-bold">×{tagesbest.length}</span>}
                         </span>
-                        <span className="mt-1 block text-[11px] font-semibold uppercase tracking-[0.16em] text-sky-500/90"><T>Tagesbester</T></span>
+                        <span className="mt-1 block text-[11px] font-semibold uppercase tracking-[0.16em] text-sky-400/90"><T>Tagesbester</T></span>
                       </button>
                     )}
-                    {/* Hier stand die Karte "Bester Spieltag": die Marke "Tagesbester" zeigt schon, an wie vielen Spieltagen niemand mehr
-                        Eliminierungen hatte, und die Bestmarke selbst steht weiter unten bei den Rekorden. */}
                   </div>
 
-                  {/*
-                    * Epics eigenes Ranked-System: die einzige Angabe im Profil, die nicht aus einem Turnier stammt - und die einzige, die es zu
-                    * jedem Spieler gibt. Die Stufe steht als Zahl, nicht als Name: Epics Rangsaisons haben unterschiedlich viele Stufen
-                    * (achtzehn, zweiundzwanzig, einhunderteins), ein Name wie "Diamant III" passt nur zur ersten; die Zahl stimmt immer.
-                    */}
                   {rankedFehlt && (
                     <div className="mt-4 flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500"><T>Ranked</T></span>
@@ -6315,12 +6412,12 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                     <div className="mt-4 flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500"><T>Ranked</T></span>
                       {ranked.filter((r) => rangArt(r.rankingType)).slice(0, 4).map((r) => (
-                        <span key={r.trackguid} className="inline-flex items-baseline gap-2 rounded-full border border-zinc-700 bg-zinc-950/60 px-3 py-1 text-xs backdrop-blur">
-                          <span className="uppercase tracking-wider text-slate-500">{rangArt(r.rankingType)}</span>
+                        <span key={r.trackguid} className="inline-flex items-baseline gap-2 rounded-full border border-white/15 bg-black/40 px-3 py-1 text-xs backdrop-blur">
+                          <span className="uppercase tracking-wider text-slate-400">{rangArt(r.rankingType)}</span>
                           {r.ranking !== null ? (
-                            <b className="tabular-nums text-amber-500">#{zahl(r.ranking, 0, sprache)}</b>
+                            <b className="tabular-nums text-amber-400">#{zahl(r.ranking, 0, sprache)}</b>
                           ) : (
-                            <b className="text-slate-300"><T>Stufe</T> {r.division}{r.stufen ? <span className="font-normal text-slate-500">{' / '}{r.stufen}</span> : null}</b>
+                            <b className="text-slate-200"><T>Stufe</T> {r.division}{r.stufen ? <span className="font-normal text-slate-500">{' / '}{r.stufen}</span> : null}</b>
                           )}
                         </span>
                       ))}
@@ -6328,7 +6425,27 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                   )}
                 </div>
               </div>
+
+              {/* Das Glas: Jahres- und Karriere-Preisgeld, nur wenn vorhanden. */}
+              {neuProfil.careerTotal > 0 && (
+                <div className="absolute bottom-5 right-5 z-[3] hidden text-right sm:flex sm:flex-col sm:gap-4 profilneu-glass">
+                  {jahrEintrag && jahrEintrag.betrag > 0 && (
+                    <div>
+                      <div className="k">{JAHR} {t('Preisgeld')}</div>
+                      <div className="v">${zahl(jahrEintrag.betrag, 0, sprache)}</div>
+                      <div className="d">{rang?.global ? `#${zahl(rang.global, 0, sprache)} ${t('weltweit')} · ` : ''}{zahl(jahrEintrag.events, 0, sprache)} {t('Events')}</div>
+                    </div>
+                  )}
+                  <div>
+                    <div className="k">{t('Karriere-Preisgeld')}</div>
+                    <div className="v sm">${zahl(neuProfil.careerTotal, 0, sprache)}</div>
+                    <div className="d">{neuProfil.jahre.length} {neuProfil.jahre.length === 1 ? t('Saison') : t('Saisons')}{neuProfil.jahre.length ? ` · ${neuProfil.jahre[0][0]}–${neuProfil.jahre[neuProfil.jahre.length - 1][0]}` : ''}</div>
+                  </div>
+                </div>
+              )}
             </section>
+            {/* Die Fotos stammen von Event-Fotografen - der allgemeine Hinweis mit dem Link "Photos from" (Betreiber, 16./17.11.2026). */}
+            {offen.bild && <FotoHinweis className="mt-2 px-1 text-right" />}
 
             {/* Pflege - nur fuer den Admin */}
             {istAdmin && (
@@ -6407,17 +6524,30 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                   sich nachrechnen laesst. Die beiden Raenge sind abgezaehlt -
                   aus derselben Liste, die die Seite ohnehin fuehrt. */}
               {/* Ohne ausgewertete Spieltage (Konto ohne Profil bei uns) gaebe es hier nur Nullen und Striche - dann steht der Turnierverlauf fuer sich. */}
-              <div className={`grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6 ${!profilLaedt && !offen.events ? 'hidden' : ''}`}>
-                {kennzahlen.map(([l, v, unten]) => (
-                  <div key={l} className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4 shadow-sm">
-                    <p className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500"><T>{l}</T></p>
-                    <p className="schrift-anzeige mt-1.5 text-3xl font-extrabold tabular-nums text-slate-100">{v}</p>
-                    {unten && (
-                      <p className="mt-1 text-xs text-slate-500">{unten}</p>
-                    )}
+              {(() => {
+                const earn = neuProfil.earningsPosten.reduce((a, p) => a + p.betrag, 0);
+                const winRate = offen.events ? Math.round((neuProfil.wins / offen.events) * 100) : 0;
+                const tiles: Array<{ k: string; v: string; d: string; sky?: boolean; spark: number[]; hot?: boolean }> = [
+                  { k: t('Preisgeld'), v: earn > 0 ? `$${kurzZahl(earn, sprache)}` : '—', d: rang?.global ? `#${zahl(rang.global, 0, sprache)} ${t('Welt')}` : (heimatRegion || ''), sky: true, spark: neuProfil.sparkEarn, hot: true },
+                  { k: t('Spieltage'), v: zahl(offen.events, 0, sprache), d: `${zahl(neuProfil.top10, 0, sprache)} Top-10`, spark: neuProfil.sparkEvents },
+                  { k: t('Matches'), v: zahl(offen.matches, 0, sprache), d: offen.events ? `${feldText(offen, 'elimsProMatch', 2, sprache)} E/M` : '', spark: neuProfil.sparkMatches },
+                  { k: t('Siege'), v: zahl(neuProfil.wins, 0, sprache), d: winRate ? `${winRate}% ${t('Siegquote')}` : '', sky: true, spark: neuProfil.sparkWins, hot: true },
+                  { k: t('Eliminierungen'), v: zahl(offen.elims, 0, sprache), d: `${feldText(offen, 'elimsProMatch', 1, sprache)} / ${t('Match')}`, spark: neuProfil.sparkElims, hot: true },
+                  { k: t('Top-10-Quote'), v: neuProfil.platzListe.length ? `${Math.round((neuProfil.top10 / neuProfil.platzListe.length) * 100)}%` : '—', d: neuProfil.platzListe.length ? `${zahl(neuProfil.top10, 0, sprache)} / ${zahl(neuProfil.platzListe.length, 0, sprache)} ${t('Events')}` : '', spark: neuProfil.sparkPlatz },
+                ];
+                return (
+                  <div className={`profilneu-grid6 ${!profilLaedt && !offen.events ? 'hidden' : ''}`}>
+                    {tiles.map((c) => (
+                      <div key={c.k} className="profilneu-cell">
+                        <div className="k">{c.k}</div>
+                        <div className={`v ${c.sky ? 'sky' : ''}`}>{c.v}</div>
+                        {c.d && <div className="d">{c.d}</div>}
+                        <Spark werte={c.spark} hot={c.hot} />
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                );
+              })()}
               {/* Das Bild zum Teilen: dieselben sechs Zahlen, für den Zeitraum, der unten gewählt ist. Erst wenn es etwas zu zeigen gibt. */}
               {!profilLaedt && !profilFehler && offen.events > 0 && (
                 <div className="mt-3 flex flex-wrap justify-end gap-2">
@@ -6447,53 +6577,49 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
             {/* Reiter, rechts daneben der Zeitraum.
                 Dort steht beim Vorbild "Season" mit einem Waehler - genau
                 dort sucht man ihn, weil die Zahlen darunter davon abhaengen. */}
-            <div className="flex flex-wrap items-center gap-6 border-b border-zinc-800
-                            px-1">
-              {/* Nach dem Vorbild eucompetitive (Betreiber, 28.9.2026): Overview,
-                  Stats, Tournament Results, FNCS, Achievements - dazu Earnings
-                  und die Bilder. "Alle Werte" und "Leistung" sind zu "Stats"
-                  zusammengelegt. */}
-              {([['uebersicht', 'Überblick'],
-                 // Jeder Spieltag aus Epics Bestenlisten, fuer jedes Konto (scripts/spieler-verlauf.mjs).
-                 ['verlauf', 'Turnierverlauf'],
-                 // Die Zahlen nur, wo es welche gibt - ein Konto ohne ausgewertete Matches zeigt keine Seite voller Nullen (Betreiber, 14.10.2026).
-                 ...(offen.matches > 0 ? [['werte', 'Zahlen']] : []),
-                 ['turniere', 'Ergebnisse'],
-                 ['fncs', 'FNCS'],
-                 ['erfolge', 'Meilensteine'],
-                 ['verdienst', 'Verdienst'],
-                 ...(teamVerlauf.length ? [['teams', 'Teamverlauf']] : []),
-                 /*
-                  * Das Archiv nur, wenn es etwas gibt. Der Betreiber: "wenn
-                  * es keine Bilder, Videos zu einem Player gibt, dann muss
-                  * das Player Archiv auch nicht angezeigt werden, auch kein
-                  * leeres." Der Admin sieht es immer, zum Hochladen.
-                  */
-                 ...((archivAnzahl > 0 || istAdmin) ? [['archiv', 'Galerie']] : [])] as Array<[SpielerReiter, string]>)
-                .map(([w, titel]) => (
-                // "titel" statt "t": der Uebersetzer heisst hier ebenfalls t,
-                // und ihn in einer Schleife zu beschatten ist eine Falle fuer
-                // die naechste Zeile, die ihn drinnen braucht.
+            {/* Persistente Reiterleiste (freigegebener Entwurf): Overview,
+                Stats, Team History, Results, FNCS, Achievements - danach,
+                abgesetzt, Turnierverlauf, Verdienst und Galerie. Auf dem
+                Handy rollt die Leiste waagerecht. */}
+            {(() => {
+              const haupt = ([
+                ['uebersicht', 'Überblick'],
+                ...(offen.matches > 0 ? [['werte', 'Statistik']] : []),
+                ...(teamVerlauf.length ? [['teams', 'Teamverlauf']] : []),
+                ['turniere', 'Ergebnisse'],
+                ['fncs', 'FNCS'],
+                ['erfolge', 'Meilensteine'],
+              ] as Array<[SpielerReiter, string]>);
+              const extra = ([
+                // Jeder Spieltag aus Epics Bestenlisten, fuer jedes Konto (scripts/spieler-verlauf.mjs).
+                ['verlauf', 'Turnierverlauf'],
+                ['verdienst', 'Verdienst'],
+                // Das Archiv nur, wenn es etwas gibt; der Admin sieht es immer.
+                ...((archivAnzahl > 0 || istAdmin) ? [['archiv', 'Galerie']] : []),
+              ] as Array<[SpielerReiter, string]>);
+              const knopf = ([w, titel]: [SpielerReiter, string], nr: number | null) => (
                 <button key={w} onClick={() => setSpielerReiter(w)}
-                  className={`-mb-px border-b-2 py-3 text-xs font-semibold uppercase
-                              tracking-[0.12em] transition ${spielerReiter === w
-                    ? 'border-sky-500 text-sky-400'
-                    : 'border-transparent text-slate-500 hover:text-slate-300'}`}>
-                  <T>{titel}</T>
+                  className={`profilneu-tab ${spielerReiter === w ? 'on' : ''}`}>
+                  {nr !== null && <span className="no">{String(nr).padStart(2, '0')}</span>}
+                  {w === 'fncs' ? 'FNCS' : <T>{titel}</T>}
                 </button>
-              ))}
+              );
+              return (
+                <div className="profilneu-tabs">
+                  {haupt.map((p, i) => knopf(p, i + 1))}
+                  <span aria-hidden className="w-6 shrink-0 border-r" style={{ borderColor: 'var(--line2)' }} />
+                  {extra.map((p) => knopf(p, null))}
+                </div>
+              );
+            })()}
 
-              {/* Der Turnierverlauf hat seine eigenen Filter (Saison, Modus, Region) - der Zeitraum hier gilt nur fuer die anderen Reiter. */}
-              <label className={`ml-auto flex items-center gap-2 py-2 ${spielerReiter === 'verlauf' ? 'hidden' : ''}`}>
-                <span className="text-[11px] font-semibold uppercase
-                                 tracking-[0.14em] text-slate-600">
-                  <T>Zeitraum</T>
-                </span>
+            {/* Der Turnierverlauf hat eigene Filter - der Zeitraum gilt nur fuer die anderen Reiter. */}
+            <div className={`mt-3 flex items-center justify-end ${spielerReiter === 'verlauf' ? 'hidden' : ''}`}>
+              <label className="flex items-center gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-600"><T>Zeitraum</T></span>
                 <select value={profilSaison}
                   onChange={(e) => profilZeitraum(e.target.value)}
-                  className="rounded-lg border border-zinc-800 bg-zinc-900/80 px-3
-                             py-1.5 text-xs text-slate-100 outline-none
-                             focus:border-sky-500">
+                  className="rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500">
                   <option value="alle">{t('Alle Saisons')}</option>
                   <optgroup label={t('Jahre')}>
                     {Object.keys(JAHR_SAISONS).map(Number).sort((a, b) => b - a).map((j) => (
@@ -6509,7 +6635,7 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
               </label>
             </div>
 
-            <div className="px-7 py-6">
+            <div className="py-6">
               {/* Leise ueber allem: worueber wird hier gerechnet.
                   Nicht zum Lesen gedacht, sondern zum Nachsehen - wer sich
                   fragt, ob eine Zahl fuer eine Saison oder fuers ganze
@@ -6672,6 +6798,24 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                   {/* Die besten FNCS-Platzierungen und ein paar Bilder -
                       wie beim Vorbild, "plus noch Bilder ganz unten". */}
                   <KarriereBest tafel={fncsTafel} />
+
+                  {/* Karriere-Streifen: Preisgeld je Jahr (freigegebener Entwurf). */}
+                  {neuProfil.jahre.length > 0 && (
+                    <section>
+                      <div className="profilneu-lab">{t('Karriere')} · {neuProfil.jahre[0][0]}–{neuProfil.jahre[neuProfil.jahre.length - 1][0]}<span className="ln" /></div>
+                      <div className="profilneu-panel px-5 py-3">
+                        {neuProfil.jahre.map(([j, v]) => (
+                          <div key={j} className="profilneu-crow">
+                            <div className={`yr ${j === JAHR ? 'on' : ''}`}>{j}</div>
+                            <div className="track"><div style={{ width: `${Math.round((v.betrag / neuProfil.jahrGeldMax) * 100)}%` }} /></div>
+                            <div className="mono text-right text-sm font-bold" style={{ color: j === JAHR ? 'var(--sky)' : undefined }}>${zahl(v.betrag, 0, sprache)}</div>
+                            <div className="mono cmeta text-right text-xs text-slate-500">{v.events} EV · {v.wins} W</div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
                   {archivBilder.length > 0 && (
                     <section>
                       <div className="mb-3 flex items-center gap-3">
@@ -6695,6 +6839,51 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                 </div>
               ) : spielerReiter === 'werte' || spielerReiter === 'leistung' ? (
                 <div className="space-y-7">
+                {/* Zeitraum-Umschalter direkt am Reiter: Jahr/Alle Zeit wechseln Diagramme und Zahlen (Betreiber, 22.11.2026). */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500"><T>Zeitraum</T></span>
+                  {([['alle', t('Alle Zeit')], ...Object.keys(JAHR_SAISONS).map(Number).sort((a, b) => b - a).map((j) => [`jahr:${j}`, String(j)] as [string, string])] as Array<[string, string]>).map(([w, titel]) => (
+                    <button key={w} type="button" onClick={() => profilZeitraum(w)}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${profilSaison === w
+                        ? 'border-sky-500 bg-sky-500/15 text-sky-400' : 'border-zinc-800 text-slate-400 hover:text-slate-200'}`}>
+                      {titel}
+                    </button>
+                  ))}
+                </div>
+                {/* Die Diagramme (freigegebener Entwurf) - alle aus echten Reihen, jeder Punkt mit Mouseover. */}
+                <div className="profilneu-lab">{t('Analyse')}<span className="ln" /><span className="r">{t('Diagramme')}</span></div>
+                {neuProfil.earningsPosten.length >= 2 && (
+                  <div className="profilneu-panel">
+                    <div className="profilneu-phead"><b>{t('Preisgeld über die Zeit')}</b><span className="c">{t('aufsummiert')} · USD</span></div>
+                    <div className="px-4 pb-2 pt-3"><EarningsVerlauf posten={neuProfil.earningsPosten} /></div>
+                    <p className="px-4 pb-3 text-[11px] text-slate-500"><T>Die Linie steigt mit jedem Preisgeld — Punkt für Punkt ein Cup. Fahre über einen Punkt für Cup, Datum und Betrag.</T></p>
+                  </div>
+                )}
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="profilneu-panel">
+                    <div className="profilneu-phead"><b>{t('Platzierungen')}</b><span className="c">{zahl(neuProfil.platzListe.length, 0, sprache)} {t('Events')}</span></div>
+                    <div className="px-3 pb-2 pt-3"><PlatzVerteilung platzierungen={neuProfil.platzListe} /></div>
+                  </div>
+                  <div className="profilneu-panel">
+                    <div className="profilneu-phead"><b>{t('Elims je Match')}</b><span className="c">{t('je Spieltag')}</span></div>
+                    <div className="px-3 pb-2 pt-3"><ElimsVerlauf serie={neuProfil.elimsSerie} /></div>
+                  </div>
+                </div>
+                {neuProfil.radar.length >= 3 && (
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <div className="profilneu-panel">
+                      <div className="profilneu-phead"><b>{t('Stärkenprofil')}</b><span className="c">0–100</span></div>
+                      <div className="px-3 pb-1 pt-2"><SpielerRadar achsen={neuProfil.radar} /></div>
+                      <p className="px-4 pb-3 text-[11px] text-slate-500"><T>Jede Achse vergleicht den Spieler mit dem ganzen Feld. 100 heißt: besser als fast alle anderen Spieler, 50 heißt: Mittelfeld.</T></p>
+                    </div>
+                    <div className="profilneu-panel">
+                      <div className="profilneu-phead"><b>{t('Vergleich mit dem Feld')}</b></div>
+                      <IndexBalken achsen={neuProfil.radar} />
+                      <p className="px-4 pb-3 pt-1 text-[11px] text-slate-500"><T>„Top 10 %“ heißt: nur jeder zehnte Spieler ist in diesem Wert besser.</T></p>
+                    </div>
+                  </div>
+                )}
+                <div className="profilneu-lab">{t('Werte')}<span className="ln" /></div>
                 <div className="grid gap-x-8 rounded-lg border border-zinc-800
                                 bg-zinc-900/30 p-5 sm:grid-cols-2 lg:grid-cols-3">
                   {([
@@ -6955,14 +7144,16 @@ export default function StatistikSeite({ profilLink = false }: { profilLink?: bo
                  * gepflegten Tabelle; LAN-Events je Konto aus der LAN-Datei.
                  */
                 (() => {
-                  const zeilen = [...verlauf, ...epicZeilen]
-                    .filter((z) => typeof z.verdienst === 'number' && z.verdienst > 0)
-                    .sort((a, b) => (b.datum ?? 0) - (a.datum ?? 0));
+                  // Aus dem Turnierverlauf, sobald er geladen ist: genau die Posten von "Most earnings" (LANs eingeschlossen).
+                  const ausIndex = indexGeld && indexGeld.epicId === offen.epicId ? indexGeld.zeilen : null;
+                  const zeilen = (ausIndex ?? [...verlauf, ...epicZeilen]
+                    .filter((z) => typeof z.verdienst === 'number' && z.verdienst > 0))
+                    .slice().sort((a, b) => (b.datum ?? 0) - (a.datum ?? 0));
                   // Ein LAN steht entweder als Zeile mit Verdienst da (Epics Fenster
                   // liegt im Archiv) oder kommt aus der LAN-Datei - nie beides.
                   // Zugeordnet ueber das Fenster (Escargo, Bratwurst, BambiRaptor,
-                  // Dinosauron), nicht ueber Kuerzel im Namen.
-                  const lanOhneZeile = lanErgebnisse.filter((l) =>
+                  // Dinosauron), nicht ueber Kuerzel im Namen. Der Verlauf traegt die LANs schon selbst.
+                  const lanOhneZeile = ausIndex ? [] : lanErgebnisse.filter((l) =>
                     !zeilen.some((z) => z.windowId.split('_')[0] === (l.fenster ?? '').split('_')[0]));
                   const gesamt = zeilen.reduce((a, z) => a + (z.verdienst ?? 0), 0)
                     + lanOhneZeile.reduce((a, l) => a + l.betrag, 0);

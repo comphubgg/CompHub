@@ -8,7 +8,7 @@ import LadeSchirm from '@/app/components/LadeSchirm';
 import GlobalsGeruest from '../GlobalsGeruest';
 import { GLOBALS_EVENT, GLOBALS_TAGE } from '@/lib/globalsCup';
 import { useZugang } from '@/app/lib/zugang';
-import { rahmen, spanneBei, einheitsGroesse, type Punkt, type Spot } from '@/lib/prognoseKarte';
+import { anker, rahmen, einheitsGroesse, type Punkt, type Spot } from '@/lib/prognoseKarte';
 import { flaggenPfad } from '@/components/TeamFlagge';
 import { kartenSchrift, kartenName, formFarbe, hebeFormHervor } from '@/app/lib/kartenStil';
 import { REGION_DER_QUALI } from '@/lib/globalsRegionen';
@@ -16,7 +16,9 @@ import KartenWasserzeichen from '@/app/components/KartenWasserzeichen';
 import { ZOOM_MAX, doppelKlickZiel } from '@/app/lib/kartenZoom';
 import { useKartenVollbild } from '@/app/components/kartenVollbild';
 import { fortniteKarte, eigeneKarte } from '@/lib/bildAdressen';
-import { hatNobleFormen, NOBLE_ADRESSE, NOBLE_HINWEIS } from '@/lib/kartenQuelle';
+import { hatNobleFormen } from '@/lib/kartenQuelle';
+import { nobleSpotsAnzeige } from '@/lib/nobleAnzeige';
+import NobleWasserzeichen from '@/app/components/NobleWasserzeichen';
 
 /*
  * Eine Form der Turnierkarte.
@@ -97,7 +99,7 @@ function Flagge({ land }: { land: string | null }) {
 
 /**
  * Eine gespeicherte Karte zeichnen - wie im Karten-Werkzeug und nach dem
- * Vorbild von eucompetitive.com (siehe app/lib/kartenStil): Rot, wo zwei
+ * Vorbild einer Vergleichsseite (siehe app/lib/kartenStil): Rot, wo zwei
  * Teams landen, Alata mit schwarzer Kontur, beim Ueberfahren waechst die
  * Form ein wenig. Mit dem Rad wird gezoomt, gezogen wird mit der Maus - und
  * weil beides direkt am Element geschieht, ohne die Seite neu zu zeichnen,
@@ -113,7 +115,8 @@ function KartenBild({ karte, namenZu, markiert, zeige }: {
 }) {
   const t = useT();
   const teams = useMemo(() => new Map((karte.teams ?? []).map((x) => [x.id, x])), [karte.teams]);
-  const spots = useMemo(() => karte.spots ?? [], [karte.spots]);
+  // Noble-Formen leicht vereinfacht anzeigen (lib/formVereinfachen - Wunsch von Noble, 16.11.2026); andere bleiben.
+  const spots = useMemo(() => nobleSpotsAnzeige(karte.spots ?? [], (sp) => sp.quelle === 'noble'), [karte.spots]);
 
   const flaeche = useRef<HTMLDivElement | null>(null);
   const ebene = useRef<HTMLDivElement | null>(null);
@@ -347,6 +350,8 @@ function KartenBild({ karte, namenZu, markiert, zeige }: {
 
         {/* thecomphub.com, wie auf jeder Karte - unter den Formen. */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden"><KartenWasserzeichen /></div>
+        {/* Landepunkte von Noble Practice: Noble-Wasserzeichen auf der Karte (Bedingung von Noble, 16.11.2026). */}
+        {hatNobleFormen(spots) && <NobleWasserzeichen />}
 
         <svg viewBox="0 0 100 100" preserveAspectRatio="none"
           className="pointer-events-none absolute inset-0 h-full w-full">
@@ -367,28 +372,23 @@ function KartenBild({ karte, namenZu, markiert, zeige }: {
           if (!drauf.length) return null;
           const r = rahmen(sp.punkte);
           const anzahl = drauf.length;
-          const mitteX = r.links + r.breite / 2;
+          // Alle Namen als ein Block um die sichtbare Mitte der Form (lib/prognoseKarte anker: groesster Abstand zum Rand) - nie an den Rand verteilt (Betreiber, 16.11.2026).
+        const ak = anker(sp.punkte);
           return (
             <div key={sp.id} data-form={sp.id}
               className="karten-beschriftung pointer-events-none absolute z-10 flex flex-col
                          items-center text-center"
               style={{
-                left: `${r.links}%`, top: `${r.oben}%`,
+                left: `${ak.x - r.breite / 2}%`, top: `${ak.y - r.hoehe / 2}%`,
                 width: `${r.breite}%`, height: `${r.hoehe}%`,
-                justifyContent: anzahl === 1 ? 'center' : 'space-between',
+                justifyContent: 'center',
                 paddingBlock: 'calc(0.45cqw / var(--z, 1))',
               }}>
-              {drauf.map((key, i) => {
+              {drauf.map((key) => {
                 const texte = zeilen(key, anzahl === 1);
-                const yProz = anzahl === 1
-                  ? r.oben + r.hoehe / 2
-                  : r.oben + r.hoehe * (0.1 + 0.8 * (i / (anzahl - 1)));
-                const spanne = sp.form === 'rechteck' ? null : spanneBei(sp.punkte, yProz);
-                const versatz = spanne && r.breite > 0
-                  ? ((spanne.mitte - mitteX) / r.breite) * 100 : 0;
                 return (
                   <div key={key} className="relative"
-                    style={versatz ? { left: `${versatz}%` } : undefined}>
+                   >
                     {texte.map((tx, z) => (
                       <p key={z} className="karten-name"
                         style={{ fontSize: `calc(${groesse}cqw / var(--z, 1))` }}>
@@ -412,14 +412,6 @@ function KartenBild({ karte, namenZu, markiert, zeige }: {
         </button>
       )}
 
-      {/* Quelle der Landepunkte, oben links - wie auf /globals-solos. Nur Noble, nie Vital (lib/kartenQuelle). */}
-      {hatNobleFormen(spots) && (
-        <a href={NOBLE_ADRESSE} target="_blank" rel="noopener noreferrer"
-          onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
-          className={`${vollbild ? 'fixed left-4 top-4' : 'absolute left-2 top-2'} z-30 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-medium text-slate-200 transition hover:bg-black/90`}>
-          {NOBLE_HINWEIS} ↗
-        </a>
-      )}
 
       {/* Das Vollbild-Quadrat - gleich gebaut wie bei den Predictions. */}
       <button type="button" onMouseDown={(e) => e.stopPropagation()}

@@ -27,7 +27,11 @@ import {
 } from '@/app/lib/kartenStil';
 import { ZOOM_MAX, doppelKlickZiel } from '@/app/lib/kartenZoom';
 import KartenWasserzeichen from '@/app/components/KartenWasserzeichen';
-import { hatNobleFormen, NOBLE_ADRESSE, NOBLE_BILD_TEXT, NOBLE_HINWEIS } from '@/lib/kartenQuelle';
+import { hatNobleFormen } from '@/lib/kartenQuelle';
+import { nobleSpotsAnzeige } from '@/lib/nobleAnzeige';
+import { anker } from '@/lib/prognoseKarte';
+import NobleWasserzeichen from '@/app/components/NobleWasserzeichen';
+import { zeichneNobleZeichen } from '@/lib/nobleZeichen';
 import { sichtbarerTakt } from '@/app/lib/takt';
 import { fortniteKarte, eigeneKarte } from '@/lib/bildAdressen';
 type Form = 'rechteck' | 'polygon';
@@ -235,25 +239,6 @@ function mittelpunkt(p: Punkt[]): Punkt {
   };
 }
 
-/**
- * Wie breit ist die Form auf einer bestimmten Hoehe, und wo liegt dort ihre
- * Mitte? Bei schraegen oder spitz zulaufenden Formen ist das je Zeile
- * verschieden - das umschliessende Rechteck wuerde die Beschriftung neben
- * die Flaeche setzen.
- */
-function spanneBei(punkte: Punkt[], y: number): { mitte: number; breite: number } | null {
-  const schnitte: number[] = [];
-  for (let i = 0, j = punkte.length - 1; i < punkte.length; j = i++) {
-    const a = punkte[i], b = punkte[j];
-    // Kante schneidet diese Hoehe?
-    if ((a.y > y) === (b.y > y)) continue;
-    schnitte.push(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x));
-  }
-  if (schnitte.length < 2) return null;
-  const links = Math.min(...schnitte), rechts = Math.max(...schnitte);
-  return { mitte: (links + rechts) / 2, breite: rechts - links };
-}
-
 /** Das umschliessende Rechteck einer Form - Grundlage fuer die Beschriftung. */
 function rahmen(p: Punkt[]) {
   const xs = p.map((q) => q.x), ys = p.map((q) => q.y);
@@ -421,6 +406,13 @@ export default function KartenSeite(
      im Zustand steht der deutsche Quelltext, angezeigt wird die
      Fassung der gewaehlten Sprache. */
   const [spots, setSpots] = useState<Spot[]>([]);
+  /*
+   * Was gezeichnet wird: Noble-Formen leicht vereinfacht (lib/formVereinfachen - Wunsch von Noble Practice, 16.11.2026), alle anderen wie sie
+   * sind. Bearbeitet und gespeichert werden immer die Originale (spots); die gerade gewaehlte Form zeigt der Bauende im Original, damit die
+   * Ziehpunkte auf ihrem Rand liegen.
+   */
+  const anzeigeSpots = useMemo(() => nobleSpotsAnzeige(spots, (s) => s.quelle === 'noble')
+    .map((s, i) => (s === spots[i] ? s : { ...s, form: 'polygon' as const })), [spots]);
   const [teams, setTeams] = useState<KartenTeam[]>([]);
   const [gesperrt, setGesperrt] = useState(false);
 
@@ -3065,7 +3057,7 @@ ${name}
     const familie = kartenSchrift.style.fontFamily;
     try { await document.fonts.load(`600 40px ${familie}`); } catch { /* dann Ersatz */ }
 
-    for (const s of spots) {
+    for (const s of anzeigeSpots) {
       const f = spotFarbe(s);
       g.beginPath();
       s.punkte.forEach((p, i) => {
@@ -3107,42 +3099,22 @@ ${name}
         continue;
       }
 
-      const hoeheProTeam = r.hoehe / belegt.length;
-      belegt.forEach((t, i) => {
+      // Wie auf dem Bildschirm: alle Namen als ein Block um die sichtbare Mitte der Form (anker), nie an den Rand verteilt (Betreiber, 16.11.2026).
+      const alleZeilen = belegt.flatMap((t) => {
         const namen = namenVon(t);
-        const allein = belegt.length === 1 && namen.length > 1;
-        const zeilen = allein ? namen : [namen.join(' ')];
-
-        // Wie auf dem Bildschirm: die Zeile sitzt in der Spanne, die die Form
-        // auf dieser Hoehe wirklich hat.
-        const bandMitte = r.oben + hoeheProTeam * (i + 0.5);
-        // Dieselbe Groesse fuer alle Formen wie auf dem Bildschirm.
-        const groesseProz = einheitsGroesse;
-        const px = groesseProz / 100 * G;
-
-        // Wie auf dem Bildschirm an den Rand geruecken.
-        const hoch = zeilen.length * groesseProz * 1.15;
-        const obenY = r.oben + hoch * 0.62;
-        const untenY = r.oben + r.hoehe - hoch * 0.62;
-        const platzY = untenY - obenY;
-        const yProz = (belegt.length === 1 || platzY <= 0)
-          ? bandMitte
-          : obenY + platzY * (i / (belegt.length - 1));
-        const spanne = spanneBei(s.punkte, yProz)
-          ?? { mitte: r.links + r.breite / 2, breite: r.breite };
-        g.font = `600 ${px}px ${familie}, system-ui, sans-serif`;
-
-        const zx = (spanne.mitte / 100) * G;
-        const mitte = (yProz / 100) * G;
-        zeilen.forEach((zeile, j) => {
-          const y = mitte + (j - (zeilen.length - 1) / 2) * px * 1.05;
-          // Die schwarze Kontur wie auf dem Bildschirm.
-          g.strokeStyle = '#000'; g.lineWidth = px * 0.14;
-          g.lineJoin = 'round';
-          g.strokeText(zeile, zx, y);
-          g.fillStyle = '#ffffff';
-          g.fillText(zeile, zx, y);
-        });
+        return belegt.length === 1 && namen.length > 1 ? namen : [namen.join(' ')];
+      });
+      const px = (einheitsGroesse / 100) * G;
+      const ak = anker(s.punkte);
+      g.font = `600 ${px}px ${familie}, system-ui, sans-serif`;
+      alleZeilen.forEach((zeile, j) => {
+        const y = (ak.y / 100) * G + (j - (alleZeilen.length - 1) / 2) * px * 1.05;
+        // Die schwarze Kontur wie auf dem Bildschirm.
+        g.strokeStyle = '#000'; g.lineWidth = px * 0.14;
+        g.lineJoin = 'round';
+        g.strokeText(zeile, (ak.x / 100) * G, y);
+        g.fillStyle = '#ffffff';
+        g.fillText(zeile, (ak.x / 100) * G, y);
       });
       g.textBaseline = 'alphabetic';
     }
@@ -3236,13 +3208,8 @@ ${name}
       g.restore();
     }
 
-    // Quelle der Landepunkte nennen, unten links - wie auf /globals-solos (Betreiber, 16.11.2026). Nur Noble, nie Vital (lib/kartenQuelle).
-    if (hatNobleFormen(spots)) {
-      const rand = Math.round(G * 0.022);
-      g.save(); g.fillStyle = 'rgba(255,255,255,0.8)'; g.font = `600 ${Math.round(G * 0.014)}px Segoe UI, system-ui, sans-serif`;
-      g.textAlign = 'left'; g.textBaseline = 'bottom'; g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 6;
-      g.fillText(NOBLE_BILD_TEXT, rand, G - Math.round(rand * 0.5)); g.restore();
-    }
+    // Landepunkte von Noble Practice: das Noble-Wasserzeichen auf dem Bild (lib/nobleZeichen - Bedingung von Noble, 16.11.2026). Nur Noble, nie Vital.
+    if (hatNobleFormen(spots)) zeichneNobleZeichen(g, 0, 0, G, G);
 
     let wie: 'kopiert' | 'gespeichert';
     try {
@@ -3521,10 +3488,13 @@ ${name}
         * Formen - so verdeckt es nichts und laesst sich nicht wegschneiden.
         */}
       <KartenWasserzeichen />
+      {/* Landepunkte von Noble Practice: Noble-Wasserzeichen auf der Karte (Bedingung von Noble, 16.11.2026). */}
+      {hatNobleFormen(spots) && <NobleWasserzeichen />}
 
       <svg viewBox="0 0 100 100" preserveAspectRatio="none"
         className="pointer-events-none absolute inset-0 h-full w-full">
-        {spots.map((s) => {
+        {anzeigeSpots.map((a, i) => {
+          const s = darfBauen && gewaehlt === a.id ? spots[i] : a;
           const f = spotFarbe(s);
           // Randstaerke, Hover und Schein kommen aus globals.css (.karten-form).
           return (
@@ -3590,13 +3560,15 @@ ${name}
         * Bei schraegen Formen rueckt jede Zeile in die Spanne, die die Form
         * auf ihrer Hoehe wirklich hat.
         */}
-      {spots.map((s) => {
+      {anzeigeSpots.map((a, i) => {
+        const s = darfBauen && gewaehlt === a.id ? spots[i] : a;
         const belegt = s.teams.map((id) => teams.find((t) => t.id === id))
           .filter(Boolean) as KartenTeam[];
         if (!belegt.length && !s.name) return null;
 
         const r = rahmen(s.punkte);
-        const mitteX = r.links + r.breite / 2;
+        // Alle Namen als ein Block um die sichtbare Mitte der Form (lib/prognoseKarte anker: groesster Abstand zum Rand) - nie an den Rand verteilt (Betreiber, 16.11.2026).
+        const ak = anker(s.punkte);
         // Steht ein Team allein, bekommt jeder Name eine eigene Zeile und
         // damit mehr Groesse. Bei mehreren Teams je Team eine Zeile.
         const gruppen: string[][] = belegt.length
@@ -3605,27 +3577,21 @@ ${name}
               return belegt.length === 1 && namen.length > 1 ? namen : [namen.join(' ')];
             })
           : [[s.name ?? '']];
-        const anzahl = gruppen.length;
 
         return (
           <div key={s.id} data-form={s.id}
             className="karten-beschriftung pointer-events-none absolute z-10 flex flex-col
                        items-center text-center"
             style={{
-              left: `${r.links}%`, top: `${r.oben}%`,
+              left: `${ak.x - r.breite / 2}%`, top: `${ak.y - r.hoehe / 2}%`,
               width: `${r.breite}%`, height: `${r.hoehe}%`,
-              justifyContent: anzahl === 1 ? 'center' : 'space-between',
+              justifyContent: 'center',
               paddingBlock: 'calc(0.45cqw / var(--z, 1))',
             }}>
             {gruppen.map((zeilen, i) => {
-              const yProz = anzahl === 1
-                ? r.oben + r.hoehe / 2
-                : r.oben + r.hoehe * (0.1 + 0.8 * (i / (anzahl - 1)));
-              const spanne = s.form === 'rechteck' ? null : spanneBei(s.punkte, yProz);
-              const versatz = spanne && r.breite > 0 ? ((spanne.mitte - mitteX) / r.breite) * 100 : 0;
               return (
                 <div key={i} className="relative"
-                  style={versatz ? { left: `${versatz}%` } : undefined}>
+                 >
                   {zeilen.map((tx, k) => (
                     <p key={k} className={`karten-name${belegt.length ? '' : ' opacity-75'}`}
                       style={{ fontSize: `calc(${einheitsGroesse}cqw / var(--z, 1))` }}>
@@ -3659,14 +3625,6 @@ ${name}
 
       </div>{/* Ende der Zoom-Ebene - die Leiste unten bleibt an ihrem Platz */}
 
-      {/* Quelle der Landepunkte, oben links und ohne Zoom - wie auf /globals-solos. Nur Noble, nie Vital (lib/kartenQuelle). */}
-      {hatNobleFormen(spots) && (
-        <a href={NOBLE_ADRESSE} target="_blank" rel="noopener noreferrer"
-          onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
-          className="absolute left-2 top-2 z-30 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-medium text-slate-200 transition hover:bg-black/90">
-          {NOBLE_HINWEIS} ↗
-        </a>
-      )}
 
       {/* Die Werkzeugleiste: im Breitbild liegt sie ganz rechts am Rand des Fensters (siehe unten), sonst am rechten Rand der Karte. */}
       {!vollbild && werkzeugleiste('absolute right-2 top-2 z-30 flex flex-col gap-1.5')}

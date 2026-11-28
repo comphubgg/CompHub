@@ -16,12 +16,8 @@
 
 export type SpotQuelle = 'noble' | 'vital';
 
-/** Der Hinweis auf der Seite (als Link) und im Bild. */
-export const NOBLE_HINWEIS = 'Drop spots: Noble Practice';
-export const NOBLE_BILD_TEXT = 'Drop spots: Noble Practice (nobleprac.com)';
-export const NOBLE_ADRESSE = 'https://nobleprac.com';
 
-interface KartenKopf { region?: string | null; windowId?: string | null; automatisch?: { quelle?: string } | null }
+interface KartenKopf { id?: string; region?: string | null; windowId?: string | null; automatisch?: { quelle?: string } | null }
 interface SpotKopf { id: string; quelle?: string }
 
 const regionVon = (k: KartenKopf) => (k.region || /_([A-Z]{2,4})$/.exec(k.windowId ?? '')?.[1] || '').toUpperCase();
@@ -30,10 +26,14 @@ const regionVon = (k: KartenKopf) => (k.region || /_([A-Z]{2,4})$/.exec(k.window
 export function spotQuelle(k: KartenKopf, sp: SpotKopf): SpotQuelle | undefined {
   if (sp.quelle === 'noble' || sp.quelle === 'vital') return sp.quelle;
   if (sp.quelle) return undefined;
+  // Als Ganzes von Noble uebernommene Karten (Kennung "noble-<windowId>", frueher scripts/karte-speichern): jede Form ohne eigene Quelle ist Nobles.
+  if (k.id?.startsWith('noble-')) return 'noble';
   if (!sp.id.startsWith('noble-')) return undefined;
   const auto = k.automatisch?.quelle;
   if (auto === 'noble' || auto === 'vital') return auto;
-  return regionVon(k) === 'EU' ? 'noble' : 'vital';
+  // Vital fuehrte nur NA Central, NA West, Middle East und Ozeanien - alles andere (Europa, Global Championship ...) kam von Noble (16.11.2026:
+  // die Karte der Global Championship stand vorher faelschlich ohne Noble-Hinweis da).
+  return ['NAC', 'NAW', 'ME', 'OCE'].includes(regionVon(k)) ? 'vital' : 'noble';
 }
 
 /** Die Karte mit der Quelle an jeder Form, die eine hat - so speichert der Editor sie beim naechsten Mal mit. */
@@ -51,6 +51,13 @@ export function mitSpotQuelle<S extends SpotKopf, K extends KartenKopf & { spots
 /** Steht mindestens eine Form von Noble auf der Karte? Nur Formen mit gespeicherter Quelle zaehlen - vorher mitSpotQuelle. */
 export const hatNobleFormen = (spots: ReadonlyArray<{ quelle?: string; punkte?: ReadonlyArray<unknown> }>) =>
   spots.some((sp) => sp.quelle === 'noble' && (sp.punkte?.length ?? 3) >= 3);
+
+/*
+ * Stammen Landepunkte dieser Karte von Vital Scrims? Ja, sobald eine Form (gespeichert oder hergeleitet) von Vital kommt oder die Automatik/"Generate map"
+ * Vital als Quelle eingetragen hat. Solche Karten zeigt die Seite nicht, solange Vital nicht zugestimmt hat (lib/vitalScrims VITAL_AUS, Betreiber 16.11.2026).
+ */
+export const istVitalKarte = (k: KartenKopf & { spots?: ReadonlyArray<SpotKopf> }) =>
+  k.automatisch?.quelle === 'vital' || (k.spots ?? []).some((sp) => spotQuelle(k, sp) === 'vital');
 
 /** Wie hatNobleFormen, aber mit Herleitung fuer Formen ohne gespeicherte Quelle (z. B. Prognose-Karten). */
 export const zeigtNoble = (k: KartenKopf, spots: ReadonlyArray<SpotKopf & { punkte?: ReadonlyArray<unknown> }>) =>

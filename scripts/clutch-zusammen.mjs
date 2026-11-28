@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { JE_SPALTEN, alteZeile, jeDatei, jeFehltVon, jeLesen } from '../lib/jeSpiel.mjs';
 import { tagFuer } from '../lib/releaseTags.mjs';
+import { tiefZusammen } from '../lib/tiefeWerte.mjs';
 
 const DATEN = path.join(process.cwd(), 'data');
 const TEILE = path.join(DATEN, 'clutch-teil');
@@ -62,8 +63,45 @@ const GROSS_MAX = 250;
 const liesDatei = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
 const addiere = (ziel, quelle) => { for (const [k, v] of Object.entries(quelle ?? {})) ziel[k] = (ziel[k] ?? 0) + v; };
 
+/*
+ * Deep Stats (lib/tiefeWerte, 26.11.2026): die Beitraege je Match aus den Teilen (teil.tief, lib/vollMatch.mjs) nach clutch-tief-je/<w>.json - je Match-Id
+ * ein Eintrag. Ein Match aendert sich nie; liest der Plan es neu, ersetzt der neue Beitrag den alten (nie doppelt). Unabhaengig vom Umbau oben: die
+ * Datei waechst Match fuer Match. Daraus die Zusammenfassung, die die Seite liest (clutch-tief/<w>.json, wenige MB auch bei grossen Cups), und
+ * clutch-tief/_liste.json: welche Spieltage es gibt (fuer die Auswahl auf /deep-stats).
+ * Nicht im Live-Bau des Servers (lib/liveAblage.mjs) - dort holte jeder Bau die ganze Datei vom Release.
+ */
+const TIEF = path.join(DATEN, 'clutch-tief');
+const TIEF_JE = path.join(DATEN, 'clutch-tief-je');
+const TIEF_AUS = Boolean(process.env.LIVE_NUR_BAUEN || process.env.LIVE_SENDEN_URL || process.env.COMPHUB_LIVE_ORT);
+let tiefListe;
+async function tiefAblegen(w, d, neu) {
+  // Erst die Liste: steht der Spieltag nicht darin, gibt es seine Dateien noch nicht - kein Abruf, der erst nach 40 s "fehlt" sagt.
+  if (tiefListe === undefined) {
+    try { tiefListe = JSON.parse(String(await vomRelease('clutch-tief/_liste.json') ?? 'null')) ?? {}; } catch (e) { console.log(`  clutch-tief/_liste.json nicht lesbar (${e.message})`); tiefListe = null; }
+  }
+  if (!tiefListe) return;
+  let alt = null;
+  if (tiefListe[w] || fs.existsSync(path.join(TIEF_JE, `${w}.json`))) {
+    try { alt = JSON.parse(String(await vomRelease(`clutch-tief-je/${w}.json`) ?? 'null')); } catch (e) { console.log(`  ${w}: clutch-tief-je nicht lesbar (${e.message}) - Deep Stats diesmal nicht weitergefuehrt`); return; }
+    if (!alt?.matches) { console.log(`  ${w}: clutch-tief-je fehlt am Release - Deep Stats diesmal nicht weitergefuehrt`); return; }
+  }
+  const t = alt ?? { windowId: w, matches: {} };
+  for (const [id, b] of neu) t.matches[id] = b;
+  const kopf = { windowId: w, eventId: d.eventId ?? t.eventId ?? null, gesamt: d.gesamt ?? t.gesamt ?? null, ohne: d.ohne?.length ?? 0, gerechnet: new Date().toISOString() };
+  Object.assign(t, kopf);
+  fs.mkdirSync(TIEF_JE, { recursive: true });
+  fs.writeFileSync(path.join(TIEF_JE, `${w}.json`), JSON.stringify(t));
+  const summe = tiefZusammen(Object.values(t.matches));
+  fs.mkdirSync(TIEF, { recursive: true });
+  fs.writeFileSync(path.join(TIEF, `${w}.json`), JSON.stringify({ ...kopf, ids: Object.keys(t.matches), ...summe }));
+  tiefListe[w] = { eventId: kopf.eventId, gesamt: kopf.gesamt, matches: summe.matches, ohne: kopf.ohne, gerechnet: kopf.gerechnet };
+  fs.writeFileSync(path.join(TIEF, '_liste.json'), JSON.stringify(tiefListe));
+}
+
 const jeTag = new Map();
-for (const f of fs.existsSync(TEILE) ? fs.readdirSync(TEILE).filter((x) => x.endsWith('.json')) : []) {
+/** Teil-Dateien, die eingearbeitet sind oder deren Matches schon dastanden - fuer die Marke in scripts/clutch-teile-holen.mjs (zurueckgestellte fehlen). */
+const erledigteTeile = new Set();
+for (const f of fs.existsSync(TEILE) ? fs.readdirSync(TEILE).filter((x) => /__\d+\.json$/.test(x)) : []) {
   const w = f.replace(/__\d+\.json$/, '');
   jeTag.set(w, [...(jeTag.get(w) ?? []), path.join(TEILE, f)]);
 }
@@ -74,8 +112,17 @@ let tage = 0; let neu = 0; let fertigTage = 0;
 for (const [w, dateien] of jeTag) {
   const zielDatei = path.join(ZIEL, `${w}.json`);
   const pub = liesDatei(zielDatei);
-  // Ein Spieltag, den der Plan neu lesen liess (neuAnfang), faengt leer an - die alten Werte wuerden sonst doppelt zaehlen.
-  const neuAnfang = dateien.some((datei) => liesDatei(datei)?.neuAnfang);
+  /*
+   * Ein Spieltag, den der Plan neu lesen liess (neuAnfang), faengt leer an - die alten Werte wuerden sonst doppelt zaehlen.
+   * Aber nur, wenn der Plan nach dem Anfang des jetzigen Stands entstand (16.11.2026, "geplant" im Teil): seit jede Ablage die Teile ALLER juengeren Laeufe
+   * holt (scripts/clutch-teile-holen.mjs), kommt ein schon eingearbeitetes Teil mit neuAnfang wieder vorbei. Hat der Neuanfang, den es verlangte, schon
+   * begonnen (umbau.seit / angefangen danach), ist es ein gewoehnliches Teil - sonst fiele der Spieltag bei jeder Ablage wieder auf leer zurueck und
+   * verloere die Teile der anderen Laeufe.
+   */
+  // Mit 30 Minuten Abstand: zwischen dem Anfang (hier gesetzt) und dem fertigen Hochladen sieht ein Planer noch den alten Stand und verlangt den Neuanfang
+  // noch einmal. Ein wirklich neuer Wunsch (neue Leser-Fassung) kommt mit dem naechsten Plan wieder.
+  const standSeit = Date.parse(pub?.umbau?.seit ?? pub?.angefangen ?? '') || 0;
+  const neuAnfang = dateien.some((datei) => { const t = liesDatei(datei); return t?.neuAnfang && !(t.geplant && standSeit && Date.parse(t.geplant) < standSeit + 30 * 60_000); });
   // Laeuft ein Umbau (siehe UMBAU oben), wird er fortgefuehrt - ausser der Plan faengt ganz neu an.
   let stufe = null;
   if (pub?.umbau?.seit && !neuAnfang) {
@@ -90,7 +137,8 @@ for (const [w, dateien] of jeTag) {
   const alt = stufe ?? pub;
   // Vor Fassung 4 (alte Schadensregel) wird nichts weitergefuehrt - der Spieltag ist ganz neu gelesen.
   // jeFrisch: ganz nach dem 15.11.2026 gelesen - die Werte je Match koennen nicht mehr verloren sein (der Planer liest so einen Spieltag wegen jeFehlt nicht noch einmal).
-  const d = alt && (alt.version ?? 0) >= 4 && !neuAnfang ? alt : { version: 4, schadenFassung: 20, windowId: w, matches: [], summe: {}, spiele: {}, jeFrisch: true };
+  // angefangen: wann dieser Stand leer anfing - der Planer liest einen Spieltag aus NEU_LESEN (scripts/clutch-berechnen.mjs) nur einmal neu.
+  const d = alt && (alt.version ?? 0) >= 4 && !neuAnfang ? alt : { version: 4, schadenFassung: 21, windowId: w, matches: [], summe: {}, spiele: {}, jeFrisch: true, angefangen: new Date().toISOString() };
   d.matches ??= []; d.summe ??= {}; d.spiele ??= {}; d.ohne ??= [];
   // Umbau: ein neuer Anfang ueber einer veroeffentlichten Datei mit Werten aus den Replays, oder die Fortsetzung eines laufenden. Eine Datei ohne Schaden
   // (z. B. Fassung 3) hat nichts, was die Seite verlieren koennte - dort zeigt der wachsende Stand gleich, was schon gelesen ist.
@@ -128,6 +176,8 @@ for (const [w, dateien] of jeTag) {
     fs.writeFileSync(rohDatei, b);
   }
   let roh = null;
+  const eingearbeitet = [];
+  const tiefNeu = new Map();
   for (const datei of dateien) {
     const t = liesDatei(datei);
     if (!t) continue;
@@ -141,6 +191,7 @@ for (const [w, dateien] of jeTag) {
     const neuHier = (t.matches ?? []).filter((m) => !da.has(m.id) || ohneSet.has(m.id));
     if (neuHier.length !== (t.matches ?? []).length) {
       console.log(`  ${w}: ${t.matches.length - neuHier.length} Matches standen schon da - Teil ${path.basename(datei)} uebersprungen`);
+      erledigteTeile.add(path.basename(datei));
       continue;
     }
     // Ohne lesbaren alten Stand der Werte je Match nicht einarbeiten: sonst stuenden die Matches da, ihre Zeilen waeren fuer immer weg (15.11.2026). So bleiben sie offen
@@ -190,8 +241,17 @@ for (const [w, dateien] of jeTag) {
       const rohDa = new Set(roh.matches.map((m) => m.id));
       for (const m of t.roh) if (!rohDa.has(m.id)) roh.matches.push(m);
     }
+    for (const b of t.tief ?? []) if (b?.id) tiefNeu.set(b.id, b);
     neu += neuHier.length;
+    eingearbeitet.push(path.basename(datei));
   }
+  /*
+   * Nichts Neues fuer diesen Spieltag (alle Teile schon eingearbeitet): die Datei bleibt, wie sie ist (16.11.2026). Vorher wurde sie mit neuem "gerechnet"
+   * geschrieben und ging bei jeder Ablage wieder ans Release.
+   */
+  if (!eingearbeitet.length && !neuAnfang) continue;
+  if (tiefNeu.size && !TIEF_AUS) await tiefAblegen(w, d, tiefNeu);
+  const fertigeTeile = eingearbeitet;
   const gelesen = d.matches.length;
   const erledigt = gelesen + d.ohne.length;
   if (erledigt < (d.gesamt ?? 0)) d.teilweise = { teams: 0, matches: gelesen, vonMindestens: d.gesamt };
@@ -227,6 +287,7 @@ for (const [w, dateien] of jeTag) {
     pub.umbau = { seit: d.umbauSeit, gelesen, von: d.gesamt ?? null, fassung: d.schadenFassung ?? null };
     fs.writeFileSync(zielDatei, JSON.stringify(pub));
     console.log(`  ${w}: wird neu gelesen (${gelesen} von ${d.gesamt ?? '?'}) - die veroeffentlichte Datei bleibt bis zum Ende`);
+    for (const f of fertigeTeile) erledigteTeile.add(f);
     tage += 1;
     continue;
   }
@@ -246,6 +307,8 @@ for (const [w, dateien] of jeTag) {
   }
   fs.writeFileSync(zielDatei, JSON.stringify(d));
   if (roh) fs.writeFileSync(path.join(ROH, `${w}.json`), JSON.stringify(roh));
+  for (const f of fertigeTeile) erledigteTeile.add(f);
   tage += 1;
 }
+if (fs.existsSync(TEILE)) fs.writeFileSync(path.join(TEILE, '_erledigt.json'), JSON.stringify([...erledigteTeile]));
 console.log(`Zusammengefuehrt: ${neu} neue Matches in ${tage} Spieltagen, davon ${fertigTage} jetzt ganz gelesen.`);

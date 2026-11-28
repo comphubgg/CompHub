@@ -5,8 +5,8 @@
  *
  * Gleich bleiben die Daten: Epics weltweite Liste mit zehntausend Plaetzen, tagesaktuell (/api/power-rankings). Neu ist alles, was man sieht:
  * oben die Spitze als drei Karten (Podest), daneben die groessten Spruenge seit der letzten Fortschreibung und die Laender der ersten
- * hundert; darunter die ganze Liste mit einem Balken je Zeile, der die Wertung gegen die Spitze stellt. Der Spielername ist der, unter dem
- * das Werkzeug ihn fuehrt (Profil, Namensliste der Szene), Epics Name steht klein darunter.
+ * hundert; darunter die ganze Liste mit einem Balken je Zeile, der die Wertung gegen die Spitze stellt. In Liste wie Podest (Betreiber,
+ * 23.11.2026, nach dem Live-Sehen) steht der gepflegte Szene-Name gross und Epics Ingame-Name klein darunter, wenn beide sich unterscheiden.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -65,14 +65,21 @@ function Bewegung({ platz, gross = false }: { platz: number; gross?: boolean }) 
   );
 }
 
-/** Der Name: gross der gefuehrte Name, klein darunter Epics Name - wenn sie sich unterscheiden. */
+/**
+ * Der Name: gross der gefuehrte (gepflegte) Szene-Name, klein darunter Epics
+ * Ingame-Name - aber nur, wenn sie sich unterscheiden. Ohne gepflegten Namen
+ * steht Epics Name gross. So in der Liste wie im Podest (Betreiber, 23.11.2026,
+ * nach dem Live-Sehen: der echte Name gross, der Ingame-Name klein darunter).
+ */
 function Name({ s, klein = false }: { s: Spieler; klein?: boolean }) {
   const epic = s.name || '';
-  const gleich = !epic || epic.toLowerCase() === (s.anzeige || '').toLowerCase();
+  const sauber = s.anzeige || '';
+  const gross = sauber || epic;
+  const zeigeEpic = epic && epic.toLowerCase() !== gross.toLowerCase();
   return (
     <span className="min-w-0">
-      <span className={`block truncate font-bold leading-tight text-slate-100 ${klein ? 'text-[0.95rem]' : 'text-base'}`}>{s.anzeige || epic || '—'}</span>
-      {!gleich && <span className="block truncate text-[0.72rem] leading-tight text-slate-500">{epic}</span>}
+      <span className={`block truncate font-bold leading-tight text-slate-100 ${klein ? 'text-[0.95rem]' : 'text-base'}`}>{gross || '—'}</span>
+      {zeigeEpic && <span className="block truncate text-[0.72rem] leading-tight text-slate-500">{epic}</span>}
     </span>
   );
 }

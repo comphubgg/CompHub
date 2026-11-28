@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
-import { istKennungName } from '@/lib/kennungName';
 import fs from '@/lib/ablageFs';
 import path from 'path';
 import sharp from 'sharp';
 import { DATEN_ORT } from '@/lib/datenOrt';
+import { spielerbilderFrei } from '@/lib/spielerbildKlein';
+import { fotoBytes } from '@/lib/aktuelleFotos';
 
 // Das Fotomosaik zu einem Beitrag.
 //
@@ -29,7 +30,6 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 const VERZEICHNIS = path.join(DATEN_ORT, 'spielerbilder.json');
-const BILDER = path.join(process.cwd(), 'public', 'spielerbilder');
 const PROFILE = path.join(DATEN_ORT, 'spieler-profile.json');
 
 /**
@@ -47,9 +47,8 @@ async function anzeigeNamen(): Promise<Map<string, string>> {
   /*
    * Von hinten nach vorn, damit das Wichtigere das Schwaechere ueberschreibt.
    *
-   * Zuletzt gilt immer der gepflegte Anzeigename. Davor die offene
-   * Spielerliste der Szene-Quelle, die den Profinamen fuehrt ("HIGGS"), und
-   * ganz zuerst der Hauptname aus dem eigenen Verzeichnis.
+   * Zuletzt gilt immer der gepflegte Anzeigename, davor der Hauptname aus
+   * dem eigenen Verzeichnis.
    *
    * Warum diese Kette noetig ist: unter dem Bild stand "XSET BatmnBugha",
    * wo "Higgs" gemeint war. Beides sind Turniernamen desselben Kontos, und
@@ -67,12 +66,6 @@ async function anzeigeNamen(): Promise<Map<string, string>> {
     }
   } catch { /* kein Verzeichnis */ }
 
-  try {
-    const roh = JSON.parse(await fs.readFile(
-      path.join(DATEN_ORT, 'szene-quelle', 'spielerliste.json'), 'utf8')) as
-      Array<{ ID?: string; NAME?: string }>;
-    for (const p of roh) if (p.ID && p.NAME && !istKennungName(p.NAME, p.ID)) karte.set(p.ID, p.NAME);
-  } catch { /* keine Kopie da */ }
 
   try {
     const roh = JSON.parse(await fs.readFile(PROFILE, 'utf8')) as
@@ -174,20 +167,26 @@ function platzhalterSvg(b: number, h: number): Buffer {
   const s = Math.min(b, h) * 0.6;
   const x = (b - s) / 2; const y = (h - s) / 2 + s * 0.12;
   return Buffer.from(`<svg width="${b}" height="${h}" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="v" x1="0" y1="0" x2="1" y2="1">`
-    + '<stop offset="0" stop-color="#27272a"/><stop offset="1" stop-color="#09090b"/></linearGradient></defs>'
-    + `<rect width="${b}" height="${h}" fill="url(#v)"/><g transform="translate(${x} ${y}) scale(${s / 100})" fill="#71717a" fill-opacity="0.4">`
+    + '<stop offset="0" stop-color="#1f2937"/><stop offset="1" stop-color="#09090b"/></linearGradient>'
+    // Seit 17.11.2026 wie public/spielerbild-platzhalter.svg: leichter Schein und das Zeichen in Sky-Blau.
+    + '<radialGradient id="s" cx="0.5" cy="0.35" r="0.6"><stop offset="0" stop-color="#38bdf8" stop-opacity="0.14"/><stop offset="1" stop-color="#38bdf8" stop-opacity="0"/></radialGradient></defs>'
+    + `<rect width="${b}" height="${h}" fill="url(#v)"/><rect width="${b}" height="${h}" fill="url(#s)"/><g transform="translate(${x} ${y}) scale(${s / 100})" fill="#38bdf8" fill-opacity="0.25">`
     + '<circle cx="50" cy="36" r="17"/><path d="M16 92c0-19 15-33 34-33s34 14 34 33z"/></g></svg>');
 }
 
 /** Eine Kachel b x h: das Foto von oben zugeschnitten, sonst der Platzhalter. */
 async function kachelBild(e: Eintrag, b: number, h: number): Promise<Buffer> {
   if (e.platzhalter) return sharp(platzhalterSvg(b, h)).png().toBuffer();
-  return sharp(path.join(BILDER, e.datei)).resize(b, h, { fit: 'cover', position: 'top' }).toBuffer();
+  // Auch Fotos aus dem Pool und hochgeladene (Objektspeicher), nicht nur die in public/spielerbilder (lib/aktuelleFotos).
+  const roh = await fotoBytes(e.datei);
+  if (!roh) throw new Error(`Foto fehlt: ${e.datei}`);
+  return sharp(roh).resize(b, h, { fit: 'cover', position: 'top' }).toBuffer();
 }
 
 async function verzeichnis(): Promise<Map<string, Eintrag>> {
   try {
-    const liste = JSON.parse(await fs.readFile(VERZEICHNIS, 'utf8')) as Eintrag[];
+    // Ohne die gesperrten alten Fotos (17.11.2026, lib/fotoSperre.mjs).
+    const liste = spielerbilderFrei(JSON.parse(await fs.readFile(VERZEICHNIS, 'utf8')) as Eintrag[]);
     return new Map(liste.filter((e) => e.epicId).map((e) => [e.epicId, e]));
   } catch {
     return new Map();
@@ -330,7 +329,9 @@ async function baueMosaik(request: Request) {
   for (const e of vorrat) {
     if (gewaehlt.length >= zahl) break;
     try {
-      await sharp(path.join(BILDER, e.datei)).metadata();
+      const roh = await fotoBytes(e.datei);
+      if (!roh) throw new Error('fehlt');
+      await sharp(roh).metadata();
       gewaehlt.push(e);
     } catch {
       uebersprungen.push(e.datei);

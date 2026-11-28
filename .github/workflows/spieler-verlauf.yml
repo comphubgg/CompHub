@@ -24,7 +24,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Vorrang fuer grosse Cups (16.11.2026): laeuft ein grosser Cup (FNCS, Cash, Performance Evaluation ...) oder endete er vor hoechstens einer Stunde,
+  # belegt ein geplanter (oder per Push angestossener) Lauf keinen der 20 Rechner - die volle Auswertung des Cups (clutch-rechnen.yml) geht vor.
+  # Von Hand angestossen laeuft er immer.
+  vorrang:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+    outputs:
+      frei: ${{ steps.p.outputs.frei }}
+    steps:
+      - id: p
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          frei=1
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            curl -sfL --max-time 20 "https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/frischer-cup.mjs" -o /tmp/frisch.mjs \
+              && n=$(node /tmp/frisch.mjs --gross --nach 60 || echo 0) || n=0
+            if [ "${n:-0}" -gt 0 ]; then frei=0; echo "Grosser Cup laeuft oder endete vor weniger als einer Stunde ($(node /tmp/frisch.mjs --gross --nach 60 --liste)) - dieser Lauf wartet auf den naechsten Termin."; fi
+          fi
+          echo "frei=$frei" >> "$GITHUB_OUTPUT"
+
   verlauf:
+    needs: vorrang
+    if: needs.vorrang.outputs.frei == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -63,8 +88,10 @@ jobs:
         if: steps.art.outputs.voll == 'true'
         run: curl -fsSL "https://github.com/${{ github.repository }}/releases/download/daten-spieltage-alt/epic-spieltage-alt.tar.gz" | tar xz -C data
 
+      # Das Preisgeld je Konto und Spieltag kommt aus derselben Rechnung wie "Most earnings" (antworten/szene_ansicht=verdienst-posten.json,
+      # vorgerechnet von daten-erneuern.yml) - Verdienst-Akte und Tabellen bleiben fuer den Fall, dass sie noch nicht vorliegt.
       - name: Katalog, Preisgeld, Namen, Power Ranking
-        run: node scripts/ablage-github-holen.mjs cup-archiv.json preisgeld-tabellen.json verdienst-archiv.json epic-namen.json power-rankings/global.json 2>&1 | tail -3
+        run: node scripts/ablage-github-holen.mjs cup-archiv.json preisgeld-tabellen.json verdienst-archiv.json epic-namen.json power-rankings/global.json 'antworten/szene_ansicht=verdienst-posten.json' 2>&1 | tail -4
 
       - name: Rechnen
         run: |

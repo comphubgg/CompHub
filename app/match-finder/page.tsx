@@ -19,21 +19,42 @@ interface Favorit { id: string; name: string }
 /** Ein Suchtreffer: Pro-Name, aktueller In-Game-Name und Bild. */
 interface Treffer extends Favorit { ingame?: string | null; bild?: string | null }
 interface FMatch { matchId: string; ende: string | null; platz: number | null; elims: number | null; windowId: string; titel: string }
-interface FLive { matchId: string; quelle: 'bestenliste' | 'sitzung' | 'freund'; windowId: string | null; titel: string | null; playlist: string | null }
+interface FLive { matchId: string; quelle: 'bestenliste' | 'sitzung' | 'freund' | 'rangliste'; windowId: string | null; titel: string | null; playlist: string | null }
 interface FScrim { beendet?: boolean; session: string; server: string; platz: number | null; punkte: number | null; spiele: number; kills: number | null; letztesSpiel: { code: string; ende: string | null; platz: number | null } | null; nurAngemeldet: boolean; link: string }
 interface FSpieler { live: FLive | null; matches: FMatch[]; rang: number | null; punkte: number | null; windowId: string | null; scrim?: FScrim | null; freund?: boolean }
 interface FCup { windowId: string; titel: string; region: string; live: boolean }
-interface Antwort { ok: boolean; error?: string; cups: FCup[]; spieler: Record<string, FSpieler>; roh?: unknown[] }
+/** Eine Sitzung im Verlauf (lib/matchVerlauf): zuerst und zuletzt gesehen, Cup oder Playlist. */
+interface FVerlauf { matchId: string; von: string; bis: string; playlist: string | null; zeile?: string; windowId?: string | null; titel?: string | null }
+interface Antwort { ok: boolean; error?: string; cups: FCup[]; spieler: Record<string, FSpieler>; roh?: unknown[]; verlauf?: Record<string, FVerlauf[]> }
+interface FFreund { id: string; name: string; live: FLive | null; verlauf: FVerlauf[]; online?: boolean; zeile?: string | null }
 
 const SPEICHER = 'match-finder-favoriten';
 const karte = 'rounded-xl border border-zinc-800 bg-zinc-900/40 p-5';
+
+/*
+ * Abruf-Takt des Finders (Betreiber-Stellschraube): waehrend ein Cup laeuft (oder ein Scrim) haeufig - die Rangliste aktualisiert sich sekuendlich, die
+ * Match-ID soll kurz nach dem ersten Kill da sein -, sonst sparsam, nur um den Start des naechsten Cups zu bemerken.
+ *
+ * Live auf 5 s (Betreiber, 23.11.2026): ohne Neuladen hinkte die Match-ID hinterher - nach einem Reload war sie sofort da, im offenen Tab erst beim
+ * naechsten Takt (bis zu 20 s spaeter). Der Freund-Status liegt im Serverprozess schon in Echtzeit vor (XMPP), er wartet nur auf den naechsten Abruf;
+ * die Bestenliste/Rangliste ist serverseitig 15 s gecacht (lib/matchFinder FINDER_CACHE_MS). 5 s belasten Epic nicht (der Server-Cache deckelt die
+ * Epic-Abfragen), holen die neue ID aber binnen weniger Sekunden - so schnell wie ein frisches Laden.
+ */
+const TAKT_LIVE_MS = 5_000;
+const TAKT_RUHE_MS = 60_000;
+
+/** Wie die Match-ID gefunden wurde - fuer das kleine Herkunfts-Etikett im Live-Kasten. */
+const QUELLE_TEXT: Record<FLive['quelle'], string> = {
+  freund: 'Freund', bestenliste: 'Live-Liste', sitzung: 'Sitzungssuche', rangliste: 'Rangliste',
+};
 
 /** Epics Playlist-Kennung lesbar: "Playlist_ShowdownAlt_Duos" -> "Tournament · Duos", "Playlist_PlaygroundV2" -> "Creative / custom lobby". */
 function spielart(p: string | null): string | null {
   if (!p) return null;
   const k = p.replace(/^Playlist_/i, '');
   const groesse = /solo/i.test(k) ? 'Solo' : /duo/i.test(k) ? 'Duos' : /trio/i.test(k) ? 'Trios' : /squad/i.test(k) ? 'Squads' : '';
-  const art = /showdown|tournament|arena/i.test(k) ? 'Tournament'
+  const art = /habanero|ranked/i.test(k) ? 'Ranked'
+    : /showdown|tournament|arena/i.test(k) ? 'Tournament'
     : /playground|creative|custom|private/i.test(k) ? 'Custom lobby / scrim'
       : /respawn|reload|blastberry|punchberry/i.test(k) ? 'Reload'
         : /nobuild|nobuildbr/i.test(k) ? 'Zero Build' : 'Match';
@@ -43,6 +64,222 @@ function spielart(p: string | null): string | null {
 function uhrzeit(iso: string | null) {
   const d = iso ? new Date(iso) : null;
   return d && !Number.isNaN(d.getTime()) ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+}
+
+function datumZeit(iso: string) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+/** Wie lange die Sitzung gesehen wurde: "<1 min", "14 min", "1 h 05 min". */
+function dauer(von: string, bis: string) {
+  const min = Math.round(((Date.parse(bis) || 0) - (Date.parse(von) || 0)) / 60_000);
+  if (min < 1) return '<1 min';
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`;
+}
+
+/** Spanne bis jetzt: "<1 min", "12 min", "1 h 05 min". */
+function bisJetzt(iso: string | null | undefined) {
+  return iso ? dauer(iso, new Date().toISOString()) : '';
+}
+
+/*
+ * Status statt Dauer (Betreiber, 26.11.2026): "ich will sehen, ended und wie lange er her ist ... oder live und seit wann" - damit klar ist, ob der
+ * Spieler noch im Spiel ist, bevor der Code in den Stream geht. LIVE heisst: die Sitzung steht gerade im Epic-Status bzw. in der Sitzungssuche.
+ */
+function SitzungsStatus({ live, von, bis }: { live: boolean; von: string; bis: string }) {
+  const t = useT();
+  return live
+    ? <span className="whitespace-nowrap font-semibold tabular-nums text-red-400" title={`${t('Im Spiel seit')} ${uhrzeit(von)}`}>{t('LIVE · seit {x}').replace('{x}', bisJetzt(von))}</span>
+    : <span className="whitespace-nowrap tabular-nums text-slate-500" title={`${t('Wie lange die Sitzung gesehen wurde')}: ${dauer(von, bis)}`}>{t('Beendet · vor {x}').replace('{x}', bisJetzt(bis))}</span>;
+}
+
+const verlaufStil = { fontFamily: 'Inter, var(--font-sans), system-ui, sans-serif' };
+
+/*
+ * Der Verlauf unter dem Live-Kasten (Betreiber, 17.11.2026): jede gesehene Sitzung bleibt stehen, auch nachdem der Spieler das Match verlassen hat -
+ * Cup-Titel (sonst die Playlist), Datum und Uhrzeit, Match-ID zum Kopieren, wie lange gesehen. Neueste zuerst.
+ */
+function Verlauf({ eintraege, liveId, kopiert, kopieren }: { eintraege: FVerlauf[]; liveId: string | null; kopiert: string; kopieren: (t: string) => void }) {
+  const t = useT();
+  const [alle, setAlle] = useState(false);
+  if (!eintraege.length) return null;
+  const zeigen = alle ? eintraege : eintraege.slice(0, 5);
+  return (
+    <div data-verlauf className="mt-3 rounded-lg border border-white/10 bg-black/40 px-3 py-2.5 text-slate-200 backdrop-blur" style={verlaufStil}>
+      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">{t('Verlauf')}</p>
+      <ul className="mt-1.5 divide-y divide-white/[0.06]">
+        {zeigen.map((e) => (
+          <li key={e.matchId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-xs">
+            <span className="min-w-0 flex-1 truncate font-medium text-slate-100" title={e.playlist ?? undefined}>
+              {e.matchId === liveId && <span className="mr-1.5 inline-block h-1.5 w-1.5 -translate-y-px rounded-full bg-red-500 align-middle" />}
+              {e.titel || spielart(e.playlist) || e.zeile || t('Match')}
+            </span>
+            <span className="tabular-nums text-slate-400">{datumZeit(e.von)}</span>
+            <SitzungsStatus live={e.matchId === liveId} von={e.von} bis={e.bis} />
+            <code className="rounded bg-black/50 px-1.5 py-0.5 font-mono text-[11px] text-slate-300" title={e.matchId}>{e.matchId.slice(0, 8)}…</code>
+            <button type="button" data-verlauf-kopieren={e.matchId} onClick={() => kopieren(e.matchId)}
+              className="rounded-md border border-white/15 bg-white/[0.04] px-2 py-0.5 text-[11px] font-semibold text-slate-200 transition hover:border-sky-400 hover:text-sky-300">
+              {kopiert === e.matchId ? t('Kopiert') : t('Kopieren')}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {eintraege.length > 5 && (
+        <button type="button" onClick={() => setAlle(!alle)} className="mt-1 text-[11px] font-semibold text-slate-400 hover:text-slate-200">
+          {alle ? t('weniger') : `${t('alle anzeigen')} (${eintraege.length})`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Der Live-Kasten: LIVE, Cup oder Playlist, Match-ID, kopieren. */
+function LiveKasten({ live, kopiert, kopieren, seit }: { live: FLive; kopiert: string; kopieren: (t: string) => void; seit?: string | null }) {
+  const t = useT();
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3">
+      <span className="flex items-center gap-1.5 text-sm font-bold text-red-400"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+        {seit ? t('LIVE · seit {x}').replace('{x}', bisJetzt(seit)) : 'LIVE'}</span>
+      <span className="text-xs text-slate-300">{live.titel ?? spielart(live.playlist) ?? t('Im Match')}</span>
+      <code className="rounded bg-zinc-950 px-2 py-1 font-mono text-xs text-slate-200">{live.matchId}</code>
+      <button type="button" onClick={() => kopieren(live.matchId)}
+        className="rounded-md bg-red-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-400">
+        {kopiert === live.matchId ? t('Kopiert') : t('Match-ID kopieren')}
+      </button>
+      {/* Herkunft der Match-ID (Betreiber, 19.11.2026): "Freund" kommt schon vor dem ersten Kill, "Rangliste" greift ohne Freundschaft nach dem ersten Kill. */}
+      <span className="ml-auto whitespace-nowrap text-[11px] text-slate-400"
+        title={live.quelle === 'rangliste' ? t('Aus der Cup-Bestenliste - ohne Freundschaft, sobald der Spieler sein erstes gewertetes Ereignis hatte.')
+          : live.quelle === 'freund' ? t('Aus dem Epic-Status eines Freundes der CompHub-Konten - schon in der Aufwärmphase.')
+          : t('Aus Epics laufenden Sitzungen.')}>
+        {t('gefunden über')}: <span className="font-semibold text-slate-300">{t(QUELLE_TEXT[live.quelle])}</span>
+      </span>
+    </div>
+  );
+}
+
+/*
+ * Freigaben fuer das Bot-Konto "comphub." (nur Admin, lib/matchIdFreigaben): wer hier steht und dem Bot SELBST eine Freundschaftsanfrage schickt, wird
+ * angenommen - danach kommt seine Match-ID schon auf der Startinsel (Epic-Status eines Freundes). Der Bot schickt niemandem eine Anfrage.
+ */
+interface FFreigabe { id: string; name: string; seit: string; von: string }
+function Freigaben() {
+  const [liste, setListe] = useState<FFreigabe[] | null>(null);
+  const [dienst, setDienst] = useState<string[] | null>(null);
+  const [eingabe, setEingabe] = useState('');
+  const [fehler, setFehler] = useState('');
+  const [laeuft, setLaeuft] = useState(false);
+  const nimm = (j: { ok?: boolean; error?: string; eintraege?: FFreigabe[]; dienst?: { ids: string[] } | null }) => {
+    if (!j?.ok) { setFehler(j?.error ?? 'Fehler'); return; }
+    setFehler(''); setListe(j.eintraege ?? []); setDienst(j.dienst?.ids ?? null);
+  };
+  useEffect(() => { fetch('/api/admin/matchid-freigaben', { cache: 'no-store' }).then((r) => r.json()).then(nimm).catch(() => setFehler('Nicht ladbar')); }, []);
+  const dazu = async () => {
+    const e = eingabe.trim();
+    if (!e || laeuft) return;
+    setLaeuft(true);
+    try {
+      const j = await fetch('/api/admin/matchid-freigaben', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eingabe: e }) }).then((r) => r.json());
+      nimm(j); if (j?.ok) setEingabe('');
+    } catch { setFehler('Nicht gespeichert'); } finally { setLaeuft(false); }
+  };
+  const weg = async (id: string) => {
+    setLaeuft(true);
+    try { nimm(await fetch(`/api/admin/matchid-freigaben?id=${id}`, { method: 'DELETE' }).then((r) => r.json())); } catch { setFehler('Nicht gespeichert'); } finally { setLaeuft(false); }
+  };
+  return (
+    <section className={`${karte} mb-4`} data-teil="freigaben">
+      <h2 className="text-base font-bold text-white"><T>Freigaben für das Bot-Konto "comphub."</T></h2>
+      <p className="mt-1 text-xs text-slate-400">
+        <T>Wer hier steht und dem Epic-Konto "comphub." selbst eine Freundschaftsanfrage schickt, wird automatisch angenommen (alle 2 Minuten). Danach kommt seine Match-ID schon auf der Startinsel. Der Bot schickt niemandem eine Anfrage.</T>
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <input value={eingabe} onChange={(e) => setEingabe(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void dazu(); }} maxLength={60}
+          placeholder="Epic-Name oder Konto-Id" aria-label="Epic-Name oder Konto-Id"
+          className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none" />
+        <button type="button" onClick={() => void dazu()} disabled={laeuft || !eingabe.trim()}
+          className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-sm font-semibold text-white disabled:opacity-50"><T>Hinzufügen</T></button>
+      </div>
+      {fehler && <p className="mt-2 text-xs text-red-400">{fehler}</p>}
+      {liste === null ? <p className="mt-3 text-xs text-slate-500"><T>Lädt …</T></p>
+        : !liste.length ? <p className="mt-3 text-xs text-slate-500"><T>Noch niemand freigegeben.</T></p>
+          : (
+            <ul className="mt-3 divide-y divide-zinc-800 text-sm">
+              {liste.map((f) => (
+                <li key={f.id} className="flex flex-wrap items-center gap-2 py-1.5">
+                  <span className="font-semibold text-white">{f.name || f.id.slice(0, 8)}</span>
+                  <span className="font-mono text-[11px] text-slate-500">{f.id}</span>
+                  {dienst && !dienst.includes(f.id) && <span className="text-[11px] text-amber-400"><T>noch nicht beim Dienst</T></span>}
+                  <span className="ml-auto text-[11px] text-slate-500">{datumZeit(f.seit)}</span>
+                  <button type="button" onClick={() => void weg(f.id)} disabled={laeuft} aria-label={`${f.name || f.id} entfernen`}
+                    className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-slate-300 hover:border-red-500 hover:text-red-300 disabled:opacity-50"><T>Entfernen</T></button>
+                </li>
+              ))}
+            </ul>
+          )}
+      {dienst === null && liste !== null && <p className="mt-2 text-[11px] text-amber-400"><T>XMPP-Dienst nicht erreichbar - die Liste geht beim nächsten Verbinden hinüber.</T></p>}
+    </section>
+  );
+}
+
+/*
+ * Nur fuer den Admin (Betreiber, 17.11.2026): alle Epic-Freunde des Bot-Kontos "comphub.", ohne sie als Favoriten anzulegen - live zuerst, dann nach Namen.
+ * Nicht die Freunde des persoenlichen Kontos des Betreibers (23.11.2026, bot-only). Ein Abruf je TAKT_LIVE_MS (5 s): der XMPP-Dienst hat den Stand in
+ * Echtzeit, so stehen neue Match-IDs ohne Neuladen binnen Sekunden da (/api/match-finder?ansicht=freunde -> ein Abruf beim XMPP-Dienst, keine Epic-Last).
+ */
+function AlleFreunde({ kopiert, kopieren }: { kopiert: string; kopieren: (t: string) => void }) {
+  const t = useT();
+  const [freunde, setFreunde] = useState<FFreund[] | null>(null);
+  const [fehler, setFehler] = useState('');
+  const [filter, setFilter] = useState('');
+  useEffect(() => {
+    let weg = false;
+    const laden = () => fetch('/api/match-finder?ansicht=freunde', { cache: 'no-store' }).then((r) => r.json())
+      .then((j: { ok?: boolean; error?: string; freunde?: FFreund[] }) => {
+        if (weg) return;
+        if (j?.ok) { setFreunde(j.freunde ?? []); setFehler(''); } else setFehler(j?.error ? t(j.error) : t('Nicht ladbar'));
+      })
+      .catch(() => { if (!weg) setFehler(t('Nicht ladbar')); });
+    laden();
+    const id = window.setInterval(laden, TAKT_LIVE_MS);
+    return () => { weg = true; window.clearInterval(id); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const q = filter.trim().toLowerCase();
+  const liste = (freunde ?? []).filter((f) => !q || f.name.toLowerCase().includes(q) || f.id.includes(q));
+  const live = (freunde ?? []).filter((f) => f.live).length;
+  const online = (freunde ?? []).filter((f) => f.online).length;
+  return (
+    <section data-alle-freunde className="space-y-3">
+      <div className={`${karte} flex flex-wrap items-center gap-3`}>
+        <p className="text-sm text-slate-300">
+          {freunde ? <>{freunde.length} {t('Freunde')} · <span className="font-semibold text-red-400">{live} {t('live')}</span> · <span className="font-semibold text-emerald-400">{online} online</span></> : t('Wird geladen …')}
+        </p>
+        <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('Name filtern')}
+          className="ml-auto w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-sky-500 sm:w-64" />
+      </div>
+      {fehler && <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">{fehler}</p>}
+      {liste.map((f) => (
+        <article key={f.id} data-freund={f.id} className={karte}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Gruener Punkt = eingeloggt (auch in der Lobby, ohne Match), darunter, was er gerade macht - wie in Fortnites Freundesliste (Betreiber, 25.11.2026). */}
+            <div className="min-w-0">
+              <p className="flex items-center gap-2 truncate text-base font-bold text-slate-100">
+                <span title={f.online ? 'Online' : 'Offline'} className={`h-2.5 w-2.5 shrink-0 rounded-full ${f.online ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.8)]' : 'bg-zinc-600'}`} />
+                <span className="truncate">{f.name}</span>
+              </p>
+              {f.online && f.zeile && <p className="mt-0.5 truncate pl-[18px] text-xs text-emerald-300/90">{f.zeile}</p>}
+            </div>
+            {f.live
+              ? <span className="flex items-center gap-1.5 text-xs font-bold text-red-400"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />LIVE</span>
+              : <span className={`text-xs ${f.online ? 'font-semibold text-emerald-400' : 'text-slate-500'}`}>{f.online ? 'Online' : t('Offline')}</span>}
+          </div>
+          {f.live && <LiveKasten live={f.live} kopiert={kopiert} kopieren={kopieren} seit={f.verlauf.find((v) => v.matchId === f.live?.matchId)?.von} />}
+          <Verlauf eintraege={f.verlauf} liveId={f.live?.matchId ?? null} kopiert={kopiert} kopieren={kopieren} />
+        </article>
+      ))}
+    </section>
+  );
 }
 
 export default function MatchFinder() {
@@ -59,6 +296,15 @@ export default function MatchFinder() {
   const [nochmal, setNochmal] = useState(0);
   const geladen = useRef(false);
   const darf = zugang.admin || (zugang.vip && zugang.rechte.includes('matchfinder'));
+  // Der Admin hat einen zweiten Reiter: alle Epic-Freunde (/match-finder?ansicht=freunde, aus dem Dashboard verlinkt).
+  // Erst nach dem Laden des Zugangs sichtbar (vorher LadeSchirm) - der Server zeichnet die Reiter nie, darum hier direkt aus der Adresse.
+  const [ansicht, setAnsicht] = useState<'favoriten' | 'freunde'>(() => (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ansicht') === 'freunde' ? 'freunde' : 'favoriten'));
+  const wechsleAnsicht = (a: 'favoriten' | 'freunde') => {
+    setAnsicht(a);
+    const u = new URL(window.location.href);
+    if (a === 'freunde') u.searchParams.set('ansicht', 'freunde'); else u.searchParams.delete('ansicht');
+    window.history.replaceState(null, '', u.toString());
+  };
 
   // Favoriten: sofort aus dem Browser, dann vom Konto (dort gilt der Stand, der zuletzt gespeichert wurde).
   useEffect(() => {
@@ -84,7 +330,7 @@ export default function MatchFinder() {
   useEffect(() => {
     if (!darf) return undefined;
     laden();
-    const id = window.setInterval(laden, liveCup ? 20_000 : 60_000);
+    const id = window.setInterval(laden, liveCup ? TAKT_LIVE_MS : TAKT_RUHE_MS);
     return () => window.clearInterval(id);
   }, [darf, laden, liveCup]);
 
@@ -154,6 +400,18 @@ export default function MatchFinder() {
           </div>
         </section>
 
+        {zugang.admin && (
+          <div className="mb-4 flex gap-2" role="tablist">
+            {(['favoriten', 'freunde'] as const).map((a) => (
+              <button key={a} type="button" role="tab" aria-selected={ansicht === a} data-ansicht={a} onClick={() => wechsleAnsicht(a)}
+                className={`rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${ansicht === a ? 'bg-sky-500 text-white' : 'border border-zinc-700 text-slate-300 hover:border-sky-500 hover:text-sky-300'}`}>
+                {a === 'favoriten' ? t('Favoriten') : t('Alle Freunde (Admin)')}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {zugang.admin && ansicht === 'freunde' ? <><Freigaben /><AlleFreunde kopiert={kopiert} kopieren={kopieren} /></> : <>
         {fehler && <p className="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">{fehler}</p>}
 
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
@@ -174,22 +432,14 @@ export default function MatchFinder() {
                       className="text-xs text-slate-500 transition hover:text-rose-400"><T>Entfernen</T></button>
                   </div>
                   {s?.live ? (
-                    <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3">
-                      <span className="flex items-center gap-1.5 text-sm font-bold text-red-400"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />LIVE</span>
-                      <span className="text-xs text-slate-300">{s.live.titel ?? spielart(s.live.playlist) ?? t('Im Match')}</span>
-                      <code className="rounded bg-zinc-950 px-2 py-1 font-mono text-xs text-slate-200">{s.live.matchId}</code>
-                      <button type="button" onClick={() => kopieren(s.live!.matchId)}
-                        className="rounded-md bg-red-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-400">
-                        {kopiert === s.live.matchId ? t('Kopiert') : t('Match-ID kopieren')}
-                      </button>
-                    </div>
+                    <LiveKasten live={s.live} kopiert={kopiert} kopieren={kopieren} seit={daten?.verlauf?.[f.id]?.find((v) => v.matchId === s.live?.matchId)?.von} />
                   ) : !s?.scrim ? (
                     /*
                      * Epic zeigt ein laufendes Match nur Freunden (Clix, 7.11.2026: spielte im Trios Cash Cup, die Liste laufender Matches ist leer, die Sitzungssuche
                      * liefert fuer fremde Konten nichts). Wer nicht mit dem CompHub-Konto befreundet ist, bekommt deshalb nicht "in keinem Match", sondern den Grund.
                      */
                     <p className="mt-3 text-xs text-slate-500">{!daten ? <T>Wird geladen …</T>
-                      : s?.freund === false ? <T>Laufende Matches zeigt Epic nur Freunden - dieser Spieler ist noch nicht mit dem CompHub-Epic-Konto befreundet. Fertige Spiele stehen unten, sobald sie vorbei sind.</T>
+                      : s?.freund === false ? <T>Vor dem ersten Kill zeigt Epic die laufende Sitzung nur Freunden - dieser Spieler ist nicht mit dem CompHub-Epic-Konto befreundet. Sobald er sein erstes gewertetes Ereignis hat (erster Kill/erste Platzierung), erscheint die Match-ID hier aus der Cup-Bestenliste, auch ohne Freundschaft.</T>
                       : <T>Gerade in keinem Match.</T>}</p>
                   ) : null}
                   {/* Laufende Scrims (Noble/Yunite): Session, Platz, Punkte, Spiele und die volle Kennung des letzten Spiels. */}
@@ -209,6 +459,7 @@ export default function MatchFinder() {
                       <a href={s.scrim.link} target="_blank" rel="noreferrer" className="ml-auto text-xs font-semibold text-amber-300 hover:text-amber-200">{t('Leaderboard bei Noble')} →</a>
                     </div>
                   )}
+                  <Verlauf eintraege={daten?.verlauf?.[f.id] ?? []} liveId={s?.live?.matchId ?? null} kopiert={kopiert} kopieren={kopieren} />
                   {s && s.matches.length > 0 && (
                     <div className="mt-3 overflow-x-auto">
                       <table className="w-full text-xs">
@@ -283,6 +534,7 @@ export default function MatchFinder() {
             </p>
           </aside>
         </div>
+        </>}
       </div>
     </main>
   );

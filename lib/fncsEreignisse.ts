@@ -10,9 +10,8 @@ import { GLOBALS_TAGE } from '@/lib/globalsCup';
 import { liesJson } from '@/lib/ablage';
 import { kernname, namensSchluessel, ohneZierrat } from '@/lib/homoglyph';
 import { endspielArt, schluesselVon, landVonName, plaetze, type Art } from '@/lib/fncsListe';
-import { hatArchiv } from '@/lib/fncsBestenlisten';
 import { FNCS_FAKTEN, faktDatum, type FncsFakt } from '@/lib/fncsFakten';
-import { vglRekord, vglLeaderboard } from '@/lib/fncsReihenfolge';
+import { vglRekord, vglLeaderboard, nameVgl } from '@/lib/fncsReihenfolge';
 
 /*
  * Die Endspiele der FNCS fuer die FNCS-Seite: jede Grand Finals, jede Global Championship, das Invitational und die Summit -
@@ -208,7 +207,7 @@ async function spitzeFuer(k: Kandidat, fakt: FncsFakt | undefined, archiv: Map<s
 
 async function spitzeFuerRoh(k: Kandidat, fakt: FncsFakt | undefined, archiv: Map<string, ArchivEintrag>): Promise<{ teams: number | null; spitze: FncsSpitze[] }> {
   const [kontext, landName] = await Promise.all([spielerKontext(), landVonName()]);
-  // Das Land: erst das Profil, dann die Spielerliste der Szene-Quelle, dann der Name (LAN-Konten wie "[FNCS24] EXD Peterbot" kennt nur der Name).
+  // Das Land: erst das Profil, dann die Fortnite-Flagge, dann der Name (LAN-Konten wie "[FNCS24] EXD Peterbot" kennt nur der Name).
   const spieler = (ps: Array<{ id: string; name?: string; displayName?: string }>) => ps.map((p) => {
     const x = kontext(p.id, p.displayName || p.name || '');
     const name = rein(x.anzeige);
@@ -227,21 +226,7 @@ async function spitzeFuerRoh(k: Kandidat, fakt: FncsFakt | undefined, archiv: Ma
     };
   }
 
-  // Archivierte Bestenliste (lib/fncsBestenlisten): vollstaendig und gegen die Eckdaten geprueft.
-  const archivKey = schluesselVon(k.e.saison, k.art);
-  if (!k.region && hatArchiv(archivKey)) {
-    const archiv = await plaetze(archivKey);
-    if (archiv.length) {
-      return {
-        teams: fakt?.teams ?? archiv.length,
-        // Name und Land wie im Werkzeug sonst: das Profil des Spielers (Konto-Id) geht vor, die Quelle gilt nur, wo es keins gibt.
-        spitze: mitPreis(archiv.slice(0, 5).map((t) => ({
-          rang: t.rang, punkte: t.punkte ?? null, siege: t.siege ?? null, elims: t.elims ?? null, spiele: t.spiele ?? null,
-          spieler: t.spieler.map((s) => { const x = kontext(s.id, s.name, s.land ?? undefined); return { name: rein(x.anzeige), land: x.land ?? s.land ?? landName(s.name) }; }),
-        }))),
-      };
-    }
-  }
+
 
   // 3. Die Global Championship 2026: der Endstand der Globals-Seite.
   if (/Global_Championship_2026$/.test(k.e.windowId)) {
@@ -271,7 +256,7 @@ async function spitzeFuerRoh(k: Kandidat, fakt: FncsFakt | undefined, archiv: Ma
     }
   }
 
-  // 4. Die Spielerliste der Szene-Quelle (ganze Platzierungsliste), dann die Eckdaten.
+  // 4. Die Eckdaten (die ersten fuenf Plaetze).
   const liste = k.region ? [] : await plaetze(schluesselVon(k.e.saison, k.art));
   if (liste.length) {
     return {
@@ -301,7 +286,6 @@ export async function fncsPlatzierungen(e: MapEintrag): Promise<FncsSpitze[]> {
   if (/Global_Championship_2026$/.test(e.windowId)) {
     try { const g = await ausGlobals(); if (g.length) return g.map((p) => ({ ...p, preis: p.preis ?? preisVon(fakt, p.rang) })); } catch { /* dann die Eckdaten */ }
   }
-  // Die ganze Platzierungsliste aus der Spielerliste der Szene-Quelle (Chapter 1 Season X bis Global Championship 2025).
   const liste = await plaetze(key);
   if (liste.length) return liste.map((t) => ({ rang: t.rang, punkte: t.punkte ?? null, siege: t.siege, elims: t.elims, spiele: t.spiele, preis: preisVon(fakt, t.rang), spieler: t.spieler.map((s) => ({ name: s.name, land: s.land })) }));
   return fakt ? ausFakten(fakt) : [];
@@ -389,15 +373,11 @@ async function baueEreignisse(): Promise<FncsEreignis[]> {
   }));
   for (const e of aus) { gesehen.add(e.key); raus.push(e); }
 
-  // Endspiele, zu denen die Maps keine Karte fuehren (vor Chapter 2 Season 4): die archivierte Bestenliste, sonst die Eckdaten.
-  const land = await landVonName();
+  // Endspiele, zu denen die Maps keine Karte fuehren (vor Chapter 2 Season 4): die Eckdaten.
   for (const [schluessel, f] of Object.entries(FNCS_FAKTEN)) {
     if (gesehen.has(schluessel)) continue;
     const [saison, art] = schluessel.split('|') as [string, Art];
-    const archiv = hatArchiv(schluessel) ? await plaetze(schluessel) : [];
-    const spitze = archiv.length
-      ? archiv.slice(0, 5).map((t) => ({ rang: t.rang, punkte: t.punkte ?? null, preis: preisVon(f, t.rang), spieler: t.spieler.map((s) => ({ name: s.name, land: s.land ?? land(s.name) })) }))
-      : await ausFakten(f);
+    const spitze = await ausFakten(f);
     raus.push({
       key: schluessel, saison, saisonKurz: f.kopf1, saisonTitel: null,
       kopf1: f.kopf1, kopf2: f.kopf2, titel: f.titel, datum: faktDatum(f.datum), lan: !!f.lan, ort: f.ort ?? null,
@@ -420,6 +400,8 @@ export interface FncsRekorde {
   ab: string;
   spieler: Array<{ name: string; land: string | null; punkte: number; siege: number; elims: number; finals: number }>;
   punkte: RekordZeile[]; siege: RekordZeile[]; elims: RekordZeile[];
+  /** Die Endspiele, die wirklich in die Zahlen eingegangen sind (Name wie bei RekordZeile.event), nach Datum - fuer den Hinweis zum Datenumfang. */
+  finals?: string[];
   /** Wie viele Endspiele Epic trotz Wiederholungen nicht geliefert hat - dann sind die Summen zu klein. Fehlt oder 0: vollstaendig. */
   fehlend?: number;
 }
@@ -438,6 +420,7 @@ export async function fncsRekorde(): Promise<FncsRekorde> {
   const je = new Map<string, { name: string; land: string | null; punkte: number; siege: number; elims: number; finals: number }>();
   const alleTeams: Array<{ event: string; punkte: number; siege: number; elims: number; spieler: Array<{ name: string; land: string | null }> }> = [];
   let fehlend = 0;
+  const gezaehlt: Array<{ event: string; datum: number }> = [];
   await Promise.all(mitEpic.map(async (k) => {
     const tage = k.e.tage ?? [];
     const fenster = tage.length > 1 ? tage.map((t) => t.windowId) : [k.e.windowId];
@@ -448,6 +431,7 @@ export async function fncsRekorde(): Promise<FncsRekorde> {
       const ziel = fenster.length > 1 ? `windows=${fenster.map(encodeURIComponent).join(',')}` : `window=${encodeURIComponent(fenster[0])}`;
       const zeilen = await ausBestenliste(`http://localhost/api/cup-leaderboard?event=${encodeURIComponent(eventId)}&${ziel}&limit=100`);
       const label = k.art === 'gc' ? `${k.jahr} Global Championship` : `${k.e.saisonKurz} Grand Finals`;
+      if (zeilen.length) gezaehlt.push({ event: label, datum: k.e.datum ?? 0 });
       for (const z of zeilen) {
         let spieler = z.players.map((p) => {
           const x = kontext(p.id, p.displayName || p.name || '');
@@ -476,6 +460,7 @@ export async function fncsRekorde(): Promise<FncsRekorde> {
     ab: 'Chapter 5 Season 3',
     spieler: [...je.values()].sort(vglLeaderboard).slice(0, 100),
     punkte: top('punkte'), siege: top('siege'), elims: top('elims'),
+    finals: gezaehlt.sort((a, b) => a.datum - b.datum || nameVgl(a.event, b.event)).map((f) => f.event),
     ...(fehlend > 0 ? { fehlend } : {}),
   };
   // Eine unvollstaendige Summe nur kurz merken, damit bald neu gefragt wird.

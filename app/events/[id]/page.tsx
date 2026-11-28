@@ -33,6 +33,8 @@ import AktualisierungsStand from '@/app/components/AktualisierungsStand';
 import { useZugang } from '@/app/lib/zugang';
 import WegPlan from '@/app/globals-solos/WegPlan';
 import KarteImEvent, { LeereEventKarte } from './KarteImEvent';
+import DropKarteImEvent from './DropKarteImEvent';
+import type { DropAntwort, DropKarte } from '@/lib/dropKarte';
 import WegKasten from './WegKasten';
 import AuswertungsStand from './AuswertungsStand';
 import Punktesystem from './Punktesystem';
@@ -324,6 +326,35 @@ interface Eintrag {
   /** Ganze Liste (ganz=1): der Spielverlauf kommt erst beim Anklicken (siehe nachMatches). */
   matchesWeg?: boolean;
 }
+
+/*
+ * Die Spalten des Leaderboards - an- und ausschaltbar ueber den "Options"-Knopf neben der Suche (Betreiber-Vorbild Fortnite Tracker, aber in der
+ * eigenen Optik). Die Vorgabe ist das bisherige Bild: Rang, Spieler mit Flagge, Punkte, Elims, Siege, Ø Platz, Spiele und - wo es Preisgeld gibt -
+ * Verdienst stehen an; die Zusatzspalten (Ø Punkte, Ø Elims, K/D, Ø Überlebenszeit) stehen anfangs aus. Je Browser gemerkt (localStorage).
+ */
+const LB_SPALTEN_STD = {
+  rank: true, player: true, flagge: true, punkte: true, avgPunkte: false,
+  elims: true, avgElims: false, kd: false, siege: true, avgPlatz: true,
+  avgTimeAlive: false, spiele: true, verdienst: true,
+};
+type LbSpalten = typeof LB_SPALTEN_STD;
+/** Reihenfolge und Beschriftung der Umschalter im Options-Feld. */
+const LB_SPALTEN_FELDER: Array<{ key: keyof LbSpalten; label: string }> = [
+  { key: 'rank', label: 'Rang' },
+  { key: 'player', label: 'Spieler' },
+  { key: 'flagge', label: 'Flagge' },
+  { key: 'punkte', label: 'Punkte' },
+  { key: 'avgPunkte', label: 'Ø Punkte' },
+  { key: 'elims', label: 'Elims' },
+  { key: 'avgElims', label: 'Ø Elims' },
+  { key: 'kd', label: 'K/D' },
+  { key: 'siege', label: 'Siege' },
+  { key: 'avgPlatz', label: 'Ø Platz' },
+  { key: 'avgTimeAlive', label: 'Ø Überlebenszeit' },
+  { key: 'spiele', label: 'Spiele' },
+  { key: 'verdienst', label: 'Verdienst' },
+];
+const LB_OPTIONEN_SCHLUESSEL = 'comphub:lb-optionen';
 
 /**
  * Eine Kachel der Rundenliste - bewusst ein eigenes, gemerktes Bauteil.
@@ -1218,6 +1249,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
     /** Die Prognose waehrend des Spieltags und woraus sie besteht (app/api/qualifikation, mitteRechnen). */
     mitte?: number | null;
     mitteGrund?: { grenze: number; stand: number; spiele: number; vorab: number | null; hochgerechnet: number | null; anteil: number | null; gewicht: number; fertig: boolean } | null;
+    mitteArt?: 'fest' | 'halbzeit' | 'einmal' | null;
     ausgaben: Array<{ windowId: string; datum: number; punkte: number | null; titel?: string | null }>;
     /** Gelernte Korrektur aus fertigen Spieltagen derselben Art: Punkte, als Anteil (andere Cup-Reihe als Vorlage) und woraus. */
     korrektur?: number; korrekturArt?: 'punkte' | 'anteil' | null;
@@ -1293,6 +1325,34 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
     holen();
     return () => { weg = true; if (uhr) window.clearTimeout(uhr); };
   }, [fenster, belohnungsRang, liveAn, liveQualNr]);
+
+  /*
+   * Finale ohne Weiterkommen (Betreiber, 18.11.2026: "for a final, either predict 1st place or nothing"): statt der Grenze die Punkte von Platz 1, aus
+   * vergleichbaren frueheren Finals (app/api/sieger-prognose). ohneWeiterkommen sagt der Server - dann faellt die Grenz-Prognose weg, auch ohne Daten.
+   */
+  const [sieg, setSieg] = useState<{
+    ohneWeiterkommen: boolean; vorhanden: boolean; wert: number | null; vorab: number | null; spiele: number;
+    format: string; modus: string; grundlage: number; laeuft: boolean;
+    finals: Array<{ windowId: string; titel: string | null; region: string | null; datum: number; punkte: number; spiele: number }>;
+    live: { punkte: number; spiele: number; hochgerechnet: number | null; gewicht: number; fertig: boolean } | null;
+  } | null>(null);
+  useEffect(() => {
+    let weg = false;
+    if (!fenster || !/final/i.test(fenster.windowId) || fenster.qualifiziert) { setSieg(null); return undefined; }
+    let uhr: number | undefined;
+    const holen = () => fetch(`/api/sieger-prognose?window=${encodeURIComponent(fenster.windowId)}&region=${encodeURIComponent(fenster.region)}`
+      + (liveV.current ? `&sv=${liveV.current}` : ''), { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j) => {
+        if (weg) return;
+        setSieg(j?.ohneWeiterkommen ? j : null);
+        // Waehrend des Finales im Takt der Grenz-Prognose; am Datenstrom meldet liveQualNr jeden neuen Stand.
+        if (j?.laeuft && !liveAn) uhr = window.setTimeout(() => { if (!document.hidden) holen(); }, 20_000);
+      })
+      .catch(() => {});
+    holen();
+    return () => { weg = true; if (uhr) window.clearTimeout(uhr); };
+  }, [fenster, liveAn, liveQualNr]);
 
   /** Welcher Reiter im Preis-Block offen ist. */
   const [preisReiter, setPreisReiter] = useState<'preis' | 'wertung'>('preis');
@@ -1381,6 +1441,42 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
   const ganzGeladen = useRef('');
   const [suche, setSuche] = useState('');
 
+  /*
+   * Die Leaderboard-Optionen (Spalten + Seitenleiste), je Browser gemerkt. Vorgabe = das bisherige Bild. Gelesen wird gleich beim Aufbau aus dem
+   * Speicher: die Tabelle und die Seitenleiste haengen an spaeter geladenen Daten, stehen also im Server-HTML noch nicht - daher kein Flackern beim Laden.
+   */
+  const lbOptLesen = () => {
+    try {
+      if (typeof window === 'undefined') return null;
+      const roh = localStorage.getItem(LB_OPTIONEN_SCHLUESSEL);
+      return roh ? JSON.parse(roh) as { spalten?: Partial<LbSpalten>; sidebarAus?: boolean } : null;
+    } catch { return null; }
+  };
+  const [lbSpalten, setLbSpalten] = useState<LbSpalten>(() => {
+    const j = lbOptLesen();
+    return j?.spalten ? { ...LB_SPALTEN_STD, ...j.spalten } : LB_SPALTEN_STD;
+  });
+  const [lbSidebarAus, setLbSidebarAus] = useState<boolean>(() => lbOptLesen()?.sidebarAus === true);
+  const [lbOptionenOffen, setLbOptionenOffen] = useState(false);
+  /*
+   * Wer in den Turnier-/Player-Stats-Kacheln unter der Maus steht, leuchtet in jeder Kachel blau auf, in der er vorkommt - wie bei den
+   * Replay-Kacheln (StatKacheln). Vorher gab es das nur im fertigen Stand; bei einem laufenden Cup zeigt die Seite die Kacheln aus Epics
+   * Werten, und die hatten das Hervorheben nicht. Gemerkt wird Epics Gesamtplatz des Teams - der ist in jeder Kachel derselbe.
+   */
+  const [statMarkiert, setStatMarkiert] = useState<number | null>(null);
+  // Jede Aenderung an den Optionen je Browser merken.
+  useEffect(() => {
+    try { localStorage.setItem(LB_OPTIONEN_SCHLUESSEL, JSON.stringify({ spalten: lbSpalten, sidebarAus: lbSidebarAus })); } catch { /* voll oder gesperrt */ }
+  }, [lbSpalten, lbSidebarAus]);
+  /** "Letztes Match": in den Matches-Reiter wechseln und die neueste Lobby (laufend zuerst, sonst zuletzt beendet) gleich aufklappen. */
+  const letztesMatchOeffnen = useCallback(() => {
+    const neu = (spiele ?? []).filter((s) => !s.abgesagt).slice()
+      .sort((a, b) => (Number(!!b.live) - Number(!!a.live)) || String(b.ende ?? '').localeCompare(String(a.ende ?? '')))[0];
+    if (neu) setOffenesSpiel(neu.id);
+    setReiter('runden');
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [spiele]);
+
   /** Laeuft gerade eine tiefere Stufe der Bestenliste? */
   const [vertieft, setVertieft] = useState(false);
   /*
@@ -1421,7 +1517,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
   /** Je Spieltag koennen mehrere Karten liegen - eine je Spielhaelfte. */
   const [istAdmin, setIstAdmin] = useState(false);
   const [karten, setKarten] = useState<Array<{ id: string; titel: string; spiele?: string;
-    bildTitel?: string; eventId?: string; windowId: string }>>([]);
+    bildTitel?: string; eventId?: string; windowId: string; fremd?: boolean }>>([]);
 
   // ---- Cup finden ----------------------------------------------------
   useEffect(() => {
@@ -1487,6 +1583,8 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
             nach.push({
               id: k.id, titel: k.titel, spiele: k.spiele, bildTitel: k.bildTitel,
               eventId: k.eventId, windowId: k.windowId,
+              // Landepunkte von Noble oder Vital (Automatik oder "Generate map") - sie weichen der eigenen Drop-Karte (lib/dropKarte).
+              fremd: Boolean(k.automatisch) || (k.spots ?? []).some((sp: { quelle?: string }) => sp.quelle === 'noble' || sp.quelle === 'vital'),
             });
           }
           // Nach dem Inselnamen sortieren, damit die Reihenfolge bleibt.
@@ -1543,6 +1641,32 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
   }, [karten, cup]);
 
   const kartenHier = useMemo(() => (fenster ? kartenFuer(fenster) : []), [fenster, kartenFuer]);
+
+  /*
+   * Die eigene Drop-Karte (Betreiber, 18.11.2026): bei jedem Spieltag mit einer einzigen Lobby (Finale, Last-Chance-Lobby, Heat ...) die Landepunkte aus den
+   * eigenen Replays - vorher als Prognose, ab dem ersten gelesenen Spiel mit den echten Landungen (lib/dropKarte). Waehrend des Spieltags jede Minute neu.
+   */
+  const [dropStand, setDrop] = useState<DropKarte | null>(null);
+  /** Fuer welchen Spieltag die Antwort schon da ist - bis dahin bleibt ein Reiter "Karte" aus der Adresse stehen. */
+  const [dropFuer, setDropFuer] = useState('');
+  useEffect(() => {
+    if (!fenster) return undefined;
+    // Nur fuer den Admin (Betreiber, 18.11.2026: nicht freigegeben) - alle anderen sehen wie vorher die Noble-/Hand-Karten oder den Hinweis.
+    if (!istAdmin) { setDrop(null); setDropFuer(fenster.windowId); return undefined; }
+    let weg = false;
+    const w = fenster.windowId; const r = fenster.region;
+    const holen = () => {
+      fetch(`/api/drop-karte?window=${encodeURIComponent(w)}&region=${encodeURIComponent(r)}`)
+        .then((x) => (x.ok ? x.json() : null))
+        .then((j: DropAntwort | null) => { if (!weg) { setDrop(j && j.einzel && j.teams.length ? j : null); setDropFuer(w); } })
+        .catch(() => { if (!weg) setDropFuer(w); });
+    };
+    holen();
+    const stopp = fenster.status === 'live' ? sichtbarerTakt(holen, 60_000) : () => {};
+    return () => { weg = true; stopp(); };
+  }, [fenster, istAdmin]);
+  // Nur die Antwort zu genau diesem Spieltag (beim Wechsel steht kurz noch die alte im Zustand).
+  const drop = istAdmin && dropStand && fenster && dropStand.windowId === fenster.windowId ? dropStand : null;
 
 
   /**
@@ -2479,7 +2603,8 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
    */
   const groessteLobby = useMemo(() => (spiele ?? []).reduce((m, sp) => Math.max(m, sp.teams.reduce((n, z) => n + z.spieler.length, 0)), 0), [spiele]);
   const lobbyGrenze = Math.min(/reload/i.test(`${fenster?.windowId ?? ''} ${cup?.titel ?? ''}`) ? 30 : 60, Math.max(8, Math.round(groessteLobby * 0.6)));
-  const lobbySichtbar = (sp: Spiel) => eineLobby || !!matchSeiten[sp.id] || sp.teams.reduce((n, z) => n + z.spieler.length, 0) >= lobbyGrenze;
+  // Der Admin sieht jede Lobby, auch die, in der Epic gerade erst wenige Teams nennt (Betreiber, 23.11.2026: "zeig mir immer alle fuer den Admin" - im Squad-Finale war nur eine von vielen live sichtbar). Namen fuellt der Server aus eigenen Daten nach (lib/namenNachtragen).
+  const lobbySichtbar = (sp: Spiel) => eineLobby || istAdmin || !!matchSeiten[sp.id] || sp.teams.reduce((n, z) => n + z.spieler.length, 0) >= lobbyGrenze;
 
   /*
    * Die Suche in einem grossen Feld geht an den Server.
@@ -2579,6 +2704,15 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
     const woran = `${cup?.titel ?? ''} ${cup?.untertitel ?? ''} ${id}`.toLowerCase();
     return /\bsolo/.test(woran);
   }, [tabelle, cup, id]);
+
+  /*
+   * Die Teamgroesse fuer den Untertitel "Werte je Duo/Trio/Squad" (Betreiber, 24.11.2026: ein Squads-Cup stand faelschlich als "Duo" da - die Zahl war fest verdrahtet).
+   * Am verlaesslichsten aus der Bestenliste selbst (die groesste Aufstellung, falls einzelne Teams live noch unvollstaendig genannt sind), sonst aus Epics Playlist.
+   */
+  const teamGroesse = useMemo(() => {
+    if (tabelle.length > 0) { const m = Math.max(...tabelle.map((e) => e.players.length)); if (m > 0) return m; }
+    return teamGroesseAus(fenster?.playlist) ?? null;
+  }, [tabelle, fenster]);
 
   useEffect(() => {
     // Ein Druck auf den Reload-Knopf holt die Werte noch einmal - still, ohne dass die Liste verschwindet.
@@ -3250,14 +3384,14 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
 
   // Die Reiter "Weg ins Grand Final" und "Karte" gibt es nur, wo es sie gibt (FNCS Solos samt Reload-Reihe; eine hinterlegte Karte).
   const wegDa = !!cup && /fncssolos/i.test(cup.id);
-  const kartenAnzahl = kartenZumZeigen.length;
+  const kartenAnzahl = kartenZumZeigen.length + (drop ? 1 : 0);
   useEffect(() => {
     if (soloCup && reiter === 'spieler') setReiter('teams');
     // Ranked Cups haben diese Reiter nicht - siehe die Leiste unten.
     if (cup?.art === 'ranked' && ['spieler', 'archiv'].includes(reiter)) setReiter('liste');
     if (reiter === 'weg' && !wegDa) setReiter('liste');
-    if (reiter === 'karte' && kartenAnzahl === 0) setReiter('liste');
-  }, [soloCup, reiter, cup?.art, wegDa, kartenAnzahl]);
+    if (reiter === 'karte' && kartenAnzahl === 0 && fenster && dropFuer === fenster.windowId) setReiter('liste');
+  }, [soloCup, reiter, cup?.art, wegDa, kartenAnzahl, fenster, dropFuer]);
 
   if (fehler) {
     return (
@@ -3544,16 +3678,25 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                * Prognose als eigene Kachel mit Logo - getrennt statt mit Punkten aneinandergehaengt.
                */
               const einfach = !qual?.kumuliert && !kumAktiv;
-              const jetztWert = einfach && typeof qual?.tatsaechlich === 'number' ? qual.tatsaechlich : null;
+              // Finale ohne Weiterkommen: keine Grenze, weder jetzt noch als Prognose - dort steht die Sieger-Prognose (sieg).
+              const finaleOhneGrenze = !!sieg?.ohneWeiterkommen;
+              const jetztWert = einfach && !finaleOhneGrenze && typeof qual?.tatsaechlich === 'number' ? qual.tatsaechlich : null;
               // Die Prognose bleibt auch nach dem Cup stehen, neben dem, was es am Ende gekostet hat (Betreiber, 8.11.2026).
               // Kommen (fast) alle weiter - Heats mit "Top 99" bei 40 Spielern je Heat -, sagt eine Grenze von ein paar Punkten nichts (stand "~3 Points" da).
-              const prognoseRoh = einfach && qual?.schnitt ? qualPrognose(qual) : null;
+              const prognoseRoh = einfach && !finaleOhneGrenze && qual?.schnitt ? qualPrognose(qual) : null;
               const prognoseWert = prognoseRoh !== null && prognoseRoh >= 20 ? prognoseRoh : null;
               /*
                * Woraus die Prognose waehrend des Spieltags besteht (Betreiber, 15.11.2026: die alte Sperre sprang ohne Erklaerung von 228 auf 173): Vorab-Prognose,
                * Grenze jetzt nach wie vielen Spielen, Hochrechnung und wie stark sie zaehlt - als Zeile unter der Zahl und ausfuehrlich beim Darueberfahren.
                */
-              const mg = qual?.mitte != null ? qual.mitteGrund ?? null : null;
+              const mg = !finaleOhneGrenze && qual?.mitte != null ? qual.mitteGrund ?? null : null;
+              /*
+               * Eine Zahl je Cup (Betreiber, 19.11.2026: "323, 324, 314 bei jedem Neuladen"): unter der Zahl nur noch, ob sie fest ist oder einmal zur Halbzeit
+               * angepasst wird - die Zeile "Vorab ... zaehlt 2 %" verwirrte. Woraus das eine Update besteht, steht beim Darueberfahren.
+               */
+              const mitteZeile = !finaleOhneGrenze && qual?.mitte != null && qual.mitteArt
+                ? t(qual.mitteArt === 'fest' ? 'Fest für diesen Cup' : qual.mitteArt === 'einmal' ? 'Einmal zur Halbzeit angepasst' : 'Wird zur Halbzeit einmal angepasst')
+                : null;
               const prognoseGrund = mg ? [
                 mg.vorab !== null ? `${t('Vorab')} ${mg.vorab}` : null,
                 `${t('Grenze jetzt')} ${mg.grenze} ${t('nach')} ${mg.stand.toLocaleString(ort, { maximumFractionDigits: 1 })}/${mg.spiele} ${t('Spielen')}`,
@@ -3564,7 +3707,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                * Woraus die Vorab-Prognose besteht (Koordinator, 16.11.2026): Schnitt der Vorlage und die gelernte Korrektur aus Regionen, deren Spieltag derselben
                * Art schon fertig ist - "S42 FNCS Solos LCQ 365 x 1,07 (OCE: Prognose 341, Ergebnis 365)".
                */
-              const vorabGrund = qual?.schnitt ? [
+              const vorabGrund = !finaleOhneGrenze && qual?.schnitt ? [
                 `${qual.vortag ? t('Wert des Vortags') : qual.aehnlich ? t('Schnitt ähnlicher Cups') : t('Schnitt der letzten Ausgaben')} ${qual.schnitt}`
                   + (qual.ausgaben.some((a) => typeof a.punkte === 'number') ? ` (${qual.ausgaben.filter((a) => typeof a.punkte === 'number').map((a) => `${a.titel ? `${a.titel} ` : ''}${new Date(a.datum).toLocaleDateString(ort, { day: 'numeric', month: 'short' })} ${a.punkte}`).join(' · ')})` : ''),
                 !qual.aehnlich ? `+ ${QUAL_ZUSCHLAG}` : null,
@@ -3574,6 +3717,27 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                     : `${qual.korrektur > 0 ? '+' : '−'} ${Math.abs(qual.korrektur)}`} ${t('gelernt aus fertigen Spieltagen derselben Art')}: ${qual.korrekturAus.map((k) => `${/_([A-Z]+)$/.exec(k.windowId)?.[1] ?? k.windowId} ${t('Prognose')} ${k.prognose} → ${t('Ergebnis')} ${k.tatsaechlich}`).join(' · ')}`
                   : null,
               ].filter(Boolean).join(' ') : null;
+              /*
+               * Die Sieger-Prognose und ihre Grundlage ("based on 4 past Reload Solo finals (OCE, ME, NAC, ASIA)"); waehrend des Finales das Tempo des
+               * Fuehrenden. Zu wenige vergleichbare Finals: keine Kachel (sieg.wert ist dann null).
+               */
+              const SIEG = t('Voraussichtliche Siegerpunkte');
+              const siegWert = finaleOhneGrenze && typeof sieg?.wert === 'number' ? sieg.wert : null;
+              const siegFormat = ({ solo: 'Solo', duo: 'Duo', trio: 'Trio', squad: 'Squad' } as Record<string, string>)[sieg?.format ?? ''] ?? '';
+              const siegModus = (sieg?.modus ?? '').startsWith('reload') ? 'Reload' : (sieg?.modus ?? '').includes('|zb|') ? 'Zero Build' : 'Battle Royale';
+              const siegRegionen = [...new Set((sieg?.finals ?? []).map((f) => f.region).filter((r): r is string => !!r && r !== fenster.region))];
+              const siegGrund = siegWert !== null && sieg ? [
+                t('aus {n} früheren {art}-Finals').replace('{n}', String(sieg.grundlage)).replace('{art}', `${siegModus} ${siegFormat}`.trim())
+                  + (siegRegionen.length ? ` (${siegRegionen.join(', ')})` : ''),
+                sieg.live && !sieg.live.fertig ? `${t('Platz 1 jetzt')} ${sieg.live.punkte} ${t('nach')} ${sieg.live.spiele}/${sieg.spiele} ${t('Spielen')}` : null,
+                sieg.live?.fertig ? t('alle Spiele gespielt') : null,
+              ].filter(Boolean).join(' · ') : null;
+              const siegTitel = siegWert !== null && sieg ? [
+                `${t('Median je Spiel, mal')} ${sieg.spiele} ${t('Spiele')}: ${sieg.finals.map((f) => `${f.titel ? `${f.titel} ` : ''}${f.region ?? ''} ${new Date(f.datum).toLocaleDateString(ort, { day: 'numeric', month: 'short' })} ${f.punkte} (${f.spiele} ${t('Spiele')})`).join(' · ')}`,
+                sieg.live && sieg.vorab !== null && sieg.live.hochgerechnet !== null && !sieg.live.fertig
+                  ? `${t('Vorab')} ${sieg.vorab} · ${t('hochgerechnet')} ${sieg.live.hochgerechnet} (${t('zählt')} ${Math.round(sieg.live.gewicht * 100)} %)` : null,
+              ].filter(Boolean).join('\n') : null;
+              const istPrognose = (l: string) => l === 'CompHub Prediction' || l === SIEG;
               const kacheln: Array<[string, string, string]> = [
                 [basis[0][0], basis[0][1], 'sm:flex-[1.7]'],
                 ...(ende ? [[fenster.status === 'live' ? t('Endet in') : t('Dauer'), dauer(fenster.status === 'live' ? (ende - Date.now()) / 1000 : (ende - fenster.begin) / 1000), 'sm:flex-1'] as [string, string, string]] : []),
@@ -3589,21 +3753,24 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                 ...(fenster.sofortPunkte ? [[t('Sofort qualifiziert'), fenster.sofortPunkte >= 1000 ? t('Ein Spiel gewinnen') : `${fenster.sofortPunkte.toLocaleString(ort)} ${t('Punkte')}`, 'sm:flex-1'] as [string, string, string]] : []),
                 ...(jetztWert !== null ? [[qual?.laeuft ? t('Qual-Grenze jetzt') : t('Qual-Grenze am Ende'), `${jetztWert.toLocaleString(ort)} ${t('Punkte')}`, 'sm:flex-1'] as [string, string, string]] : []),
                 ...(prognoseWert !== null ? [['CompHub Prediction', `~${prognoseWert.toLocaleString(ort)} ${t('Punkte')}`, 'sm:flex-[1.4]'] as [string, string, string]] : []),
+                ...(siegWert !== null ? [[SIEG, `~${siegWert.toLocaleString(ort)} ${t('Punkte')}`, 'sm:flex-[1.4]'] as [string, string, string]] : []),
               ];
               void format; void region;
               return kacheln.map(([l, v, breite]) => (
-              <div key={l} className={`min-w-0 rounded-xl border px-3 py-2.5 ${breite} ${l === 'CompHub Prediction' ? 'border-sky-500/40 bg-sky-500/[0.07]' : 'border-zinc-800 bg-zinc-900/40'}`}
+              <div key={l} className={`min-w-0 rounded-xl border px-3 py-2.5 ${breite} ${istPrognose(l) ? 'border-sky-500/40 bg-sky-500/[0.07]' : 'border-zinc-800 bg-zinc-900/40'}`}
                 title={qual?.schnitt && qual.ausgaben.some((a) => typeof a.punkte === 'number') && (l === t('Qualifizieren sich') || l === t('Belohnung bis'))
                   ? `${qual.vortag ? t('Wert des Vortags') : qual.aehnlich ? t('Schnitt ähnlicher Cups') : t('Schnitt der letzten Ausgaben')} ${qual.schnitt}${qual.aehnlich ? '' : ` + ${QUAL_ZUSCHLAG}`}: ${qual.ausgaben.filter((a) => typeof a.punkte === 'number').map((a) => `${a.titel ? `${a.titel} ` : ''}${new Date(a.datum).toLocaleDateString(ort, { day: 'numeric', month: 'short' })} ${a.punkte}`).join(' · ')}`
                   : undefined}>
                 <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-500">
-                  {l === 'CompHub Prediction' && <img src="/logos/CompHub-Logo-96.webp" alt="" className="h-3.5 w-3.5 rounded-sm" />}
+                  {istPrognose(l) && <img src="/logos/CompHub-Logo-96.webp" alt="" className="h-3.5 w-3.5 rounded-sm" />}
                   <span>{l}</span>
                 </div>
-                <div className={`mt-0.5 break-words text-sm font-semibold ${l === 'CompHub Prediction' ? 'text-sky-300' : 'text-slate-100'}`}
+                <div className={`mt-0.5 break-words text-sm font-semibold ${istPrognose(l) ? 'text-sky-300' : 'text-slate-100'}`}
                   title={l === 'CompHub Prediction' && prognoseGrund ? `${t('Hochgerechnet über den Verlauf ähnlicher Spieltage, gewichtet mit der Vorab-Prognose')}: ${prognoseGrund}${vorabGrund ? `\n${t('Vorab')}: ${vorabGrund}` : ''}`
-                    : l === 'CompHub Prediction' && vorabGrund ? `${t('Vorab')}: ${vorabGrund}` : v}>{v}</div>
-                {l === 'CompHub Prediction' && prognoseGrund && <div className="mt-0.5 break-words text-[10px] leading-tight text-slate-500">{prognoseGrund}</div>}
+                    : l === 'CompHub Prediction' && vorabGrund ? `${t('Vorab')}: ${vorabGrund}`
+                    : l === SIEG && siegTitel ? siegTitel : v}>{v}</div>
+                {l === 'CompHub Prediction' && (mitteZeile ?? prognoseGrund) && <div className="mt-0.5 break-words text-[10px] leading-tight text-slate-500">{mitteZeile ?? prognoseGrund}</div>}
+                {l === SIEG && siegGrund && <div className="mt-0.5 break-words text-[10px] leading-tight text-slate-500">{siegGrund}</div>}
               </div>
             )); })()}
           </div>
@@ -4028,7 +4195,17 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
         {reiter === 'weg' && wegDa && (
           <WegKasten alsReiter region={(SOLOS_REGIONEN as readonly string[]).includes(region) ? region : 'EU'} />
         )}
-        {reiter === 'karte' && kartenZumZeigen.length > 0 && (() => {
+        {reiter === 'karte' && drop && (() => {
+          // Die eigene Drop-Karte zuerst; daneben nur von Hand gezeichnete Karten - keine Landepunkte von Noble oder Vital, wo es eigene gibt.
+          const vonHand = kartenZumZeigen.filter((k) => !k.href && !karten.find((x) => x.id === k.id)?.fremd);
+          return (
+            <>
+              <DropKarteImEvent d={drop} />
+              {vonHand.length > 0 && <KarteImEvent key={`hand-${fenster?.windowId}`} alsReiter karten={vonHand} leer={null} />}
+            </>
+          );
+        })()}
+        {reiter === 'karte' && !drop && kartenZumZeigen.length > 0 && (() => {
           const knoepfe = (
             <div className="mb-5 flex flex-wrap gap-2">
               {kartenZumZeigen.map((k) => (
@@ -4226,6 +4403,57 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                 placeholder={t('Spieler suchen …')}
                 className="w-52 rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 py-1.5
                            text-xs text-slate-100 outline-none focus:border-sky-500" />
+              {/*
+                * "Options" neben der Suche - welche Spalten stehen, Seitenleiste an/aus, und ein Sprung zur neuesten Lobby. In der eigenen Optik
+                * (Himmelblau als Akzent); je Browser gemerkt.
+                */}
+              <div className="relative">
+                <button type="button" onClick={() => setLbOptionenOffen((o) => !o)}
+                  aria-expanded={lbOptionenOffen}
+                  className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${lbOptionenOffen
+                    ? 'border-sky-500 bg-sky-500/10 text-sky-400'
+                    : 'border-zinc-800 bg-zinc-900/80 text-slate-300 hover:border-sky-500 hover:text-sky-400'}`}>
+                  <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+                    <path d="M2 4h8M2 8h12M2 12h6" strokeLinecap="round" />
+                    <circle cx="12" cy="4" r="1.6" fill="currentColor" stroke="none" />
+                    <circle cx="6" cy="12" r="1.6" fill="currentColor" stroke="none" />
+                  </svg>
+                  <T>Optionen</T>
+                </button>
+                {lbOptionenOffen && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setLbOptionenOffen(false)} />
+                    <div className="absolute right-0 z-50 mt-2 w-64 rounded-xl border border-zinc-700 bg-zinc-950 p-3 shadow-2xl">
+                      <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500"><T>Spalten</T></p>
+                      <div className="grid grid-cols-2 gap-0.5">
+                        {LB_SPALTEN_FELDER.map(({ key, label }) => (
+                          <label key={key} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs text-slate-300 transition hover:bg-zinc-900">
+                            <input type="checkbox" checked={lbSpalten[key]}
+                              onChange={() => setLbSpalten((s) => ({ ...s, [key]: !s[key] }))}
+                              className="h-3.5 w-3.5 shrink-0 accent-sky-500" />
+                            <span className="truncate"><T>{label}</T></span>
+                          </label>
+                        ))}
+                      </div>
+                      <div className="mt-2 space-y-0.5 border-t border-zinc-800 pt-2">
+                        <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-xs text-slate-300 transition hover:bg-zinc-900">
+                          <input type="checkbox" checked={lbSidebarAus}
+                            onChange={() => setLbSidebarAus((v) => !v)}
+                            className="h-3.5 w-3.5 shrink-0 accent-sky-500" />
+                          <span><T>Seitenleiste ausblenden</T></span>
+                        </label>
+                        <button type="button" onClick={() => { letztesMatchOeffnen(); setLbOptionenOffen(false); }}
+                          className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs font-semibold text-sky-300 transition hover:bg-sky-500/10">
+                          <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                            <path d="M2 8h9M8 4l4 4-4 4" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                          <T>Letztes Match</T>
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
               {/* Wie viele Zeilen je Seite - mehr als hundert gibt es nicht. */}
               <label className="flex items-center gap-1.5 text-xs text-slate-500">
                 <T>Zeilen</T>
@@ -4316,6 +4544,11 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
             const einTagEinerReihe = kumTage.length > 1 && !summenFenster && kumTage.some((x) => x.windowId === fenster?.windowId);
             const mitPreis = (geldStufen.length > 0 || punkteStufen.length > 0) && !einTagEinerReihe;
             const waehrung = preise?.waehrung ?? 'USD';
+            // Wie viele Spalten gerade stehen - fuer die Qualifikationslinie und die Detailzeile auf dem Handy (colSpan).
+            const lbSpaltenAnzahl = (lbSpalten.rank ? 1 : 0) + ((lbSpalten.player || lbSpalten.flagge) ? 1 : 0)
+              + (lbSpalten.punkte ? 1 : 0) + (lbSpalten.avgPunkte ? 1 : 0) + (lbSpalten.elims ? 1 : 0) + (lbSpalten.avgElims ? 1 : 0)
+              + (lbSpalten.kd ? 1 : 0) + (lbSpalten.siege ? 1 : 0) + (lbSpalten.avgPlatz ? 1 : 0) + (lbSpalten.avgTimeAlive ? 1 : 0)
+              + (lbSpalten.spiele ? 1 : 0) + ((lbSpalten.verdienst && mitPreis) ? 1 : 0);
             /*
              * Die Details eines Teams - rechts neben der Liste.
              *
@@ -4469,14 +4702,18 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                 <thead>
                   <tr className="border-b border-zinc-800 text-[11px] uppercase
                                  tracking-wider text-slate-500">
-                    <th className="px-4 py-2 text-right font-medium">#</th>
-                    <th className="px-3 py-2 text-left font-medium">Team</th>
-                    <th className="px-3 py-2 text-right font-medium"><T>Punkte</T></th>
-                    <th className="px-3 py-2 text-right font-medium"><T>Elims</T></th>
-                    <th className="px-3 py-2 text-right font-medium"><T>Siege</T></th>
-                    <th className="px-3 py-2 text-right font-medium"><T>Ø Platz</T></th>
-                    <th className="px-4 py-2 text-right font-medium"><T>Spiele</T></th>
-                    {mitPreis && (
+                    {lbSpalten.rank && <th className="px-4 py-2 text-right font-medium">#</th>}
+                    {(lbSpalten.player || lbSpalten.flagge) && <th className="px-3 py-2 text-left font-medium">Team</th>}
+                    {lbSpalten.punkte && <th className="px-3 py-2 text-right font-medium"><T>Punkte</T></th>}
+                    {lbSpalten.avgPunkte && <th className="px-3 py-2 text-right font-medium"><T>Ø Punkte</T></th>}
+                    {lbSpalten.elims && <th className="px-3 py-2 text-right font-medium"><T>Elims</T></th>}
+                    {lbSpalten.avgElims && <th className="px-3 py-2 text-right font-medium"><T>Ø Elims</T></th>}
+                    {lbSpalten.kd && <th className="px-3 py-2 text-right font-medium">K/D</th>}
+                    {lbSpalten.siege && <th className="px-3 py-2 text-right font-medium"><T>Siege</T></th>}
+                    {lbSpalten.avgPlatz && <th className="px-3 py-2 text-right font-medium"><T>Ø Platz</T></th>}
+                    {lbSpalten.avgTimeAlive && <th className="px-3 py-2 text-right font-medium"><T>Ø Überlebenszeit</T></th>}
+                    {lbSpalten.spiele && <th className="px-4 py-2 text-right font-medium"><T>Spiele</T></th>}
+                    {lbSpalten.verdienst && mitPreis && (
                       <th className="px-4 py-2 text-right font-medium" title={preise?.proPerson ? t('je Person') : undefined}>
                         <T>Verdienst</T>
                       </th>
@@ -4490,15 +4727,16 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                         className={`cursor-pointer border-b border-zinc-900 transition
                                     hover:bg-zinc-900/60 ${offen === e.rank ? 'bg-zinc-900/70' : ''}
                                     ${istMein(e) ? 'bg-sky-500/10 ring-1 ring-inset ring-sky-500/40' : ''}`}>
-                        <td className={`px-4 py-2 text-right font-bold tabular-nums ${
-                          e.rank <= 3 ? 'text-amber-400' : 'text-sky-400'}`}>{e.rank}</td>
+                        {lbSpalten.rank && <td className={`px-4 py-2 text-right font-bold tabular-nums ${
+                          e.rank <= 3 ? 'text-amber-400' : 'text-sky-400'}`}>{e.rank}</td>}
+                        {(lbSpalten.player || lbSpalten.flagge) && (
                         <td className="px-3 py-2">
                           <div className="flex items-center gap-2">
                             {/* Eine runde Flagge fuers Duo, diagonal geteilt.
                                 Wo keine Herkunft gepflegt ist, steht der
                                 Globus - eine leere Stelle sah nach Fehler aus. */}
-                            <TeamFlagge groesse={26}
-                              laender={e.players.map(landVon)} />
+                            {lbSpalten.flagge && <TeamFlagge groesse={26}
+                              laender={e.players.map(landVon)} />}
                             {/*
                               * Hier standen die Profilbilder der Spieler.
                               *
@@ -4510,9 +4748,9 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                               * zu Zeile anders aus. Flagge und Teamlogo
                               * bleiben, die stimmen.
                               */}
-                            <span className="truncate text-slate-200">
+                            {lbSpalten.player && <span className="truncate text-slate-200">
                               {e.players.map(namenVon).join('  +  ')}
-                            </span>
+                            </span>}
                             {/*
                               * Hier stand einmal ein Play-Zeichen je Spieler
                               * mit hinterlegtem Twitch-Kanal.
@@ -4525,22 +4763,27 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                               * und zwar richtig: mit der Frage an Twitch, wer
                               * in diesem Moment live ist.
                               */}
-                            {e.players.find((p) => p.logo) && (
+                            {lbSpalten.player && e.players.find((p) => p.logo) && (
                               <img src={e.players.find((p) => p.logo)!.logo!} alt=""
                                 className="ml-1 h-4 w-auto max-w-10 object-contain opacity-80" />
                             )}
                           </div>
                         </td>
-                        <td className="px-3 py-2 text-right font-semibold tabular-nums text-slate-100">
+                        )}
+                        {lbSpalten.punkte && <td className="px-3 py-2 text-right font-semibold tabular-nums text-slate-100">
                           {e.points}
-                        </td>
-                        <td className="px-3 py-2 text-right tabular-nums text-slate-400">{e.elims}</td>
-                        <td className="px-3 py-2 text-right tabular-nums text-slate-400">{e.wins}</td>
-                        <td className="px-3 py-2 text-right tabular-nums text-slate-400">
+                        </td>}
+                        {lbSpalten.avgPunkte && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{schnitt(e.avgPoints, ort)}</td>}
+                        {lbSpalten.elims && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{e.elims}</td>}
+                        {lbSpalten.avgElims && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{schnitt(e.avgElims, ort)}</td>}
+                        {lbSpalten.kd && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{schnitt(kdVon(e), ort)}</td>}
+                        {lbSpalten.siege && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{e.wins}</td>}
+                        {lbSpalten.avgPlatz && <td className="px-3 py-2 text-right tabular-nums text-slate-400">
                           {schnitt(e.avgPlace, ort)}
-                        </td>
-                        <td className="px-4 py-2 text-right tabular-nums text-slate-400">{e.games}</td>
-                        {mitPreis && (() => {
+                        </td>}
+                        {lbSpalten.avgTimeAlive && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{dauer(e.games ? e.timeAlive / e.games : 0)}</td>}
+                        {lbSpalten.spiele && <td className="px-4 py-2 text-right tabular-nums text-slate-400">{e.games}</td>}
+                        {lbSpalten.verdienst && mitPreis && (() => {
                           const betrag = preisFuer(e.rank, e.points);
                           return (
                             <td className={`px-4 py-2 text-right font-semibold tabular-nums ${
@@ -4562,7 +4805,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                           (siehe unten), auf dem Handy unter der Zeile. */}
                       {offen === e.rank && (
                         <tr className="border-b border-zinc-900 bg-zinc-950 lg:hidden">
-                          <td colSpan={mitPreis ? 8 : 7} className="p-0">
+                          <td colSpan={lbSpaltenAnzahl} className="p-0">
                             {teamPanel(e)}
                           </td>
                         </tr>
@@ -4573,7 +4816,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                         */}
                       {fenster?.qualifiziert === e.rank && (
                         <tr>
-                          <td colSpan={7} className="p-0">
+                          <td colSpan={lbSpaltenAnzahl} className="p-0">
                             <div className="flex items-center gap-3 border-y
                                             border-amber-500/40 bg-amber-500/10
                                             px-4 py-1">
@@ -4609,7 +4852,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                         if (!q || !lc || lc.bis !== e.rank) return null;
                         return (
                           <tr>
-                            <td colSpan={7} className="p-0">
+                            <td colSpan={lbSpaltenAnzahl} className="p-0">
                               <div className="flex items-center gap-3 border-y border-sky-500/30 bg-sky-500/[0.06] px-4 py-1">
                                 <span aria-hidden className="h-px flex-1 bg-sky-500/25" />
                                 <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.14em] text-sky-300">
@@ -4688,7 +4931,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                 </div>
               )}
             </div>
-            {gezeigt && (
+            {gezeigt && !lbSidebarAus && (
               <aside className="hidden w-[340px] shrink-0 border-l border-zinc-800 lg:sticky lg:top-4 lg:block">
                 {teamPanel(gezeigt)}
               </aside>
@@ -4751,8 +4994,8 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
           const spielerIn = (sp: Spiel) => sp.teams.reduce((n, z) => n + z.spieler.length, 0);
           // 60 statt 80 (7.11.2026): eine Trios-Lobby hat seit Season 43 hoechstens 78 Spieler, mit 80 blieb die Liste immer leer.
           const vollstaendig = (sp: Spiel) => !!matchSeiten[sp.id] || spielerIn(sp) >= lobbyGrenze;
-          const ausgeblendet = eineLobby ? 0 : spieleGefiltert.filter((sp) => !vollstaendig(sp)).length;
-          const gefiltert = eineLobby ? spieleGefiltert : spieleGefiltert.filter(vollstaendig);
+          const ausgeblendet = (eineLobby || istAdmin) ? 0 : spieleGefiltert.filter((sp) => !vollstaendig(sp)).length;
+          const gefiltert = (eineLobby || istAdmin) ? spieleGefiltert : spieleGefiltert.filter(vollstaendig);
           const gezeigt = gefiltert.slice(0, sichtbareSpiele);
 
           /*
@@ -4918,18 +5161,23 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                           </thead>
                           <tbody>
                             {/*
-                              * Wird gesucht, steht nur die gesuchte Zeile da.
+                              * Immer die ganze Lobby, in Platzreihenfolge.
                               *
-                              * Der Betreiber: "wenn's ist, dann tut's nur die
-                              * anzeigen." Ohne Suche bleibt die ganze Lobby,
-                              * so wie bisher.
+                              * Wird gesucht, wird nichts mehr ausgeblendet:
+                              * die Zeile des gesuchten Spielers wird nur blau
+                              * hervorgehoben, damit der Betreiber sie im
+                              * ganzen Feld sofort findet. Geprueft wird dabei
+                              * der Ingame-Name (p.name) UND der angezeigte
+                              * Name (namenVon), damit "vico" auch dann trifft,
+                              * wenn im Konto "big gripey lover" steht.
                               */}
-                            {(spielSucheTraege.trim()
-                              ? sp.teams.filter((t) => t.spieler.some((p) => p.name
-                                .toLowerCase()
-                                .includes(spielSucheTraege.trim().toLowerCase())))
-                              : sp.teams
-                            ).map((t, i) => (
+                            {sp.teams.map((t, i) => {
+                              const suchBegriff = spielSucheTraege.trim().toLowerCase();
+                              const istTreffer = suchBegriff.length > 0
+                                && t.spieler.some((p) =>
+                                  p.name.toLowerCase().includes(suchBegriff)
+                                  || namenVon(p).toLowerCase().includes(suchBegriff));
+                              return (
                               // Zwei Zeilen koennen dieselbe Team-Id tragen:
                               // in einer Qualifikation spielt ein Konto an
                               // einem Tag in mehreren Lobbys, und Epic
@@ -4941,9 +5189,11 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                               // Zeile eine zweite gehoeren kann: die mit den
                               // Werten aus dem eigenen Replay.
                               <Fragment key={`${t.teamId ?? 'x'}-${i}-gruppe`}>
-                              <tr className="border-b border-zinc-900/70 last:border-0">
+                              <tr className={`border-b border-zinc-900/70 last:border-0
+                                             ${istTreffer ? 'bg-sky-500/15' : ''}`}>
                                 <td className={`px-3 py-1.5 text-right font-semibold
-                                                tabular-nums ${t.platz === 1
+                                                tabular-nums ${istTreffer
+                                  ? 'border-l-2 border-l-sky-400' : ''} ${t.platz === 1
                                   ? 'text-amber-400' : 'text-slate-400'}`}>
                                   {t.platz ?? '—'}
                                 </td>
@@ -5047,7 +5297,8 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                                 </tr>
                               )}
                             </Fragment>
-                            ))}
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -5284,7 +5535,6 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
           * Solo Stats bei einem Solo-Cup, sonst Team Stats - wie bei Osirion: Konto waehlen oder verifizieren, Spieler suchen, die Werte des
           * Spielers und bei einem Team seiner Mitspieler nebeneinander. Unter "Player Stats" gibt es diese Suche nicht (Betreiber, 13.10.2026).
           */}
-        {/* Tournament Leaders stehen nur auf /globals-solos und /fncs, nicht unter Events (Betreiber, 15.11.2026). */}
         {/* Kommt man ueber den Stats-Knopf, steht der Spieler oben - bei Solo-Cups lag er sonst unter der ganzen Uebersicht (Betreiber, 7.11.2026). */}
         {reiter === 'teams' && lbFenster && soloCup && !!detailStart && (
           <div className="mb-4">
@@ -5458,83 +5708,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
               </div>
             )}
 
-            {spielerWerte?.vorhanden && spielerWerte.quelle === 'szene' && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-zinc-800 text-[11px] uppercase
-                                   tracking-wider text-slate-500">
-                      <th className="px-4 py-2 text-right font-medium">#</th>
-                      <th className="px-3 py-2 text-left font-medium"><T>Spieler</T></th>
-                      <th className="px-3 py-2 text-right font-medium"><T>Damage je Spiel</T></th>
-                      <th className="px-3 py-2 text-right font-medium"><T>Elims je Spiel</T></th>
-                      <th className="px-3 py-2 text-right font-medium"><T>Damage Ratio</T></th>
-                      <th className="px-3 py-2 text-right font-medium"><T>Damage</T></th>
-                      <th className="px-3 py-2 text-right font-medium"><T>Elims</T></th>
-                      <th className="px-3 py-2 text-right font-medium"><T>Assists</T></th>
-                      {spielerWerte.clutch && (
-                        <th className="px-3 py-2 text-right font-medium" title={t('Turnierpunkte, die der Spieler allein geholt hat, nachdem sein Mate umgehauen war - aus den Server-Replays gerechnet')}>
-                          <T>Solo Clutch</T>
-                        </th>
-                      )}
-                      <th className="px-4 py-2 text-right font-medium"><T>Spiele</T></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {spielerWerte.spieler
-                      .filter((sp) => {
-                        const q = spielerSuche.trim().toLowerCase();
-                        return !q || sp.name.toLowerCase().includes(q)
-                          || sp.partner.some((x) => x.toLowerCase().includes(q));
-                      })
-                      .map((sp, i) => (
-                        <tr key={sp.epicId} className="border-b border-zinc-900/70 last:border-0">
-                          <td className="px-4 py-1.5 text-right tabular-nums text-slate-500">{i + 1}</td>
-                          <td className="px-3 py-1.5">
-                            <span className="flex items-center gap-2">
-                              {sp.land && (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img src={`/flags/${sp.land.toLowerCase()}.png`} alt=""
-                                  className="h-3.5 w-5 rounded-[2px] object-cover" />
-                              )}
-                              <span className="text-slate-200">{sp.name}</span>
-                              {sp.partner.length > 0 && (
-                                <span className="text-[11px] text-slate-600">
-                                  <T>mit</T> {sp.partner.join(', ')}{sp.platz ? ` · #${sp.platz}` : ''}
-                                </span>
-                              )}
-                            </span>
-                          </td>
-                          <td className="px-3 py-1.5 text-right tabular-nums font-semibold text-slate-100">
-                            {sp.spiele ? Math.round((sp.damage ?? 0) / sp.spiele).toLocaleString(ort) : '—'}
-                          </td>
-                          <td className="px-3 py-1.5 text-right tabular-nums text-slate-300">
-                            {sp.spiele ? dezText(sp.kills / sp.spiele, ort) : '—'}
-                          </td>
-                          <td className="px-3 py-1.5 text-right tabular-nums text-slate-300">
-                            {typeof sp.damageRatio === 'number' ? dezText(sp.damageRatio, ort) : '—'}
-                          </td>
-                          <td className="px-3 py-1.5 text-right tabular-nums text-slate-400">
-                            {(sp.damage ?? 0).toLocaleString(ort)}
-                          </td>
-                          <td className="px-3 py-1.5 text-right tabular-nums text-slate-400">{sp.kills}</td>
-                          <td className="px-3 py-1.5 text-right tabular-nums text-slate-500">{sp.assists ?? 0}</td>
-                          {spielerWerte.clutch && (
-                            <td className="px-3 py-1.5 text-right tabular-nums font-semibold text-amber-300/90">{sp.clutch ?? 0}</td>
-                          )}
-                          <td className="px-4 py-1.5 text-right tabular-nums text-slate-500">{sp.spiele}</td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-                <p className="border-t border-zinc-900 px-4 py-2 text-[11px] text-slate-600">
-                  <T>Werte je Spieler aus der Szene-Quelle, unter den echten Konten der Spieler. Team und Platz aus Epics Leaderboard. Damage Ratio: ausgeteilter geteilt durch erlittenen Schaden.</T>
-                  {spielerWerte.clutch && <>{' '}<T>Solo Clutch: Turnierpunkte, die ein Spieler allein holte, nachdem sein Mate umgehauen war - aus Epics Server-Replays gerechnet, nicht von Epic geliefert.</T></>}
-                </p>
-              </div>
-            )}
-
-            {spielerWerte?.vorhanden && spielerWerte.quelle !== 'szene' && (
+            {spielerWerte?.vorhanden && (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
@@ -5846,7 +6020,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                 * Spitzenreiters.
                 */}
               <span className="text-[11px] text-slate-500">
-                <T>Werte je</T> {soloCup ? t('Spieler (Einzahl)') : 'Duo'}<T>, direkt von Epic — nur was dieses Turnier mitschickt</T>
+                <T>Werte je</T> {soloCup ? t('Spieler (Einzahl)') : (({ 2: 'Duo', 3: 'Trio', 4: 'Squad' } as Record<number, string>)[teamGroesse ?? 2] ?? 'Duo')}<T>, direkt von Epic — nur was dieses Turnier mitschickt</T>
               </span>
             </div>
             {statistikStand && Number.isFinite(Date.parse(statistikStand)) && (
@@ -5855,12 +6029,15 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
             {ueberblick && <EventUebersicht u={ueberblick} ort={ort} />}
             {/* Die Spitze jeder Kennzahl auf einen Blick, wie Osirion unter den Event Stats (Betreiber, 9.11.2026: "wo ist das, was rot umkreist ist"). */}
             {statistik.filter((b) => !b.mehr && b.plaetze.length).length > 0 && (
-              <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+              <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5" onMouseLeave={() => setStatMarkiert(null)}>
                 {statistik.filter((b) => !b.mehr && b.plaetze.length).slice(0, 10).map((b) => {
                   const pl = b.plaetze[0];
                   return (
                     // Dieselben Kacheln wie die Uebersicht darueber (Betreiber, 9.11.2026: "gleich wie die oberen"), Titel in jedem Wort gross wie bei Osirion.
-                    <div key={b.schluessel} className="flex min-w-0 flex-col items-center rounded-md border border-zinc-800 bg-zinc-900/50 px-3 py-2.5 text-center">
+                    <div key={b.schluessel}
+                      onMouseEnter={() => setStatMarkiert(pl.rank)}
+                      className={`flex min-w-0 flex-col items-center rounded-md border px-3 py-2.5 text-center transition ${statMarkiert === pl.rank
+                        ? 'border-sky-500/60 bg-sky-500/10' : 'border-zinc-800 bg-zinc-900/50'}`}>
                       <span className="max-w-full truncate text-[11px] text-slate-400">Top {b.titel.replace(/(^|\s)(\S)/g, (_m, a: string, c: string) => a + c.toUpperCase())}</span>
                       <span className="mt-1 flex max-w-full items-center gap-1.5 truncate text-sm font-extrabold text-slate-100">
                         <TeamFlagge groesse={14} laender={pl.spieler.map((n, k) => landVon({ name: n, id: pl.ids?.[k] }))} />
@@ -5877,7 +6054,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
             {/* Derselbe Aufbau wie die Player Stats (Betreiber, 29.10.2026: "die Team-Stats sollen auch so aussehen ... einfach fuer die Teams angepasst"). */}
             {/* Trios und Squads (Betreiber, 9.11.2026): nur Top 5, dafuer breitere Kacheln, damit alle vier Namen lesbar sind - ungekuerzt, notfalls umbrochen. */}
             {(() => { const grossTeams = statistik.some((b) => b.plaetze.some((pl) => pl.spieler.length >= 3)); return (
-            <div className={`grid gap-4 sm:grid-cols-2 ${grossTeams ? 'xl:grid-cols-3' : 'lg:grid-cols-3 xl:grid-cols-5'}`}>
+            <div className={`grid gap-4 sm:grid-cols-2 ${grossTeams ? 'xl:grid-cols-3' : 'lg:grid-cols-3 xl:grid-cols-5'}`} onMouseLeave={() => setStatMarkiert(null)}>
               {statistik.filter((b) => mehrKacheln || !b.mehr).map((b) => ({ ...b, plaetze: grossTeams ? b.plaetze.slice(0, 5) : b.plaetze })).map((b) => (
                 <div key={b.schluessel}
                   className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950">
@@ -5905,7 +6082,8 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                   <ol className="px-3 pb-3">
                     {b.plaetze.map((pl, i) => (
                       <li key={`${b.schluessel}-${pl.rank}-${i}`}
-                        className="mt-0.5 flex items-center gap-2.5 rounded-lg px-3 py-2">
+                        onMouseEnter={() => setStatMarkiert(pl.rank)}
+                        className={`mt-0.5 flex items-center gap-2.5 rounded-lg px-3 py-2 transition ${statMarkiert === pl.rank ? 'bg-sky-500/10 ring-1 ring-inset ring-sky-500/60' : ''}`}>
                         <span className={`w-5 shrink-0 text-center text-[13px] tabular-nums ${(pl.statPlatz ?? i + 1) === 1 ? 'font-bold text-sky-400' : 'text-slate-400'}`}>
                           {pl.statPlatz ?? i + 1}
                         </span>
@@ -5967,8 +6145,8 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                             rounded-2xl border border-zinc-800 bg-zinc-950">
               <header className="flex flex-wrap items-center gap-3 border-b border-zinc-800
                                  px-4 py-3">
-                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-100">
-                  <span className="not-italic">{offeneListe.symbol}</span>
+                {/* Ohne das fuehrende Emoji (Betreiber): in der Vollansicht steht nur der Titel. */}
+                <h3 className="text-sm font-semibold text-slate-100">
                   {offeneListe.titel}
                 </h3>
                 <span className="text-xs text-slate-500">

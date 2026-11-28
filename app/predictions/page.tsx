@@ -21,13 +21,15 @@ import SeitenKopf from '@/app/components/SeitenKopf';
 import { useT, useSprache } from '@/app/components/SprachProvider';
 import LadeSchirm from '@/app/components/LadeSchirm';
 import {
-  einheitsGroesse, rahmen, spanneBei, type Punkt, type Spot,
+  anker, einheitsGroesse, rahmen, type Punkt, type Spot,
 } from '@/lib/prognoseKarte';
 import {
   kartenSchrift, kartenName, formFarbe, hebeFormHervor, useEchteNamen,
 } from '@/app/lib/kartenStil';
 import KartenWasserzeichen from '@/app/components/KartenWasserzeichen';
-import { NOBLE_ADRESSE, NOBLE_HINWEIS, zeigtNoble } from '@/lib/kartenQuelle';
+import { spotQuelle, zeigtNoble } from '@/lib/kartenQuelle';
+import { nobleSpotsAnzeige } from '@/lib/nobleAnzeige';
+import NobleWasserzeichen from '@/app/components/NobleWasserzeichen';
 import { eigeneKarte } from '@/lib/bildAdressen';
 import { regionVonLaendern } from '@/lib/landRegion';
 import Tippen from './Tippen';
@@ -291,7 +293,12 @@ function BetreiberPrognose() {
     }
     return [];
   }, [prognose]);
-  const karte = karten[Math.min(kartenNr, Math.max(0, karten.length - 1))] ?? null;
+  const karteRoh = karten[Math.min(kartenNr, Math.max(0, karten.length - 1))] ?? null;
+  // Noble-Formen leicht vereinfacht anzeigen (lib/formVereinfachen - Wunsch von Noble, 16.11.2026); andere bleiben, gespeichert bleibt das Original.
+  const kartenRegion = prognose?.quellen?.[0]?.region;
+  const karte = useMemo(() => (karteRoh
+    ? { ...karteRoh, spots: nobleSpotsAnzeige(karteRoh.spots, (sp) => spotQuelle({ region: kartenRegion }, sp) === 'noble') }
+    : null), [karteRoh, kartenRegion]);
 
   /* ------------------------------------------------------ Add a Duo */
 
@@ -576,6 +583,8 @@ function BetreiberPrognose() {
                     <img alt={t('Karte')} draggable={false} className="absolute inset-0 h-full w-full object-cover"
                       src={eigeneKarte(karte.bildId)} />
                     <KartenWasserzeichen />
+                    {/* Landepunkte von Noble Practice: Noble-Wasserzeichen auf der Karte (Bedingung von Noble, 16.11.2026). */}
+                    {zeigtNoble({ region: prognose?.quellen?.[0]?.region }, karte.spots) && <NobleWasserzeichen />}
                     <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
                       {karte.spots.map((sp) => {
                         const belegt = (karte.aufSpot[sp.id] ?? []).length;
@@ -594,27 +603,23 @@ function BetreiberPrognose() {
                       if (!keys.length) return null;
                       const r = rahmen(sp.punkte);
                       const anzahl = keys.length;
-                      const mitteX = r.links + r.breite / 2;
+                      // Alle Namen als ein Block um die sichtbare Mitte der Form (lib/prognoseKarte anker: groesster Abstand zum Rand) - nie an den Rand verteilt (Betreiber, 16.11.2026).
+        const ak = anker(sp.punkte);
                       // Ein Kasten in der Groesse der Form, darin die Teams mittig
                       // oder von Rand zu Rand - wie im Karten-Werkzeug.
                       return (
                         <div key={sp.id} data-form={sp.id}
                           className="karten-beschriftung pointer-events-none absolute z-10 flex flex-col items-center text-center"
                           style={{
-                            left: `${r.links}%`, top: `${r.oben}%`, width: `${r.breite}%`, height: `${r.hoehe}%`,
-                            justifyContent: anzahl === 1 ? 'center' : 'space-between',
+                            left: `${ak.x - r.breite / 2}%`, top: `${ak.y - r.hoehe / 2}%`, width: `${r.breite}%`, height: `${r.hoehe}%`,
+                            justifyContent: 'center',
                             paddingBlock: '0.45cqw',
                           }}>
-                          {keys.map((k, i) => {
+                          {keys.map((k) => {
                             const texte = zeilenFuer(k, anzahl === 1);
                             if (!texte.length) return null;
-                            const yProz = anzahl === 1
-                              ? r.oben + r.hoehe / 2
-                              : r.oben + r.hoehe * (0.1 + 0.8 * (i / (anzahl - 1)));
-                            const spanne = sp.form === 'rechteck' ? null : spanneBei(sp.punkte, yProz);
-                            const versatz = spanne && r.breite > 0 ? ((spanne.mitte - mitteX) / r.breite) * 100 : 0;
                             return (
-                              <div key={k} className="relative" style={versatz ? { left: `${versatz}%` } : undefined}>
+                              <div key={k} className="relative">
                                 {texte.map((tx, z) => (
                                   <p key={z} className="karten-name" style={{ fontSize: `${schrift}cqw` }}>
                                     {tx}
@@ -626,13 +631,6 @@ function BetreiberPrognose() {
                         </div>
                       );
                     })}
-                    {/* Quelle der Landepunkte, oben links - wie auf /globals-solos. Nur Noble, nie Vital (lib/kartenQuelle). */}
-                    {zeigtNoble({ region: prognose?.quellen?.[0]?.region }, karte.spots) && (
-                      <a href={NOBLE_ADRESSE} target="_blank" rel="noopener noreferrer"
-                        className="absolute left-2 top-2 z-30 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-medium text-slate-200 transition hover:bg-black/90">
-                        {NOBLE_HINWEIS} ↗
-                      </a>
-                    )}
                   </div>
                 )}
               </div>

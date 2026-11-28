@@ -22,8 +22,8 @@ import { fensterOk, kontoOk, leseErgebnis } from '@/lib/eigeneAuswertung';
  * Quellen, jede mit dem, was sie wirklich hat:
  *   - Epics Bestenliste (jeder Cup): Platz, Punkte - getrennt nach Platzierung und Eliminierungen -, je Spiel Platz, Eliminierungen,
  *     Ueberlebenszeit je TEAM; bei manchen Cups auch Schaden, Kopftreffer, Heilung, Strecke.
- *   - Die Szene-Quelle (die Spieltage, die sie fuehrt, vor allem Finals): je SPIELER Schaden, Treffer, Schuesse, Heilung, Material, Sturm,
- *     Strecke ... Je Spieltag zusammen, nicht je Spiel.
+ *   - Die eigenen Spieltage der Statistik (lib/szeneEigen, vor allem Finals): je SPIELER Schaden, Treffer, Sturm, Strecke ... aus unserer
+ *     eigenen Replay-Auswertung. Je Spieltag zusammen, nicht je Spiel.
  *   - Die Replays (die Spieltage, die ausgewertet sind): je SPIELER Eliminierungen, Knocks, Tode und - wo gelesen - Schaden, Treffer, Kopftreffer.
  *   - Die Auswertung der eigenen Lobbys (lib/eigeneAuswertung): wer sich mit Epic verifiziert hat und seine Stats ansieht, bestellt damit die Replays
  *     seiner Lobbys; Schaden, Treffer und Kopftreffer des ganzen Teams kommen daraus, auch wo der Cup zu gross fuer die Auswertung aller Lobbys ist.
@@ -60,7 +60,7 @@ async function ganzeListe(w: string): Promise<GanzeZeile[] | null> {
   } catch { return null; }
 }
 
-/** Die Konten zu einem Namen aus dem Verzeichnis der Szene - leer, wenn es keines kennt oder nicht antwortet. */
+/** Die Konten zu einem Namen aus dem Verzeichnis der Statistik - leer, wenn es keines kennt oder nicht antwortet. */
 async function kontenZumNamen(origin: string, q: string): Promise<Array<{ id: string; name: string }>> {
   // Zuerst der Server selbst: hinter dem Tunnel fuehrt die Adresse der Anfrage ins Leere, und die Suche kannte dann keinen einzigen Spieler aus dem Verzeichnis (7.11.2026: Glubschi).
   for (const basis of [`http://127.0.0.1:${process.env.PORT || 3100}`, origin]) {
@@ -177,11 +177,22 @@ export async function GET(request: Request) {
     const epicZeile = r.entries.find((e) => (e.players ?? []).some((pl) => normId(pl.id) === id));
     const ausVorrat: CupEintrag | undefined = !epicZeile && vorratZeile ? (vorratZeile as unknown as CupEintrag) : undefined;
     const eintrag: CupEintrag | undefined = epicZeile ?? ausVorrat;
-    const ids = eintrag ? eintrag.players.map((x) => normId(x.id)) : [id];
+    // Fenster und Konto werden zu einem Dateinamen - nur das Uebliche zulassen.
+    const eigene = fensterOk(fenster) && kontoOk(id) ? await leseErgebnis(fenster, id) : null;
+    /*
+     * Ausserhalb der besten 10.000 gibt es keine Bestenlisten-Zeile und damit kein Team (Betreiber, 25.11.2026: "Outside the top 10,000 - kannst du
+     * nicht meinen Mate noch hinklatschen?"). Die eigene Auswertung kennt es aber: scripts/eigene-auswerten.mjs holt die Teamkonten direkt bei Epic
+     * (teamAccountIds, auch unter Platz 10.000) und legt je Mitglied einen Eintrag an - mit Name und Werten. Dann stehen die Mates daneben.
+     */
+    const teamAusEigenen = !eintrag && eigene?.spieler
+      ? [...new Set(Object.keys(eigene.spieler).map(normId))].filter((i) => kontoOk(i) && i !== id)
+      : [];
+    const ids = eintrag ? eintrag.players.map((x) => normId(x.id)) : [id, ...teamAusEigenen];
 
-    // Namen: aus der Bestenliste, sonst frisch bei Epic (wer den Cup nicht gespielt hat, steht dort nicht).
+    // Namen: aus der Bestenliste, dann aus der eigenen Auswertung, sonst frisch bei Epic (wer den Cup nicht gespielt hat, steht dort nicht).
     const namen = new Map<string, string>();
     for (const x of eintrag?.players ?? []) namen.set(normId(x.id), x.name);
+    for (const [k, v] of Object.entries(eigene?.spieler ?? {})) if (v?.name && !namen.get(normId(k))) namen.set(normId(k), v.name);
     if (ids.some((i) => !namen.get(i))) {
       try {
         const { token } = await getToken();
@@ -203,7 +214,7 @@ export async function GET(request: Request) {
       } else gesamt = proSeite;
     } catch { /* ohne Gesamtzahl keine Prozentangabe */ }
 
-    // Die Szene-Quelle und die Replays - je Spieler.
+    // Die eigenen Spieltage und die Replays - je Spieler.
     const szeneVon = new Map<string, Record<string, number>>();
     let szeneStand: string | null = null; let szeneMatches = 0;
     try {
@@ -214,13 +225,11 @@ export async function GET(request: Request) {
         szeneVon.set(normId(s.epicId), werte);
       }
       szeneStand = sz?.aktualisiert ?? null; szeneMatches = sz?.matches ?? 0;
-    } catch { /* ohne Szene-Quelle bleibt es bei Epics Werten */ }
+    } catch { /* ohne eigenen Spieltag bleibt es bei Epics Werten */ }
 
     const saison = /^(S\d+)_/i.exec(fenster)?.[1]?.toUpperCase() ?? '';
     const rep = saison ? await replayTag(saison, fenster).catch(() => null) : null;
 
-    // Fenster und Konto werden zu einem Dateinamen - nur das Uebliche zulassen.
-    const eigene = fensterOk(fenster) && kontoOk(id) ? await leseErgebnis(fenster, id) : null;
     const eigeneKomplett = !!eigene && eigene.gelesen >= eigene.sitzungen;
     const kontext = await spielerKontext().catch(() => null);
     const soloEpic = !!eintrag && eintrag.players.length === 1;
@@ -308,6 +317,8 @@ export async function GET(request: Request) {
       ok: true, id, name: mitglieder.find((m) => m.ich)?.name || name,
       dabei: !!eintrag || ((clutch as unknown as { spiele?: Record<string, number> } | null)?.spiele?.[id] ?? 0) > 0 || !!eigene?.spieler?.[id],
       ausserhalbListe: !eintrag,
+      // Frischer Leaderboard-Schnappschuss (unter 20 Min) = der Cup laeuft gerade / ist eben vorbei. Dann ist "nicht gefunden" nicht dasselbe wie "nicht dabei" (Betreiber, 25.11.2026: "ich spiele den Cup, trotzdem steht nicht dabei").
+      frischerStand: !laeuftNoch(fenster),
       rank: eintrag?.rank ?? null, gesamt,
       // Epics Perzentil (Osirion zeigt dasselbe: Rang 4200 = Top 2,3 %); Rang durch die 10.000 Plaetze der Liste ergab 42 %.
       top: eintrag && typeof eintrag.percentile === 'number' && eintrag.percentile > 0 ? +(eintrag.percentile * 100).toFixed(1)

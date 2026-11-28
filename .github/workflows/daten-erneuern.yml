@@ -50,7 +50,7 @@ jobs:
     # Zwischenspeicher am Ende blieb jedes Mal ungesichert. Die Frist ist
     # jetzt weit genug; ueberlappen koennen sich Laeufe wegen der
     # Gruppe unten ohnehin nicht.
-    # 16.11.2026: 100 statt 170. Ein Lauf braucht jetzt um 45 Minuten (Vorrechnen 23, Hochladen im Hintergrund); nur ein kalter Lauf
+    # 16.11.2026: 100 statt 170. Ein Lauf braucht jetzt um 45 Minuten (Vorrechnen 20, Hochladen im Hintergrund); nur ein kalter Lauf
     # ohne Zwischenspeicher ("Stand vom Release holen", bis 40 Minuten) braucht mehr.
     timeout-minutes: 100
 
@@ -148,7 +148,23 @@ jobs:
             EBENEN=$((EBENEN + 1))
           done
           echo "Zusammengefuehrt: $EBENEN Ebenen"
-          test -f data/szene-stats/index.json && echo "szene-stats/index.json da" || echo "szene-stats/index.json fehlt"
+
+      # Einmalig (17.11.2026): alles aus der gesperrten Quelle und alles daraus Gerechnete aus dem Datenordner des Zwischenspeichers - die Akten, die
+      # Antworten der Statistik und die LAN-Zuordnung rechnet dieser Lauf aus eigenen Daten neu (scripts/fremdquellen-sperre.mjs, fremdquelle-loeschen.mjs).
+      - name: Gesperrte Quelle aus dem Datenordner
+        run: |
+          if [ ! -f data/.fremdquelle-weg-1711 ]; then
+            rm -rf data/szene-stats data/szene-quelle data/akten data/_akten-vorstufe
+            find data -maxdepth 1 -name 'eu*-tierlist.json' -delete 2>/dev/null || true
+            rm -f data/fotos-eingang.json data/fehlende-bilder.txt data/bekannte-ohne-foto.txt data/lan-konten.json
+            if [ -d data/antworten ]; then
+              find data/antworten -maxdepth 1 \( -name 'szene_*' -o -name 'center_*' -o -name 'laender_*' -o -name 'tierlist_trios_auto*' \) -delete
+            fi
+            mkdir -p data && touch data/.fremdquelle-weg-1711
+            echo "Datenordner gesaeubert"
+          else
+            echo "schon gesaeubert"
+          fi
 
       - name: Stand vom Release holen
         # Nur wenn der Zwischenspeicher nichts hergab. GitHub wirft ihn nach
@@ -163,7 +179,7 @@ jobs:
         timeout-minutes: 40
         run: |
           node scripts/ablage-github-holen.mjs --ordner epic-spieltage --ordner platzierungen \
-            --ordner szene-stats --ordner szene-quelle --ordner power-rankings \
+            --ordner power-rankings \
             --ordner tournament-leaderboards --ordner akten --ordner antworten --ordner replays --ordner replays/S42 --ordner replays/S43 --ordner replays/S44 --ordner clutch \
             --ordner replays-schlank/S42 --ordner replays-schlank/S43 --ordner replays-schlank/S44 \
             2>&1 | tail -12
@@ -322,10 +338,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/ablage-github.mjs --nur platzierungen --hoechstens 80 --minuten 6 2>&1 | tr '\r' '\n' | awk 'NR % 25 == 1 || !/^ *[0-9]+\/[0-9]+ /' | tail -8
 
-      - name: Werte der Szene holen
-        continue-on-error: true
-        run: node scripts/szene-stats-holen.mjs
-
       # Einmal am Tag die aktuellen Epic-Namen aller Pros (Betreiber, 29.10.2026: "jeden Tag einmal Username updaten") - fuer die Spielersuche.
       # Hochgeladen wird epic-namen.json mit dem Zwischenstand ans Release.
       # Die Anmelde-Rueckwege pruefen (Betreiber, 29.10.2026: "die Callbacks immer wieder testen") - bei Fehlern nach #admin-alarm.
@@ -338,13 +350,6 @@ jobs:
         continue-on-error: true
         timeout-minutes: 6
         run: node scripts/pro-namen-erneuern.mjs 2>&1 | tail -3
-
-      - name: Werte der Szene ans Release
-        continue-on-error: true
-        timeout-minutes: 8
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/ablage-github.mjs --nur szene-stats --nur szene-quelle --hoechstens 60 --minuten 6 2>&1 | tr '\r' '\n' | awk 'NR % 25 == 1 || !/^ *[0-9]+\/[0-9]+ /' | tail -8
 
       # Die Server-Replays der Finals und LANs voll auszulesen (Zonen, Kill-Feed
       # mit Ort, Spieler) macht seit dem 14.10.2026 ein eigener Ablauf alle
@@ -376,6 +381,13 @@ jobs:
         continue-on-error: true
         timeout-minutes: 6
         run: node scripts/power-rankings-holen.mjs 2>&1 | tail -8
+
+      # Die Flagge, die jeder Spieler in Fortnite gewaehlt hat (Epics playerFlagTokens), aus der Weltrangliste und den Bestenlisten der juengsten
+      # Spieltage - power-rankings/spiel-flaggen.json, Quelle "spiel" fuer Posts, Profile und Statistik (16.11.2026). Geht mit der Weltrangliste ans Release.
+      - name: Spiel-Flaggen sammeln
+        continue-on-error: true
+        timeout-minutes: 7
+        run: node scripts/spiel-flaggen.mjs --minuten 4 2>&1 | tail -15
 
       # Die Weltrangliste sofort ans Release: die Seite zeigte am 19.10.2026 den Stand vom 11.10. ("seit neun Tagen nicht aktualisiert"), weil sie erst am Ende des Laufs
       # hochkam. Eine einzige Datei - dieser Schritt dauert Sekunden.
@@ -552,7 +564,6 @@ jobs:
           # Den leeren Ordner des Baus also erst weg.
           if [ -d data ]; then mv data /tmp/bau-daten-leer; fi
           mv /tmp/daten-beiseite data
-          test -d data/szene-stats || echo "::warning::data/szene-stats fehlt nach dem Bau"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           tail -n 40 /tmp/bau.log
           exit $CODE
@@ -601,11 +612,11 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=7168
         run: |
           set +e
-          # Bis hierhin darf gerechnet werden (16.11.2026: 23 statt 100 Minuten). Der Schritt fuellte seine 100 Minuten in jedem Lauf -
+          # Bis hierhin darf gerechnet werden (16.11.2026: 20 statt 100 Minuten; gemessen 45 und 49 Minuten je Lauf mit 23). Der Schritt fuellte seine 100 Minuten in jedem Lauf -
           # Teil 1 dreimal je 40 Minuten an der Startansicht von S42, die Akten mit dem Rest -, und ein Lauf dauerte 133 Minuten statt
           # einer Stunde; die Laeufe stauten sich. Seit die schlanken Replays und die Saison-Sammlung nicht mehr jede Stunde voll gelesen
           # werden, reicht die Zeit fuer die Listen; die Akten bekommen den Rest, mindestens vier Minuten, und drehen sich ueber die Laeufe.
-          ENDE=$(( $(date +%s) + 23 * 60 ))
+          ENDE=$(( $(date +%s) + 20 * 60 ))
           # Auslagerungsdatei: faengt Spitzen ab, statt dass der Laufrechner
           # bei vollem Speicher stehen bleibt. Auf /mnt liegt die grosse,
           # fluechtige Platte des Laufrechners.
@@ -679,7 +690,8 @@ jobs:
             if [ "$LEBT" = nein ]; then echo "::warning::Server in $NAME abgestuerzt oder Frist erreicht:"; tail -n 8 /tmp/server.log; fi
           }
           # Teil 1 zuerst (Startansichten, Jahre), dann 2 bis 8 nach der Stunde gedreht: reicht die Zeit einmal nicht, trifft es jede Stunde
-          # einen anderen Teil. Fuer jeden spaeteren Teil bleibt eine halbe Minute, fuer die Akten vier. Ein zweiter Versuch nur, wenn der
+          # einen anderen Teil. Fuer jeden spaeteren Teil bleibt eine Minute (der Server braucht zum Warmwerden 30 bis 60 s), fuer die Akten
+          # vier; ein Teil hoechstens zehn Minuten (Lauf 43899822030: Teil 1 hing 15 Minuten am ersten Aufbau der S42-Auszuege). Ein zweiter Versuch nur, wenn der
           # Server abstuerzte - nicht nach abgelaufener Frist; er faengt nicht von vorn an, was gerechnet ist, liegt in der Ablage
           # (16.11.2026 gemessen: Teile 3 bis 8 je unter einer Minute, Teil 2 um vier, Teil 1 um zehn).
           DREH=$(( 10#$(date -u +%H) % 7 ))
@@ -688,7 +700,7 @@ jobs:
           for TEIL in $REIHE; do
             N=$((N + 1))
             for VERSUCH in 1 2; do
-              FRIST=$(( $(rest) - 240 - 30 * (8 - N) )); [ $FRIST -gt 900 ] && FRIST=900
+              FRIST=$(( $(rest) - 240 - 60 * (8 - N) )); [ $FRIST -gt 600 ] && FRIST=600
               [ $FRIST -lt 45 ] && { echo "::warning::Keine Zeit mehr fuer Teil $TEIL"; break; }
               portion "teil $TEIL" $FRIST --teil=$TEIL/8
               [ "$LEBT" = ja ] && break
@@ -743,7 +755,7 @@ jobs:
         timeout-minutes: 8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/ablage-github.mjs --nur akten --minuten 5 2>&1 | tr '\r' '\n' | awk 'NR % 25 == 1 || !/^ *[0-9]+\/[0-9]+ /' | tail -8
+        run: node scripts/ablage-github.mjs --nur akten --minuten 4 2>&1 | tr '\r' '\n' | awk 'NR % 25 == 1 || !/^ *[0-9]+\/[0-9]+ /' | tail -8
 
       - name: Ergebnis nach Supabase
         # "--neuer-als 120" nimmt nur, was dieser Lauf geschrieben hat. Die

@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { fertigeAntwort } from '@/lib/antwortSpeicher';
+import { eigeneSpielerliste } from '@/lib/eigeneSpielerliste';
 import fs from '@/lib/ablageFs';
 import path from 'path';
 import { gesamtSummen, heimatRegionen } from '@/lib/szeneStats';
 import { liesJson } from '@/lib/ablage';
 import { DATEN_ORT } from '@/lib/datenOrt';
 import { namensSchluessel } from '@/lib/homoglyph';
-import { spielerbildKlein } from '@/lib/spielerbildKlein';
+import { spielerbildKlein, spielerbilderFrei } from '@/lib/spielerbildKlein';
+import { antwortMitAktuellenFotos } from '@/lib/aktuelleFotos';
 
 // Alles, was das Player Center ueber einen Spieler wissen muss - an einer
 // Stelle.
@@ -41,7 +43,6 @@ export const maxDuration = 60;
 
 const PROFILE = path.join(DATEN_ORT, 'spieler-profile.json');
 const BILDER = path.join(DATEN_ORT, 'spielerbilder.json');
-const SZENE = path.join(DATEN_ORT, 'szene-quelle', 'spielerliste.json');
 
 interface Profil {
   id?: string; name: string; namen?: string[];
@@ -93,8 +94,8 @@ async function liesProfile(): Promise<{
 async function liesFotos(): Promise<Map<string, string>> {
   const karte = new Map<string, string>();
   try {
-    const roh = JSON.parse(await fs.readFile(BILDER, 'utf8')) as
-      Array<{ datei: string; epicId: string; echtesFoto?: boolean }>;
+    const roh = spielerbilderFrei(JSON.parse(await fs.readFile(BILDER, 'utf8')) as
+      Array<{ datei: string; epicId: string; echtesFoto?: boolean }>);
     for (const e of roh) {
       if (e.epicId && e.echtesFoto && e.datei) {
         karte.set(e.epicId, spielerbildKlein(e.datei));
@@ -104,18 +105,12 @@ async function liesFotos(): Promise<Map<string, string>> {
   return karte;
 }
 
-/** Die Herkunftslaender der Szene-Quelle, nach Konto. */
+/** Die Herkunftslaender aus unseren eigenen Quellen (Profil, Fortnite-Flagge, Noble - lib/eigeneSpielerliste), nach Konto. */
 async function liesLaender(): Promise<Map<string, string>> {
   const karte = new Map<string, string>();
   try {
-    const roh = JSON.parse(await fs.readFile(SZENE, 'utf8')) as
-      Array<{ ID?: string; COUNTRY?: string }>;
-    for (const p of roh) {
-      const id = (p.ID ?? '').trim();
-      const land = (p.COUNTRY ?? '').trim().toUpperCase();
-      if (id && /^[A-Z]{2}$/.test(land)) karte.set(id, land);
-    }
-  } catch { /* keine Kopie da */ }
+    for (const [id, e] of await eigeneSpielerliste()) if (/^[A-Z]{2}$/.test(e.land)) karte.set(id, e.land);
+  } catch { /* ohne eigene Liste */ }
   return karte;
 }
 
@@ -127,7 +122,7 @@ async function liesLaender(): Promise<Map<string, string>> {
  * fertig in der Ablage - siehe lib/antwortSpeicher.ts. Vorgerechnet wird es
  * von der stuendlichen GitHub-Aktion, dort wo die Dateien ohnehin liegen.
  */
-export async function GET(request: Request) {
+async function holeGET(request: Request) {
   const url = new URL(request.url);
   const schluessel = 'center|' + ([...url.searchParams.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
@@ -157,7 +152,7 @@ async function berechne(request: Request) {
     liesJson<Array<{ epicId: string; name: string; region: string; cups: number; matches: number; konstanz: number }>>('spieler-kreis/_index.json', []).catch(() => []),
   ]);
 
-  // Der Spieler-Kreis (scripts/spieler-kreis.mjs): konstant gute Spieler, die nicht im Archiv der Szene stehen. Der Schluessel bleibt die Konto-Id.
+  // Der Spieler-Kreis (scripts/spieler-kreis.mjs): konstant gute Spieler, die nicht in der Statistik stehen. Der Schluessel bleibt die Konto-Id.
   const imArchiv = new Set(alle.map((s) => s.epicId));
   const ausKreis = kreis.filter((k) => k.name && !imArchiv.has(k.epicId) && k.matches >= mindestens).map((k) => {
     const pr = profile.nachId.get(k.epicId);
@@ -222,4 +217,9 @@ async function berechne(request: Request) {
     ohneFlagge: spieler.filter((s) => !s.land).length,
     ohneKonto: spieler.filter((s) => !s.x).length,
   });
+}
+
+/** Jede Antwort mit den Spielerfotos von jetzt, nicht von der Rechnung (lib/aktuelleFotos). */
+export async function GET(request: Request) {
+  return antwortMitAktuellenFotos(await holeGET(request));
 }
