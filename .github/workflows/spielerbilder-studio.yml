@@ -11,6 +11,10 @@ on:
         description: 'anwenden | probe'
         required: false
         default: 'anwenden'
+      nur:
+        description: 'nur diese Namen, mit Komma (leer = alle)'
+        required: false
+        default: ''
   push:
     branches: [main]
     paths: ['tools/studio-fotos/liste.json']
@@ -39,6 +43,7 @@ jobs:
           printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
           ARGS=""
           [ "${{ inputs.modus }}" = "probe" ] && ARGS="--probe"
+          [ -n "${{ inputs.nur }}" ] && ARGS="$ARGS --nur ${{ inputs.nur }}"
           set +e
           node scripts/spielerbilder-studio.mjs $ARGS
           rc=$?

@@ -12,7 +12,7 @@
 // Geschrieben wird ueber lib/ablage (speicher.schreib, aendereJson) - dieselben Wege wie das Hochladen im Admin.
 // Freigestellt wurde vorher mit rembg (isnet-general-use), der Ausschnitt ist der des Originals.
 //
-// Aufruf:  node scripts/spielerbilder-studio.mjs [--probe]      --probe zeigt nur, was geschaehe
+// Aufruf:  node scripts/spielerbilder-studio.mjs [--probe] [--nur sky,twi]      --probe zeigt nur, was geschaehe
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,15 +28,18 @@ const jiti = createJiti(import.meta.url, { alias: { '@': PROJEKT }, interopDefau
 const { speicher, aendereJson, liesJson } = await jiti.import(path.join(PROJEKT, 'lib/ablage.ts'));
 
 const PROBE = process.argv.includes('--probe');
+// --nur sky,twi: nur diese Namen (z. B. ein nachgebessertes Foto), sonst alle.
+const NUR = new Set(String(process.argv[process.argv.indexOf('--nur') + 1] ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => process.argv.includes('--nur') && x));
 const ORDNER = path.join(PROJEKT, 'tools/studio-fotos');
 const liste = JSON.parse(fs.readFileSync(path.join(ORDNER, 'liste.json'), 'utf8'));
-const kurz = (n) => String(n).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'spieler';
+const kurz = (n) => String(n).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'spieler';
 
 const vorher = await liesJson('spielerbilder.json', []);
 console.log(`spielerbilder.json: ${vorher.length} Eintraege, ${liste.length} Studiofotos`);
 
 const neu = [];
 for (const e of liste) {
+  if (NUR.size && !NUR.has(e.name.toLowerCase())) continue;
   if (!/^[0-9a-f]{32}$/.test(e.epicId)) { console.log(`  uebersprungen ${e.name}: keine Konto-Id`); continue; }
   const bild = fs.readFileSync(path.join(ORDNER, e.datei));
   const datei = `${kurz(e.name)}-${e.epicId.slice(0, 8)}-${Date.now().toString(36)}.webp`;
