@@ -41,6 +41,8 @@ const neu = [];
 for (const e of liste) {
   if (NUR.size && !NUR.has(e.name.toLowerCase())) continue;
   if (!/^[0-9a-f]{32}$/.test(e.epicId)) { console.log(`  uebersprungen ${e.name}: keine Konto-Id`); continue; }
+  // "zurueck": true - das Studiofoto wieder abnehmen, das alte Foto (postDatei) wird wieder Profilbild (Betreiber 28.11.2026: zu unscharf).
+  if (e.zurueck) { console.log(`  ${e.name.padEnd(12)} ${e.epicId.slice(0, 8)}  zurueck zum alten Foto`); neu.push({ ...e }); continue; }
   const bild = fs.readFileSync(path.join(ORDNER, e.datei));
   const datei = `${kurz(e.name)}-${e.epicId.slice(0, 8)}-${Date.now().toString(36)}.webp`;
   const alt = vorher.find((b) => b.epicId === e.epicId);
@@ -55,6 +57,10 @@ if (PROBE) { console.log('--probe: nichts geschrieben'); process.exit(0); }
 await aendereJson('spielerbilder.json', [], (bilder) => {
   for (const e of neu) {
     const da = bilder.find((b) => b.epicId === e.epicId);
+    if (e.zurueck) {
+      if (da?.studio && da.postDatei) { da.datei = da.postDatei; delete da.postDatei; delete da.studio; }
+      continue;
+    }
     const studio = { org: e.org, quelle: e.quelle, seit: new Date().toISOString().slice(0, 10) };
     if (da) {
       if (!da.postDatei && da.datei && !da.studio) da.postDatei = da.datei;

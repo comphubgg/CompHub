@@ -186,20 +186,20 @@
   "epicId": "dca13c0626af4af7aadf39c3ba44914b",
   "org": "T1",
   "quelle": "vom Betreiber geschickt",
-  "datei": "demus.webp"
+  "zurueck": true
  },
  {
   "name": "darm",
   "epicId": "68c17d1eea3c42ad98d72b48675242ea",
   "org": "T1",
   "quelle": "vom Betreiber geschickt",
-  "datei": "darm.webp"
+  "zurueck": true
  },
  {
   "name": "vico",
   "epicId": "02c93e4588f241baa6cb5040632326b4",
   "org": "BIG",
   "quelle": "vom Betreiber geschickt",
-  "datei": "vico.webp"
+  "zurueck": true
  }
 ]
