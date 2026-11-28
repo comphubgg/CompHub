@@ -22,6 +22,7 @@ import { GET as katalogAbruf } from '@/app/api/cup-catalog/route';
 import { detail, jungeTurniere, formenAus, namenRepariert, type RohDetail } from '@/lib/nobleKarte';
 import { spielerbildKlein } from '@/lib/spielerbildKlein';
 import { kernname } from '@/lib/homoglyph';
+import { postFotoDatei } from '@/lib/postFoto';
 import { istVitalRegion, vitalFormen, vitalFuer, vitalKarte, vitalTurniere, vitalNachStufe } from '@/lib/vitalScrims';
 
 /** Das Turnier bei Noble: "FNCS Solos" der laufenden Saison. */
@@ -122,7 +123,7 @@ export interface SolosDaten {
 }
 
 interface Profil { anzeige?: string; name?: string; land?: string }
-interface Bildeintrag { datei: string; epicId: string; echtesFoto?: boolean }
+interface Bildeintrag { datei: string; epicId: string; echtesFoto?: boolean; postDatei?: string }
 
 function artVon(name: string): FensterArt {
   // Die Last-Chance-Runden fuehren ins Finale, sind aber nicht das Finale.
@@ -189,14 +190,21 @@ async function szeneAngaben(): Promise<{ land: Map<string, string>; name: Map<st
 }
 
 /** Wie ein Spieler aus Noble zu unserem Anzeigenamen, Land und Foto kommt (Profile und Spielerbilder des Werkzeugs). */
-export async function spielerKontext(): Promise<SpielerVon> {
+/*
+ * Fuer Posts ({ post: true }): das alte Foto (postDatei, z. B. von der LAN) statt des Studio-Profilbilds - ausser { fotograf: true }
+ * (Betreiber, 28.11.2026, lib/postFoto). Ohne Angabe wie bisher das Profilbild der Seite.
+ */
+export async function spielerKontext(opt: { post?: boolean; fotograf?: boolean } = {}): Promise<SpielerVon> {
   const [profile, bilder, szene] = await Promise.all([
     liesJson<Record<string, Profil>>('spieler-profile.json', {}),
     liesJson<Bildeintrag[]>('spielerbilder.json', []),
     szeneAngaben(),
   ]);
   const bildZu = new Map<string, string>();
-  for (const b of bilder) if (b.epicId && b.echtesFoto) bildZu.set(b.epicId, spielerbildKlein(b.datei));
+  for (const b of bilder) {
+    const datei = opt.post ? postFotoDatei(b, opt.fotograf) : b.datei;
+    if (b.epicId && b.echtesFoto && datei) bildZu.set(b.epicId, spielerbildKlein(datei));
+  }
   return (id, roh, land) => {
     const pr = profile[id];
     const name = namenRepariert(roh);

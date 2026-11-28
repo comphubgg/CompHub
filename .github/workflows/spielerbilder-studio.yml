@@ -1,0 +1,46 @@
+# Studiofotos der Orgs als Profilbilder eintragen (scripts/spielerbilder-studio.mjs, Betreiber 28.11.2026).
+# Die freigestellten Fotos liegen in tools/studio-fotos (liste.json nennt Konto, Org, Quelle). Das bisherige Profilbild wird dabei zum
+# Post-Foto (postDatei) - Posts nehmen weiter die alten LAN-Fotos, ausser im Werkzeug ist "Fotografenbilder" gewaehlt (lib/postFoto).
+# Laeuft von Hand und, sobald liste.json auf main geaendert wird, von selbst.
+name: Studiofotos eintragen
+
+on:
+  workflow_dispatch:
+    inputs:
+      modus:
+        description: 'anwenden | probe'
+        required: false
+        default: 'anwenden'
+  push:
+    branches: [main]
+    paths: ['tools/studio-fotos/liste.json']
+
+concurrency:
+  group: spielerbilder-studio
+  cancel-in-progress: false
+
+jobs:
+  eintragen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund 2>&1 | tail -2
+      - name: Eintragen
+        env:
+          # Das Archiv (comphub-daten) mit dem Schluessel aus ENV_LOCAL, wie socials-finden.yml (lib/ablageGitDaten).
+          COMPHUB_ABLAGE: github
+        run: |
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          ARGS=""
+          [ "${{ inputs.modus }}" = "probe" ] && ARGS="--probe"
+          set +e
+          node scripts/spielerbilder-studio.mjs $ARGS
+          rc=$?
+          rm -f .env.local
+          exit $rc

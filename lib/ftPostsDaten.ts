@@ -6,6 +6,7 @@ import { istZeroBuild } from '@/lib/zeroBuild';
 import { GET as bestenlisteAbruf } from '@/app/api/cup-leaderboard/route';
 import { JE_SPALTEN, jeLesen } from '@/lib/jeSpiel.mjs';
 import { ftKonten, ftPosts, ftStandings, type FtBildSpieler, type FtClutch, type FtErgebnis, type FtJeZeile, type FtKandidat, type FtPost, type FtTeam } from '@/lib/ftPosts';
+import { postFotoDatei } from '@/lib/postFoto';
 
 /*
  * Die Daten fuer die Fortnite-Tracker-Posts (lib/ftPosts.ts) aus der Ablage der Seite - dieselben Dateien, die scripts/ft-posts.mjs vom Release holt:
@@ -111,10 +112,11 @@ async function mitBildern(posts: FtPost[], schluessel: Record<string, string | u
 export async function ftBilderFuer(kandidaten: FtKandidat[]): Promise<FtBildSpieler[]> {
   const [namen, bildListe] = await Promise.all([
     liesJson<Record<string, { schluessel?: string }>>('spieler-namen.json', {}).catch(() => ({})),
-    liesJson<Array<{ epicId?: string; datei?: string; echtesFoto?: boolean }>>('spielerbilder.json', []).catch(() => []),
+    liesJson<Array<{ epicId?: string; datei?: string; postDatei?: string; echtesFoto?: boolean }>>('spielerbilder.json', []).catch(() => []),
   ]);
   const nachKonto = new Map<string, string>();
-  for (const b of Array.isArray(bildListe) ? bildListe : []) if (b?.epicId && b.datei && b.echtesFoto) nachKonto.set(String(b.epicId).toLowerCase(), String(b.datei));
+  // Posts: das alte Foto (postDatei), nicht das Studio-Profilbild (lib/postFoto, 28.11.2026).
+  for (const b of Array.isArray(bildListe) ? bildListe : []) if (b?.epicId && b.datei && b.echtesFoto) nachKonto.set(String(b.epicId).toLowerCase(), String(postFotoDatei(b)));
   const schluessel = Object.fromEntries(Object.entries(namen).map(([id, n]) => [id.toLowerCase(), n?.schluessel]));
   const [p] = await mitBildern([{ art: 'standings', titel: '', text: '', kandidaten }], schluessel, nachKonto);
   return p.bild;
@@ -148,12 +150,13 @@ export async function ftPostsFuer(eventId: string, windowId: string, titel: stri
     liesJson<Record<string, { haupt?: string; schluessel?: string }>>('spieler-namen.json', {}).catch(() => ({})),
     liesJson<Array<{ ID?: string; COUNTRY?: string }>>('szene-quelle/spielerliste.json', []).catch(() => []),
     liesJson<{ streamers?: Record<string, Array<{ twitch?: string; twitter?: string }>> } | null>('streamers.json', null).catch(() => null),
-    liesJson<Array<{ epicId?: string; datei?: string; echtesFoto?: boolean }>>('spielerbilder.json', []).catch(() => []),
+    liesJson<Array<{ epicId?: string; datei?: string; postDatei?: string; echtesFoto?: boolean }>>('spielerbilder.json', []).catch(() => []),
   ]);
   const konten = ftKonten(profile, liste, streamer, namen);
   // Konto-Id -> Foto aus dem gepflegten Verzeichnis, nur echte Fotos (lib/epicCups, bilderNachKonto).
   const nachKonto = new Map<string, string>();
-  for (const b of Array.isArray(bildListe) ? bildListe : []) if (b?.epicId && b.datei && b.echtesFoto) nachKonto.set(String(b.epicId).toLowerCase(), String(b.datei));
+  // Posts: das alte Foto (postDatei), nicht das Studio-Profilbild (lib/postFoto, 28.11.2026).
+  for (const b of Array.isArray(bildListe) ? bildListe : []) if (b?.epicId && b.datei && b.echtesFoto) nachKonto.set(String(b.epicId).toLowerCase(), String(postFotoDatei(b)));
   const schluessel = Object.fromEntries(Object.entries(namen).map(([id, n]) => [id.toLowerCase(), n?.schluessel]));
   // Wer weder gepflegten Namen noch Profil hat, steht mit dem Namen aus der Bestenliste da (vor dem aus dem Replay).
   const lbNamen = (n: Record<string, string>) => { for (const [id, x] of Object.entries(n)) if (!konten.namen[id]) konten.namen[id] = x; };

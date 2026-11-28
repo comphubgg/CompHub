@@ -13,6 +13,7 @@ import { jahrVonSaison } from '@/lib/saisonJahre';
 import { liesVerdienstArchiv } from '@/lib/verdienstArchiv';
 import { cupNameAusKennung } from '@/lib/rundenName';
 import { spielerKontext } from '@/lib/globalsSolos';
+import { postFotoDatei, fotografGewaehlt, postFotoAdresse } from '@/lib/postFoto';
 import { liesJson } from '@/lib/ablage';
 import { tagZweiPrognose } from '@/lib/tiktokPrognose';
 
@@ -452,7 +453,7 @@ async function kontoZu(q: string): Promise<string | null> {
   return treffer.length === 1 ? treffer[0][0] : null;
 }
 
-async function zeitstrahlDaten(id: string, ursprung: string): Promise<Zeitstrahl> {
+async function zeitstrahlDaten(id: string, ursprung: string, fotograf = false): Promise<Zeitstrahl> {
   const bis = new Date().getUTCFullYear();
   const jahre: Zeitstrahl['jahre'] = [];
   for (let jahr = ERSTES_JAHR; jahr <= bis; jahr += 1) {
@@ -484,11 +485,11 @@ async function zeitstrahlDaten(id: string, ursprung: string): Promise<Zeitstrahl
       dazu(z.windowId, { titel: lesbar, datum: z.datum ?? null, betrag: z.verdienst });
     }
   } catch { /* ohne Profil bleiben Akte und LANs */ }
-  const kontext = await spielerKontext();
+  const kontext = await spielerKontext({ post: true, fotograf });
   const profil = kontext(id, '');
-  // Ein Foto in voller Groesse statt des kleinen Vorschaubilds.
-  const bilder = await liesJson<Array<{ epicId?: string; datei?: string; echtesFoto?: boolean }>>('spielerbilder.json', []);
-  const datei = bilder.find((x) => x.epicId === id && x.echtesFoto)?.datei;
+  // Ein Foto in voller Groesse statt des kleinen Vorschaubilds - fuer Posts das alte Foto, mit "Fotografenbilder" das Studiofoto (lib/postFoto).
+  const bilder = await liesJson<Array<{ epicId?: string; datei?: string; postDatei?: string; echtesFoto?: boolean }>>('spielerbilder.json', []);
+  const datei = postFotoDatei(bilder.find((x) => x.epicId === id && x.echtesFoto), fotograf);
   return {
     name: profil.anzeige || profil.name || id.slice(0, 8), land: profil.land, bild: datei ? spielerbildGross(datei) : profil.bild,
     jahre, gesamt: jahre.reduce((a, j) => a + j.betrag, 0),
@@ -589,7 +590,7 @@ export async function GET(request: Request) {
     const b: Bilder = { foto: new Map(), flagge: new Map(), logo };
     const lade = async (spieler: PlakatSpieler[]) => {
       await Promise.all(spieler.flatMap((s) => [
-        (async () => { const k = s.id + '|' + (s.bild ?? ''); if (!b.foto.has(k)) b.foto.set(k, await bildDaten(s.bild, ursprung, 720)); })(),
+        (async () => { const k = s.id + '|' + (s.bild ?? ''); if (!b.foto.has(k)) b.foto.set(k, await bildDaten(await postFotoAdresse(s.bild, fotografGewaehlt(p)), ursprung, 720)); })(),
         (async () => { const l = (s.land ?? '').toLowerCase(); if (l && !b.flagge.has(l)) b.flagge.set(l, await bildDaten(`/flags/${l}.png`, ursprung, 120)); })(),
       ]));
     };
@@ -599,7 +600,7 @@ export async function GET(request: Request) {
     if (art === 'earnings') {
       const id = await kontoZu((p.get('id') ?? p.get('q') ?? '').trim());
       if (!id) return Response.json({ ok: false, fehler: 'Diesen Spieler finde ich nicht - Namen wie im Profil eingeben.' }, { status: 200 });
-      const d = await zeitstrahlDaten(id, ursprung);
+      const d = await zeitstrahlDaten(id, ursprung, fotografGewaehlt(p));
       if (!d.gesamt) return Response.json({ ok: false, fehler: 'Zu diesem Spieler ist kein Preisgeld bekannt.' }, { status: 200 });
       const bestes = d.jahre.reduce((a, j) => (j.betrag > a.betrag ? j : a), d.jahre[0]);
       text = `${d.name}: $${zahl(d.gesamt)} in prize money since ${d.jahre.find((j) => j.betrag > 0)?.jahr ?? ERSTES_JAHR} - best year ${bestes.jahr} with $${zahl(bestes.betrag)}.`;
@@ -615,7 +616,7 @@ export async function GET(request: Request) {
         rang: z.rang, name: z.namen.join(' & '), wert: z.wertText ?? String(z.punkte), einheit: 'PROJECTED', beschreibung: (z.beschreibung ?? '').replace(' pts/game form', '/game'),
         land: z.laender[0] || null, bild: (z.fotos[0] ?? null) as string | null,
       }));
-      await Promise.all(zeilen.map(async (z) => { b.foto.set(`top|${z.rang}`, await bildDaten(z.bild, ursprung, 400)); const l = (z.land ?? '').toLowerCase(); if (l && !b.flagge.has(l)) b.flagge.set(l, await bildDaten(`/flags/${l}.png`, ursprung, 120)); }));
+      await Promise.all(zeilen.map(async (z) => { b.foto.set(`top|${z.rang}`, await bildDaten(await postFotoAdresse(z.bild, fotografGewaehlt(p)), ursprung, 400)); const l = (z.land ?? '').toLowerCase(); if (l && !b.flagge.has(l)) b.flagge.set(l, await bildDaten(`/flags/${l}.png`, ursprung, 120)); }));
       text = d.text ?? '';
       if (nurText) return Response.json({ ok: true, text });
       bild = top5Plakat({ titel: d.cupName || '', unter: `${d.spieltag ?? ''} · ${d.region ?? ''}`, gross: 'PICKS', zeilen }, b);
@@ -634,7 +635,7 @@ export async function GET(request: Request) {
         rang: z.rang, name: z.namen[0] ?? '', wert: `${z.praefix ?? ''}${z.wertText ?? z.punkte.toLocaleString('en-US')}`, einheit: z.einheit ?? '', beschreibung: z.beschreibung ?? '',
         land: z.laender[0] || null, bild: (z.fotos[0] ?? null) as string | null,
       }));
-      await Promise.all(zeilen.map(async (z) => { b.foto.set(`top|${z.rang}`, await bildDaten(z.bild, ursprung, 400)); const l = (z.land ?? '').toLowerCase(); if (l && !b.flagge.has(l)) b.flagge.set(l, await bildDaten(`/flags/${l}.png`, ursprung, 120)); }));
+      await Promise.all(zeilen.map(async (z) => { b.foto.set(`top|${z.rang}`, await bildDaten(await postFotoAdresse(z.bild, fotografGewaehlt(p)), ursprung, 400)); const l = (z.land ?? '').toLowerCase(); if (l && !b.flagge.has(l)) b.flagge.set(l, await bildDaten(`/flags/${l}.png`, ursprung, 120)); }));
       text = d.text ?? '';
       if (nurText) return Response.json({ ok: true, text });
       bild = top5Plakat({ titel: d.cupName || d.titel || '', unter: d.spieltag || '', zeilen }, b);

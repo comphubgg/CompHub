@@ -48,6 +48,8 @@ export default function PlakatSeite() {
   const [jahr, setJahr] = useState(new Date().getFullYear());
   const [topRegion, setTopRegion] = useState('EU');
   const [chancenTag, setChancenTag] = useState('');
+  // Fotos fuer den Post (Betreiber, 28.11.2026): standardmaessig die alten Fotos von der LAN, auf Wunsch die Studiofotos der Orgs (lib/postFoto).
+  const [fotograf, setFotograf] = useState(false);
 
   const [bildUrl, setBildUrl] = useState('');
   const [bildFehler, setBildFehler] = useState('');
@@ -94,6 +96,7 @@ export default function PlakatSeite() {
   const adresse = useMemo(() => {
     if (art === 'karte') return '';
     const q = new URLSearchParams({ art });
+    if (fotograf) q.set('fotos', 'fotograf');
     if (art === 'top5') {
       q.set('region', topRegion); q.set('liste', liste); q.set('jahr', String(jahr));
       return `/api/plakat?${q.toString()}`;
@@ -124,7 +127,7 @@ export default function PlakatSeite() {
     if (preis) q.set('preis', preis);
     if (art === 'spieler' && spieler.trim()) q.set('q', spieler.trim());
     return `/api/plakat?${q.toString()}`;
-  }, [art, fenster, tage, titel, stufe, region, datum, preis, spieler, anzahl, liste, jahr, topRegion, chancenTag]);
+  }, [art, fenster, tage, titel, stufe, region, datum, preis, spieler, anzahl, liste, jahr, topRegion, chancenTag, fotograf]);
 
   const zeichnen = useCallback(async () => {
     if (!adresse) { setBildUrl(''); setText(''); return; }
@@ -184,6 +187,21 @@ export default function PlakatSeite() {
             </button>
           ))}
         </nav>
+
+        {art !== 'karte' && (
+          <div className="mb-5 flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-slate-400"><T>Fotos</T>:</span>
+            <div className="flex rounded-full border border-zinc-800 bg-zinc-900 p-1">
+              {([[false, 'LAN-Fotos'], [true, 'Fotografenbilder']] as const).map(([w, name]) => (
+                <button key={name} type="button" onClick={() => setFotograf(w)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${fotograf === w ? 'bg-sky-500 text-white' : 'text-slate-400 hover:text-slate-100'}`}>
+                  <T>{name}</T>
+                </button>
+              ))}
+            </div>
+            <span className="text-xs text-slate-500"><T>LAN-Fotos: die alten Fotos vor Ort. Fotografenbilder: die Studiofotos der Orgs, wie auf der Seite.</T></span>
+          </div>
+        )}
 
         {art === 'karte' ? <KartenPlakat /> : (
         <div className="grid gap-6 lg:grid-cols-[22rem_1fr]">
