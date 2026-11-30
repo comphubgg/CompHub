@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { flaggenPfad } from '@/components/TeamFlagge';
 import type { Nominierter } from '@/lib/awards';
 import { StimmHinweis, useStimme } from '../stimmen';
+import TeamZeile from '../TeamZeile';
 
 /*
  * Die Nominierten einer Kategorie als Karten - und die Community-Abstimmung (app/api/awards/stimme).
@@ -102,13 +103,14 @@ export default function Abstimmung({ kategorie, nominierte, abstimmbar, offen, s
                         )}
                         <h3 className="aw-anton truncate text-2xl leading-none sm:text-3xl">{n.name.toUpperCase()}</h3>
                       </div>
-                      {(n.team || n.teamLogo) && (
+                      {(n.team || n.teamLogo || n.teamJetzt?.name) && (
                         <div className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-300">
-                          {n.teamLogo && (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={n.teamLogo} alt="" className="h-4 w-4 rounded-sm object-contain" />
-                          )}
-                          <span className="truncate">{n.team}</span>
+                          {n.team || n.teamJetzt
+                            ? <TeamZeile team={n.team} logo={n.teamLogo} jetzt={n.teamJetzt} />
+                            : n.teamLogo && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={n.teamLogo} alt="" className="h-4 w-4 rounded-sm object-contain" />
+                            )}
                         </div>
                       )}
                     </div>

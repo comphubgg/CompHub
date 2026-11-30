@@ -40,8 +40,8 @@ export interface KaderSpieler {
 
 export interface Kader {
   aktuell: KaderSpieler[];
-  /** Im Jahr gegangen (mit Datum). */
-  abgaenge: Array<{ name: string; bis: string }>;
+  /** Im Jahr gegangen; bis null = gegangen, Tag unbekannt (nur mit Beleg fuer das Jahr, siehe lib/saisonZeitleiste). */
+  abgaenge: Array<{ name: string; bis: string | null }>;
   /** Erster Fortnite-Spieler der Org laut unseren Daten, wenn er im Jahr der Zeitleiste liegt ("JJJJ-MM-TT"). */
   neuInFortnite: string | null;
 }

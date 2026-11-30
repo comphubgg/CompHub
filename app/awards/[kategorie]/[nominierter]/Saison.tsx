@@ -48,7 +48,7 @@ export default function SaisonAbschnitt({ s, org }: { s: Saison; org: boolean })
                 {k.abgaenge.length > 0 && (
                   <p className="mt-2.5 text-xs text-slate-400">
                     <span className="font-semibold text-slate-300">Left in {s.jahr}:</span>{' '}
-                    {k.abgaenge.map((a) => `${a.name} (${monat(a.bis)})`).join(', ')}
+                    {k.abgaenge.map((a) => (a.bis ? `${a.name} (${monat(a.bis)})` : `${a.name} (date unknown)`)).join(', ')}
                   </p>
                 )}
               </div>

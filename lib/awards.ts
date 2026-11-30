@@ -1,6 +1,7 @@
 import { aendereJson, liesJson } from '@/lib/ablage';
 import { awardsOeffentlich } from '@/lib/awardsStart';
 import { tagVon } from '@/lib/awardsZeit';
+import type { TeamJetzt } from '@/lib/aktuellesTeam';
 import { auszaehlen as zaehlenRoh, meineStimmen, siegerVon as siegerRoh } from '@/lib/awardsZaehlung.mjs';
 
 export { meineStimmen };
@@ -51,6 +52,9 @@ export interface Mitglied {
   bild: string | null;
   x: string | null;
   land: string | null;
+  /** Nur zur Anzeige (app/awards/fotos): Team im Jahr der Awards und heutiges Team laut orgs.json - nie gespeichert. */
+  team2026?: string | null;
+  teamJetzt?: TeamJetzt | null;
 }
 
 export interface Socials { twitch: string | null; tiktok: string | null; youtube: string | null; instagram: string | null; kick: string | null }
@@ -87,6 +91,8 @@ export interface Nominierter {
   clips: Clip[];
   mitglieder: Mitglied[];
   socials: Socials;
+  /** Nur zur Anzeige (app/awards/fotos): heutiges Team laut orgs.json, wenn es vom gespeicherten abweicht - nie gespeichert. */
+  teamJetzt?: TeamJetzt | null;
   /** Optionale Meilensteine von Hand - fehlt das Feld, gibt es keine. */
   meilensteine?: HandMeilenstein[];
 }

@@ -226,6 +226,8 @@ export interface ZeitleistenEingabe {
   mitglieder?: Array<{ name: string; epicId: string | null }>;
   /** Kategorie-Kennung - Orgs werden an ihr erkannt. */
   kategorie: string;
+  /** Epic-Id -> gespeichertes Team der Spieler-Nominierten (Beleg, dass ein Ehemaliger ohne "bis" im Jahr noch bei der Org war). */
+  teamsDerSpieler?: Record<string, string>;
   /** Von Hand gepflegte Meilensteine (Awards-Editor). */
   meilensteine?: Meilenstein[] | Array<{ datum: string | null; text: string }>;
 }
@@ -259,7 +261,7 @@ function orgZu(alle: Org[], name: string, id?: string): Org | null {
 }
 
 /** Eine Org: Ergebnisse ihrer Spieler waehrend ihrer Zeit dort, Kader des Jahres. */
-export async function saisonFuerOrg(name: string, id: string | undefined, hand: Meilenstein[] = []): Promise<Saison | null> {
+export async function saisonFuerOrg(name: string, id: string | undefined, hand: Meilenstein[] = [], teamsDerSpieler: Record<string, string> = {}): Promise<Saison | null> {
   const o = orgZu(await orgs(), name, id);
   if (!o) return leer(hand);
   const pros = o.spieler.filter((s) => s.rolle === 'pro');
@@ -280,7 +282,15 @@ export async function saisonFuerOrg(name: string, id: string | undefined, hand: 
   const kader: Kader = {
     aktuell: pros.map((s) => ({ name: s.name, seit: s.seit, neu: tagImJahr(s.seit) }))
       .sort((a, b) => Number(b.neu) - Number(a.neu) || (a.seit ?? '9999').localeCompare(b.seit ?? '9999')),
-    abgaenge: (o.ehemalige ?? []).filter((e) => tagImJahr(e.bis)).map((e) => ({ name: e.name, bis: e.bis as string })).sort((a, b) => a.bis.localeCompare(b.bis)),
+    /*
+     * Gegangen im Jahr: mit "bis" im Jahr. Ein Ehemaliger ohne "bis" (Tag unbekannt) steht nur dabei, wenn belegt ist, dass er im Jahr noch
+     * da war - sein Spieler-Nominierter traegt diese Org als Team 2026 (Peterbot, Team Falcons). Ergebnisse zaehlen fuer solche Spieler nicht
+     * (oben: ohne "bis" kein Zeitraum), weil sich nicht sagen laesst, bis wann.
+     */
+    abgaenge: (o.ehemalige ?? [])
+      .filter((e) => tagImJahr(e.bis) || (!e.bis && !!e.epicId && !!teamsDerSpieler[e.epicId] && orgKennung(teamsDerSpieler[e.epicId]) === orgKennung(o.name)))
+      .map((e) => ({ name: e.name, bis: e.bis ?? null }))
+      .sort((a, b) => (a.bis ?? '9999').localeCompare(b.bis ?? '9999')),
     neuInFortnite: tagImJahr(erster) ? erster : null,
   };
 
@@ -321,7 +331,7 @@ export async function saisonFuerNominierten(n: ZeitleistenEingabe & { id?: strin
       const konten = (n.mitglieder ?? []).filter((m): m is { name: string; epicId: string } => !!m.epicId);
       if (konten.length) return await saisonFuerSpieler(konten, hand);
     }
-    if (n.art === 'person' && ORG_KATEGORIE.test(n.kategorie)) return await saisonFuerOrg(n.name, n.id, hand);
+    if (n.art === 'person' && ORG_KATEGORIE.test(n.kategorie)) return await saisonFuerOrg(n.name, n.id, hand, n.teamsDerSpieler);
   } catch { /* ohne Archiv: nur Handeintraege */ }
   return leer(hand);
 }

@@ -8,6 +8,7 @@ import { awardsFuerAnfrage } from '../../fotos';
 import { Bildflaeche } from '../Abstimmung';
 import DetailStimme from './DetailStimme';
 import Flagge from '../../Flagge';
+import TeamZeile from '../../TeamZeile';
 import { saisonFuerNominierten } from '@/lib/saisonZeitleiste';
 import SaisonAbschnitt, { hatInhalt } from './Saison';
 
@@ -82,7 +83,7 @@ export default async function NominierterSeite({ params }: { params: Promise<{ k
   const login = twitchLogin(n.socials);
   const [twitch, saison] = await Promise.all([
     login ? trackerVon(login).catch(() => null) : null,
-    saisonFuerNominierten({ ...n, kategorie: k.id }).catch(() => null),
+    saisonFuerNominierten({ ...n, kategorie: k.id, teamsDerSpieler: Object.fromEntries(a.kategorien.flatMap((kk) => kk.nominierte).filter((x) => x.art === 'spieler' && x.epicId && x.team).map((x) => [x.epicId as string, x.team as string])) }).catch(() => null),
   ]);
   const clips = alleClips(a, n);
   const auchIn = weitere(a, n, k.id);
@@ -114,6 +115,7 @@ export default async function NominierterSeite({ params }: { params: Promise<{ k
                     {m.land && <Flagge land={m.land} className="h-3.5 w-5 rounded-[2px] object-cover" />}
                     {m.name}
                   </span>
+                  {(m.team2026 || m.teamJetzt?.name) && <span className="mt-0.5 flex text-xs font-semibold text-slate-300"><TeamZeile team={m.team2026} logo={null} jetzt={m.teamJetzt} umbrechen /></span>}
                   {m.x && <a href={`https://x.com/${m.x}`} target="_blank" rel="noopener noreferrer" className="text-xs text-slate-400 hover:text-sky-300">@{m.x}</a>}
                 </li>
               ))}
@@ -127,12 +129,9 @@ export default async function NominierterSeite({ params }: { params: Promise<{ k
             {n.land && <Flagge land={n.land} className="h-7 w-10 shrink-0 rounded-[4px] object-cover sm:h-9 sm:w-[52px]" />}
             <span>{n.name.toUpperCase()}</span>
           </h1>
-          {(n.team || xHandles.length > 0) && (
+          {(n.team || n.teamJetzt?.name || xHandles.length > 0) && (
             <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-semibold text-slate-300">
-              {n.team && <span className="flex items-center gap-1.5">{n.teamLogo && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={n.teamLogo} alt="" className="h-5 w-5 object-contain" />
-              )}{n.team}</span>}
+              <TeamZeile team={n.team} logo={n.teamLogo} jetzt={n.teamJetzt} gross />
               {xHandles.map((x) => <a key={x} href={`https://x.com/${x}`} target="_blank" rel="noopener noreferrer" className="text-sky-300 hover:text-sky-200">@{x} on X</a>)}
             </p>
           )}
