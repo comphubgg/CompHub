@@ -14,7 +14,7 @@ import { overlayAdresse, type OverlayEintrag } from './OverlayGeruest';
  *   1 Was zeigen   - der Cup und welche Plaetze
  *   2 Vorlage      - ein fertiger Look aus mehreren, jede mit ihrer echten Vorschau (ein Klick, kein Regler)
  *   3 Feinschliff  - die Einzelregler, fuer wen sie wollen; ohne sie ist man schon fertig
- *   4 Fertig       - benennen, speichern, die Adresse fuer OBS kopieren - mit den vier Handgriffen in OBS dazu
+ *   4 Fertig       - benennen, speichern, die Adresse fuer OBS kopieren (seit 28.11.2026 als FertigSchritt links unter der Vorschau, nicht mehr im Ablauf)
  *
  * Die Vorschau oben bleibt stehen und folgt jeder Aenderung. Alles, was gespeichert wird, bleibt wie bisher in /api/overlay-config - der Ablauf aendert
  * nur, in welcher Reihenfolge und wie uebersichtlich man dorthin kommt.
@@ -60,7 +60,7 @@ export default function Ablauf({ schritte, start = 0 }: { schritte: AblaufSchrit
         })}
       </ol>
 
-      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+      <section className="rounded-2xl border border-white/[0.07] bg-fl p-5">
         <h2 className="text-lg font-extrabold text-white"><T>{s.titel}</T></h2>
         <p className="mt-1 max-w-2xl text-sm text-white/55"><T>{s.hinweis}</T></p>
         <div className="mt-5">{s.inhalt}</div>

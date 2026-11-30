@@ -264,10 +264,22 @@ export default function StandingsBaukasten({ globals = false }: {
         </p>
       </div>
 
-      <Vorschau src={vorschau || null} hoehe={320}
+      {/* Design 3.0 (28.11.2026): wie Cup timer und Qual line - links die grosse Vorschau mit Speichern und OBS-Adresse (klebt),
+          rechts die Schritte der Einstellung. */}
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] xl:items-start">
+        <div className="space-y-4 xl:sticky xl:top-[7.5rem] xl:max-h-[calc(100dvh-8.5rem)] xl:overflow-y-auto">
+  <Vorschau klebt={false} src={vorschau || null} hoehe={380}
         leer={<T>Erst anlegen — dann steht hier die Vorschau, genau so wie
           sie im Stream aussieht.</T>} />
-
+          <section className="rounded-2xl border border-white/[0.07] bg-fl p-4 sm:p-5">
+            <h2 className="mb-3 text-sm font-semibold text-white">Save and copy the OBS URL</h2>
+            <FertigSchritt typ="standings" id={id} name={name} setName={setName} sichern={sichern}
+              gespeichert={gespeichert} schmutzig={schmutzig} fehler={fehler} neu={neu}
+              liste={liste} waehlen={waehlen} entfernen={(x) => { void entfernen(x); if (x === id) neu(); }}
+              listeTitel={t('Meine Standings')} />
+          </section>
+        </div>
+        <div className="min-w-0">
       <Ablauf schritte={[
         /* ---------------------------------------------------- 1 Was zeigen */
         {
@@ -531,18 +543,9 @@ export default function StandingsBaukasten({ globals = false }: {
           ),
         },
 
-        /* ---------------------------------------------------------- 4 Fertig */
-        {
-          schluessel: 'fertig', titel: 'Fertig',
-          hinweis: 'Gib dem Overlay einen Namen, speichere es und kopiere die Adresse für OBS.',
-          inhalt: (
-            <FertigSchritt typ="standings" id={id} name={name} setName={setName} sichern={sichern}
-              gespeichert={gespeichert} schmutzig={schmutzig} fehler={fehler} neu={neu}
-              liste={liste} waehlen={waehlen} entfernen={(x) => { void entfernen(x); if (x === id) neu(); }}
-              listeTitel={t('Meine Standings')} />
-          ),
-        },
       ]} />
+        </div>
+      </div>
     </>
   );
 

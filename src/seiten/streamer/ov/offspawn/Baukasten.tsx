@@ -271,8 +271,46 @@ export default function OffspawnBaukasten({ globals = false }: {
         </p>
       </div>
 
-      <Vorschau src={vorschau} hoehe={220} />
-
+      {/* Design 3.0 (28.11.2026): wie Cup timer und Qual line - links die grosse Vorschau mit Speichern und OBS-Adresse (klebt),
+          rechts die Schritte der Einstellung. */}
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] xl:items-start">
+        <div className="space-y-4 xl:sticky xl:top-[7.5rem] xl:max-h-[calc(100dvh-8.5rem)] xl:overflow-y-auto">
+  <Vorschau klebt={false} src={vorschau} hoehe={380} />
+          <section className="rounded-2xl border border-white/[0.07] bg-fl p-4 sm:p-5">
+            <h2 className="mb-3 text-sm font-semibold text-white">Save and copy the OBS URL</h2>
+            <FertigSchritt typ="offspawn" id={id} name={name} setName={setName} sichern={() => void sichern()}
+              gespeichert={gespeichert} schmutzig={schmutzig} fehler={fehler} neu={neu}
+              liste={liste} waehlen={waehlen} entfernen={(x) => { void entfernen(x); if (x === id) neu(); }}
+              listeTitel={t('Meine Overlays')}
+              zusatz={(
+                <>
+                  {/*
+                    * Warum es in OBS unscharf aussieht - und was dagegen hilft.
+                    *
+                    * Eine Browserquelle ist dort ein Bild in genau der Groesse, die
+                    * eingetragen ist; wer sie in der Szene groesser zieht,
+                    * vergroessert ein fertiges Bild. Drei Zeilen sagen, wie man das
+                    * vermeidet.
+                    */}
+                  {cfg.massstab === 2 ? (
+                    <p className="text-[11px] leading-relaxed text-akz/80">
+                      <T>Trag die Browser-Quelle in OBS mit der doppelten Breite und
+                      Höhe ein und zieh sie in der Szene auf 50 % — dann wird nichts
+                      hochgerechnet und alles ist scharf.</T>
+                    </p>
+                  ) : (
+                    <p className="text-[11px] leading-relaxed text-white/45">
+                      <T>Unscharf in OBS? Zieh die Quelle in der Szene nie größer,
+                      als sie eingetragen ist. Mit „Schärfe: Doppelt“ wird alles
+                      doppelt so groß gezeichnet — Quelle doppelt so groß eintragen,
+                      in der Szene auf 50 %.</T>
+                    </p>
+                  )}
+                </>
+              )} />
+          </section>
+        </div>
+        <div className="min-w-0">
       <Ablauf schritte={[
         /* ------------------------------------------------ 1 Teams und Stand */
         {
@@ -482,44 +520,9 @@ export default function OffspawnBaukasten({ globals = false }: {
           ),
         },
 
-        /* ---------------------------------------------------------- 4 Fertig */
-        {
-          schluessel: 'fertig', titel: 'Fertig',
-          hinweis: 'Gib dem Overlay einen Namen, speichere es und kopiere die Adresse für OBS. Danach schaltet jeder Klick auf + und − den Stand direkt im Stream.',
-          inhalt: (
-            <FertigSchritt typ="offspawn" id={id} name={name} setName={setName} sichern={() => void sichern()}
-              gespeichert={gespeichert} schmutzig={schmutzig} fehler={fehler} neu={neu}
-              liste={liste} waehlen={waehlen} entfernen={(x) => { void entfernen(x); if (x === id) neu(); }}
-              listeTitel={t('Meine Overlays')}
-              zusatz={(
-                <>
-                  {/*
-                    * Warum es in OBS unscharf aussieht - und was dagegen hilft.
-                    *
-                    * Eine Browserquelle ist dort ein Bild in genau der Groesse, die
-                    * eingetragen ist; wer sie in der Szene groesser zieht,
-                    * vergroessert ein fertiges Bild. Drei Zeilen sagen, wie man das
-                    * vermeidet.
-                    */}
-                  {cfg.massstab === 2 ? (
-                    <p className="text-[11px] leading-relaxed text-akz/80">
-                      <T>Trag die Browser-Quelle in OBS mit der doppelten Breite und
-                      Höhe ein und zieh sie in der Szene auf 50 % — dann wird nichts
-                      hochgerechnet und alles ist scharf.</T>
-                    </p>
-                  ) : (
-                    <p className="text-[11px] leading-relaxed text-white/45">
-                      <T>Unscharf in OBS? Zieh die Quelle in der Szene nie größer,
-                      als sie eingetragen ist. Mit „Schärfe: Doppelt“ wird alles
-                      doppelt so groß gezeichnet — Quelle doppelt so groß eintragen,
-                      in der Szene auf 50 %.</T>
-                    </p>
-                  )}
-                </>
-              )} />
-          ),
-        },
       ]} />
+        </div>
+      </div>
     </>
   );
 
