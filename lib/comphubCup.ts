@@ -5,9 +5,11 @@ import {
   pruefeAnmeldung, auszaehlen, teamsBilden, gruppenBilden, ersteAuswahl, stellung, drinText, nichtDrinText, startText,
   MODI, CUP_NAME, CUP_ZIEL, CUP_X, SEITE,
 } from '@/lib/cupAnmeldung.mjs';
-import { handSetzen, teamVon, auftraegeBauen } from '@/lib/cupLobby.mjs';
-import { spielerSicht, OFFEN } from '@/lib/lobbyAuftraege.mjs';
-import { lobbyStatus, lobbyAuftraege, lobbySchicken, lobbyAbbrechen, type LobbyAuftrag } from '@/lib/lobbyDienst';
+import { handSetzen, teamVon, auftraegeBauen, vorfreundeMeldungen } from '@/lib/cupLobby.mjs';
+import { spielerSicht, OFFEN, vorfreundText } from '@/lib/lobbyAuftraege.mjs';
+import {
+  lobbyStatus, lobbyAuftraege, lobbySchicken, lobbyAbbrechen, lobbyVorfreunde, lobbyVorfreundeMelden, type LobbyAuftrag, type LobbyVorfreund,
+} from '@/lib/lobbyDienst';
 
 /*
  * COMPHUB CUP #1 auf der Seite (/cup) - Ablage und Ablaeufe. Logik und Texte: lib/cupAnmeldung.mjs.
@@ -102,10 +104,21 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
   // Lobby-Auftraege (Lobby-Dienst): fuer den Admin alle, fuer den Spieler den seines Teams.
   const meinTeam = konto && s.modus ? teamVon(s, konto.id) : null;
   const auftragsIds = admin ? Object.values(s.lobby?.auftraege ?? {}) : (meinTeam && s.lobby?.auftraege?.[meinTeam.schluessel] ? [s.lobby.auftraege[meinTeam.schluessel]] : []);
-  const [auftraege, dienst] = await Promise.all([
+  // Vorab-Freundschaften (jeder ausgewaehlte Spieler hat "seinen" Bot): der Admin sieht alle, der Spieler seine.
+  const meldungen = vorfreundeMeldungen(s) as Array<{ epicId: string; name: string; gruppe: string; quelle: string }>;
+  const eigeneEpic = String(konto?.epicId ?? '').replace(/-/g, '').toLowerCase();
+  const vorIds = admin ? meldungen.map((m) => m.epicId) : meldungen.some((m) => m.epicId === eigeneEpic) ? [eigeneEpic] : [];
+  const [auftraege, dienst, vor] = await Promise.all([
     auftragsIds.length ? lobbyAuftraege(auftragsIds) : Promise.resolve({} as Record<string, LobbyAuftrag>),
     admin ? lobbyStatus() : Promise.resolve(null),
+    vorIds.length ? lobbyVorfreunde(vorIds) : Promise.resolve({} as Record<string, LobbyVorfreund>),
   ]);
+  // Wer noch fehlt (Dienst war beim Auswaehlen nicht erreichbar, Team spaeter hinzugenommen), wird hier nachgemeldet - ohne zu warten.
+  if (admin && vor) {
+    const fehlt = meldungen.filter((m) => !vor[m.epicId]);
+    if (fehlt.length) void lobbyVorfreundeMelden(fehlt);
+  }
+  const meinVor = vor && eigeneEpic ? (vor[eigeneEpic] ?? null) : null;
   const meinAuftrag = meinTeam ? auftraege[s.lobby?.auftraege?.[meinTeam.schluessel] ?? ''] : undefined;
   const streams = s.cupTag
     ? (await Promise.all(liste.map(async (a) => ({ epic: a.epic, twitch: twitchVon(await nachId(a.id)) }))))
@@ -139,6 +152,9 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
       stellung: stellung(s, konto.id),
       hand: Boolean(s.haende?.[konto.id]),
       lobby: meinAuftrag && konto.epicId ? spielerSicht(meinAuftrag, konto.epicId) : null,
+      vorfreund: vor && meldungen.some((m) => m.epicId === eigeneEpic)
+        ? { botName: meinVor?.botName ?? null, zustand: meinVor?.zustand ?? null, text: vorfreundText(meinVor) as string }
+        : null,
     } : null,
     admin: admin ? {
       anmeldungen: await Promise.all(liste.map(async (a) => {
@@ -157,6 +173,7 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
         schluesselGesetzt: Boolean(s.lobby?.schluessel),
         haende: s.haende ?? {},
         auftraege: Object.fromEntries(Object.entries(s.lobby?.auftraege ?? {}).map(([team, id]) => [team, auftraege[id] ?? null])),
+        vorfreunde: vor ?? {},
       },
     } : null,
   };
@@ -225,6 +242,7 @@ export async function cupSchliessen(gewaehlt?: string): Promise<{ ok: boolean; t
     ergebnis = { ok: true, text: `Vote closed: ${MODI[modus].name}. ${s.auswahl.length} ${modus === 'solo' ? 'players' : 'teams'} selected by sign-up order.`, modus };
   });
   if (ergebnis.ok && ergebnis.modus) {
+    await vorfreundeMeldenCup();
     // Die Meldung in #cup-announcements - geht das nicht (Token), bleibt die Auswahl trotzdem stehen.
     const { cupAnkuendigen } = await import('@/lib/discord');
     const s = await liesCup();
@@ -251,7 +269,14 @@ export async function cupAuswahlSetzen(schluessel: string, drin: boolean): Promi
     if (drin) s.auswahl.push(schluessel);
     text = drin ? 'Team added.' : 'Team removed.';
   });
+  if (drin && text === 'Team added.') await vorfreundeMeldenCup();
   return { ok: !/first|no longer/.test(text), text };
+}
+
+/** Alle ausgewaehlten Spieler beim Lobby-Dienst fuer die Vorab-Freundschaft melden (bekannte behalten ihren Bot). Scheitert es, meldet die Admin-Tafel nach. */
+async function vorfreundeMeldenCup(): Promise<void> {
+  const m = vorfreundeMeldungen(await liesCup()) as Array<{ epicId: string; name: string; gruppe: string; quelle: string }>;
+  await lobbyVorfreundeMelden(m).catch(() => false);
 }
 
 /**

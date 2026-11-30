@@ -218,6 +218,11 @@ export default function CupSeite() {
           </div>
         </div>
         {ich.stellung === 'drin' && <p className="mt-4 rounded-xl border border-amber-400/50 bg-amber-400/10 px-4 py-3 text-sm font-semibold text-amber-200">🏆 You&apos;re in! Watch #cup-announcements on Discord for date, time and check-in.</p>}
+        {ich.stellung === 'drin' && ich.vorfreund && (
+          <p className={`mt-3 rounded-xl border px-4 py-3 text-sm ${ich.vorfreund.zustand === 'ja' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' : ich.vorfreund.zustand === 'nein' || ich.vorfreund.zustand === 'voll' ? 'border-rose-500/40 bg-rose-500/10 text-rose-200' : 'border-sky-500/40 bg-sky-500/10 text-sky-200'}`}>
+            🤝 {ich.vorfreund.text}
+          </p>
+        )}
         {ich.stellung === 'warteliste' && <p className="mt-4 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm text-sky-200">You&apos;re on the waiting list - if a spot opens up, you are next in line.</p>}
         {ich.stellung === 'drin' && stand.cupTag && (
           <div className="mt-4 rounded-xl border border-zinc-700 bg-zinc-950/60 px-4 py-4">

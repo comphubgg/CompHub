@@ -5,8 +5,14 @@
  * LOBBY_DIENST_GEHEIM (web.env, beide Seiten) geht als Bearer mit. Der Custom-Schluessel geht nur HIN, nie zurueck (der Dienst laesst ihn weg).
  */
 
-export interface LobbyBot { nr: number; name: string | null; konto: string; zustand: string; frei: boolean; auftrag: string | null; freunde: number; fehler: string | null; seit: string | null }
-export interface LobbyStatus { aktiv: boolean; grund?: string; bots: LobbyBot[]; warteschlange: number; laufend: number; auftraege: number }
+export interface LobbyBot { nr: number; name: string | null; konto: string; zustand: string; frei: boolean; auftrag: string | null; freunde: number; fehler: string | null; seit: string | null; zugeteilt?: number }
+export interface LobbyStatus {
+  aktiv: boolean; grund?: string; bots: LobbyBot[]; warteschlange: number; laufend: number; auftraege: number;
+  vorfreunde?: { gesamt: number; wartet: number; anfrage: number; ja: number; nein: number; voll: number };
+}
+/** Vorab-Freundschaft eines Spielers mit "seinem" Bot (lib/lobbyAuftraege.mjs vorfreundOeffentlich). */
+export interface LobbyVorfreund { epicId: string; bot: number | null; botName: string | null; zustand: 'wartet' | 'anfrage' | 'ja' | 'nein' | 'voll'; grund: string | null; geaendert: number }
+export interface LobbyVorfreundMeldung { epicId: string; name: string; gruppe: string; quelle: string }
 export interface LobbyMitglied { epicId: string; name: string; freund: 'ja' | 'anfrage' | 'nein' | null; party: 'eingeladen' | 'drin' | 'nicht' | null; grund?: string }
 export interface LobbyAuftrag {
   id: string; titel: string; zustand: string; grund: string | null; bot: number | null; botName?: string | null; versuche: number;
@@ -53,4 +59,17 @@ export async function lobbySchicken(auftraege: LobbyAuftragNeu[]): Promise<{ ok:
 
 export async function lobbyAbbrechen(ids: string[]): Promise<boolean> {
   return Boolean((await ruf<{ ok: boolean }>('/abbrechen', { method: 'POST', body: JSON.stringify({ ids }) }))?.ok);
+}
+
+/** Spieler fuer die Vorab-Freundschaft melden (ausgewaehlt / angenommen). Bekannte behalten ihren Bot. false, wenn der Dienst nicht erreichbar ist. */
+export async function lobbyVorfreundeMelden(spieler: LobbyVorfreundMeldung[]): Promise<boolean> {
+  if (!spieler.length) return true;
+  return Boolean((await ruf<{ ok: boolean }>('/vorfreunde', { method: 'POST', body: JSON.stringify({ spieler }) }, 8000))?.ok);
+}
+
+/** Der Stand der Vorab-Freundschaften fuer diese Epic-Ids (fehlende: noch nicht gemeldet). null: Dienst nicht erreichbar. */
+export async function lobbyVorfreunde(ids: string[]): Promise<Record<string, LobbyVorfreund> | null> {
+  if (!ids.length) return {};
+  const j = await ruf<{ spieler: Record<string, LobbyVorfreund> }>('/vorfreunde/abfrage', { method: 'POST', body: JSON.stringify({ ids }) });
+  return j?.spieler ?? null;
 }

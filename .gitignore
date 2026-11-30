@@ -39,6 +39,9 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+# Die Zugaenge der Lobby-Bots (scripts/lobby-bots-verbinden.js) - geheim, nur auf dem PC des Betreibers und auf dem Server.
+lobby-bots.env
+lobby-bots.env.neu
 
 # vercel
 .vercel

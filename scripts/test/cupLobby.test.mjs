@@ -1,9 +1,9 @@
 // node --test scripts/test/cupLobby.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handSetzen, teamVon, teamHand, auftraegeBauen, auftragId, handAntwort } from '../../lib/cupLobby.mjs';
+import { handSetzen, teamVon, teamHand, auftraegeBauen, auftragId, handAntwort, vorfreundeMeldungen } from '../../lib/cupLobby.mjs';
 import { pruefeAnmeldung, teamsBilden, ersteAuswahl } from '../../lib/cupAnmeldung.mjs';
-import { auftragPruefen } from '../../lib/lobbyAuftraege.mjs';
+import { auftragPruefen, vorfreundPruefen } from '../../lib/lobbyAuftraege.mjs';
 
 const hex = (n) => n.toString(16).padStart(32, '0');
 function stand(zahl, modus = 'duo', auswahlZahl = 1) {
@@ -55,4 +55,15 @@ test('Auftrag-Id: stabil, kurz, gueltig', () => {
   assert.notEqual(a, auftragId(2, 'abc+deg'));
   assert.match(a, /^cup-r2-[a-z0-9]+$/);
   assert.match(handAntwort({ ok: false, fehler: 'x' }, true), /x/);
+});
+
+test('Vorab-Freundschaften: nur ausgewaehlte Teams, ein Team = eine Gruppe, gueltig fuer den Lobby-Dienst', () => {
+  const s = stand(8, 'duo', 3);
+  const m = vorfreundeMeldungen(s);
+  assert.equal(m.length, 6);
+  const teams = teamsBilden(s.anmeldungen, 'duo').filter((t) => s.auswahl.includes(t.schluessel));
+  for (const t of teams) assert.equal(new Set(m.filter((x) => t.spieler.some((sp) => hex(Number(sp.id.slice(1))) === x.epicId)).map((x) => x.gruppe)).size, 1);
+  assert.equal(new Set(m.map((x) => x.gruppe)).size, 3);
+  for (const x of m) assert.ok(vorfreundPruefen(x), JSON.stringify(x));
+  assert.deepEqual(vorfreundeMeldungen({ ...s, phase: 'offen' }), []);
 });

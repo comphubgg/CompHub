@@ -35,6 +35,8 @@ interface Antwort {
   ich: null | {
     name: string; epicVerifiziert: boolean; epicName: string | null; qualifiziert: boolean;
     anmeldung: null | { status: 'drin' | 'wartet' | 'abgelehnt'; team: string; drop: { x: number; y: number } | null; zeit: number };
+    /** Der eigene Lobby-Bot (Vorab-Freundschaft), wenn man drin ist. */
+    vorfreund?: { botName: string | null; zustand: string | null; text: string } | null;
   };
   verwalter: unknown;
 }
@@ -121,6 +123,7 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
             </div>
           </div>
           {meine.status === 'drin' && <p className="mt-3 text-sm text-slate-300">Claim your drop spot below. The host shares the custom lobby (matchmaking key) on stream or in their Discord.</p>}
+          {meine.status === 'drin' && ich.vorfreund && <p className={`mt-2 text-xs ${ich.vorfreund.zustand === 'ja' ? 'text-emerald-300' : 'text-sky-300'}`}>🤝 {ich.vorfreund.text}</p>}
           <div className="mt-4 flex flex-wrap gap-4 text-xs">
             {!solo && <button type="button" onClick={() => { setTeam(meine.team); setBearbeiten(true); }} className="font-semibold text-slate-400 hover:text-sky-300">Change team name</button>}
             <button type="button" disabled={laeuft} onClick={() => { if (window.confirm('Withdraw your sign-up?')) void schicke({ was: 'abmelden' }); }} className="font-semibold text-slate-500 hover:text-rose-400">Withdraw</button>

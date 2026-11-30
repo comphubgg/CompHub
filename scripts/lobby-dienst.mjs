@@ -242,6 +242,12 @@ async function probeZwei() {
  *   POST /auftraege { auftraege: [{ id, schluessel, mitglieder: [{ epicId, name }], leiter, titel }] }
  *        -> { ok, angenommen: [ids], fehler: { id: text } }  (ein laufender Auftrag mit derselben id bleibt; ein fertiger/fehlgeschlagener wird ersetzt)
  *   POST /abbrechen { ids }      -> { ok }
+ *   POST /vorfreunde { spieler: [{ epicId, name, gruppe, quelle }] }  -> { ok, neu, schon }
+ *        Vorab-Freundschaften (lib/lobbyAuftraege.mjs vorfreundeZuteilen): jeder gemeldete Spieler bekommt EINEN Bot (ein Team = eine gruppe =
+ *        derselbe Bot, reihum verteilt), und der schickt ihm - verteilt, ein Bot hoechstens alle LOBBY_VORFREUND_ABSTAND_S (30) s, alle Bots
+ *        zusammen hoechstens alle LOBBY_VORFREUND_LUECKE_MS (2000) ms, bei Drosselung mit wachsender Pause - eine Freundschaftsanfrage. Am Spieltag
+ *        nimmt der Dispatch zuerst diesen Bot. Stand in <daten>/lobby-vorfreunde.json.
+ *   POST /vorfreunde/abfrage { ids: [epicId] }  -> { spieler: { epicId: { bot, botName, zustand, grund, geaendert } } }
  * Zeiten: LOBBY_FREUND_S (300) auf die Annahme der Freundschaftsanfrage warten, LOBBY_BEITRITT_S (180) auf den Beitritt zur Party.
  */
 const PORT = Number(process.env.LOBBY_DIENST_PORT || 3220);
@@ -250,6 +256,15 @@ const GEHEIM = (process.env.LOBBY_DIENST_GEHEIM || '').trim();
 const FREUND_MS = Number(process.env.LOBBY_FREUND_S || 300) * 1000;
 const BEITRITT_MS = Number(process.env.LOBBY_BEITRITT_S || 180) * 1000;
 const AUFTRAEGE_DATEI = path.join(DATEN, 'lobby-auftraege.json');
+const VORFREUNDE_DATEI = path.join(DATEN, 'lobby-vorfreunde.json');
+const VOR_ABSTAND_MS = Number(process.env.LOBBY_VORFREUND_ABSTAND_S || 30) * 1000;
+const VOR_LUECKE_MS = Number(process.env.LOBBY_VORFREUND_LUECKE_MS || 2000);
+/** Drosselt Epic die Anfragen eines Bots: so lange (verdoppelt sich bei jeder weiteren Drosselung, hoechstens 1 h) schickt er keine. */
+const VOR_PAUSE_MS = Number(process.env.LOBBY_VORFREUND_PAUSE_S || 120) * 1000;
+/** Zwischen den Anmeldungen der Bots beim Start (schont Epics Anmeldung). */
+const ANMELDE_ABSTAND_MS = Number(process.env.LOBBY_ANMELDE_ABSTAND_MS || 3000);
+/** Takt der Warteschleifen im Auftrag (prueft nur den eigenen Zustand, kein Abruf bei Epic). */
+const TAKT_MS = Number(process.env.LOBBY_TAKT_MS || 250);
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function dienst() {
@@ -259,6 +274,9 @@ async function dienst() {
   const bots = new Map();
   let auftraege = {};
   try { auftraege = JSON.parse(await fs.readFile(AUFTRAEGE_DATEI, 'utf8')) ?? {}; } catch { /* noch keine */ }
+  /** Vorab-Freundschaften: epicId -> Eintrag (lib/lobbyAuftraege.mjs). */
+  let vorfreunde = {};
+  try { vorfreunde = JSON.parse(await fs.readFile(VORFREUNDE_DATEI, 'utf8')) ?? {}; } catch { /* noch keine */ }
   // Nach einem Neustart: was mitten im Lauf war, faengt von vorn an (die Party des alten Laufs ist mit dem Prozess weg).
   for (const a of Object.values(auftraege)) if (L.OFFEN.has(a.zustand) && a.zustand !== 'wartet') { L.setzeZustand(a, 'wartet', 'service restarted'); a.bot = null; }
   let speichernUhr = null;
@@ -268,9 +286,85 @@ async function dienst() {
       speichernUhr = null;
       auftraege = L.aufraeumen(auftraege);
       try { await fs.mkdir(DATEN, { recursive: true }); await fs.writeFile(AUFTRAEGE_DATEI + '.neu', JSON.stringify(auftraege)); await fs.rename(AUFTRAEGE_DATEI + '.neu', AUFTRAEGE_DATEI); } catch (e) { log(`Auftraege nicht gespeichert: ${e.message}`); }
+      try { await fs.writeFile(VORFREUNDE_DATEI + '.neu', JSON.stringify(vorfreunde)); await fs.rename(VORFREUNDE_DATEI + '.neu', VORFREUNDE_DATEI); } catch (e) { log(`Vorab-Freundschaften nicht gespeichert: ${e.message}`); }
     }, 1000);
   };
   const zustand = (a, z, grund = null) => { L.setzeZustand(a, z, grund); log(`[auftrag ${a.id}] ${z}${grund ? `: ${grund}` : ''}${a.bot ? ` (Bot ${a.bot})` : ''}`); speichern(); };
+
+  /* ---------------------------------------------- Vorab-Freundschaften */
+
+  const zuteilungsBots = () => [...bots.values()].map((b) => ({
+    nr: b.nr, konto: b.zugang.accountId, zustand: b.zustand, name: b.name ?? null, freundeZahl: b.vorVoll ? L.FREUNDE_GRENZE : b.freunde.size,
+  }));
+  const zuteilen = () => { const n = L.vorfreundeZuteilen(vorfreunde, zuteilungsBots()); if (n) { log(`Vorab-Freundschaften: ${n} Spieler einem Bot zugeteilt`); speichern(); } return n; };
+  const vorSetzen = (e, z, grund = null) => { if (L.vorfreundSetzen(e, z, grund)) { log(`[vorfreund ${kurz(e.epicId)}] ${z}${grund ? `: ${grund}` : ''} (Bot ${e.bot})`); speichern(); } };
+  /** Nach der Anmeldung eines Bots: seine Zuteilungen mit seiner Freundesliste abgleichen. */
+  function vorAbgleich(b) {
+    for (const e of Object.values(vorfreunde)) {
+      if (e.bot !== b.nr) continue;
+      if (b.name) e.botName = b.name;
+      if (b.freunde.has(e.epicId)) { vorSetzen(e, 'ja'); continue; }
+      if (e.zustand === 'ja') { vorSetzen(e, 'wartet', 'not friends any more'); continue; }
+      const p = b.c?.friend?.pendingList?.get?.(e.epicId);
+      if (p?.direction === 'OUTGOING' && e.zustand === 'wartet') vorSetzen(e, 'anfrage');
+    }
+  }
+  const offeneAnfragen = (nr) => Object.values(vorfreunde).filter((e) => e.bot === nr && e.zustand === 'anfrage').length;
+
+  async function vorSchicken(b, e) {
+    b.vorLaeuft = true;
+    const c = b.c;
+    try {
+      if (b.freunde.has(e.epicId)) { vorSetzen(e, 'ja'); return; }
+      const offen = c.friend.pendingList.get(e.epicId);
+      if (offen?.direction === 'INCOMING') { await offen.accept(); b.freunde.add(e.epicId); vorSetzen(e, 'ja'); return; }
+      if (offen?.direction === 'OUTGOING') { vorSetzen(e, 'anfrage'); return; }
+      await c.friend.add(e.epicId);
+      b.vorPausen = 0;
+      vorSetzen(e, b.freunde.has(e.epicId) ? 'ja' : 'anfrage');
+    } catch (err) {
+      const name = err?.constructor?.name ?? '';
+      const text = fehlerText(err);
+      if (L.botKaputt(text)) {
+        log(`[bot ${b.nr}] Vorab-Anfrage: Konto kaputt (${text}) - seine Spieler gehen an andere Bots`);
+        b.zustand = 'gesperrt'; b.fehler = text; b.frei = false;
+        zuteilen();
+        setTimeout(() => { void anmelden(b); }, 30 * 60_000);
+        return;
+      }
+      const r = L.vorfreundFehler(e, name, text);
+      if (r.versuche !== undefined) e.versuche = r.versuche;
+      if (r.naechster) e.naechster = r.naechster;
+      if (r.zustand === 'ja') b.freunde.add(e.epicId);
+      vorSetzen(e, r.zustand, r.grund);
+      if (r.botPause) {
+        b.vorPausen = (b.vorPausen ?? 0) + 1;
+        const ms = Math.min(3_600_000, VOR_PAUSE_MS * 2 ** (b.vorPausen - 1));
+        b.vorNaechste = Date.now() + ms;
+        log(`[bot ${b.nr}] Epic drosselt Freundschaftsanfragen - ${ms / 1000} s Pause`);
+      }
+      if (r.botVoll) { b.vorVoll = true; e.bot = null; zuteilen(); }
+    } finally { b.vorLaeuft = false; speichern(); }
+  }
+
+  // Der Takt: hoechstens eine Anfrage je VOR_LUECKE_MS ueber alle Bots, je Bot hoechstens alle ~VOR_ABSTAND_MS (+-25 %), nur freie Bots
+  // (am Spieltag hat der Dispatch Vorrang).
+  let vorLuecke = 0;
+  setInterval(() => {
+    const jetzt = Date.now();
+    if (jetzt < vorLuecke) return;
+    const reihe = [...bots.values()].filter((b) => b.zustand === 'bereit' && b.frei && !b.vorLaeuft && !b.vorVoll && jetzt >= (b.vorNaechste ?? 0))
+      .sort((x, y) => (x.vorNaechste ?? 0) - (y.vorNaechste ?? 0) || x.nr - y.nr);
+    for (const b of reihe) {
+      if (b.freunde.size + offeneAnfragen(b.nr) >= L.FREUNDE_GRENZE) continue;
+      const e = L.vorfreundNaechster(vorfreunde, b.nr, jetzt);
+      if (!e) continue;
+      vorLuecke = jetzt + VOR_LUECKE_MS;
+      b.vorNaechste = jetzt + VOR_ABSTAND_MS * (0.75 + Math.random() * 0.5);
+      void vorSchicken(b, e);
+      return;
+    }
+  }, Math.min(1000, Math.max(20, VOR_LUECKE_MS)));
 
   /* ---------------------------------------------- Bots */
 
@@ -283,11 +377,12 @@ async function dienst() {
       if (b.c) { try { b.c.removeAllListeners(); await b.c.logout(); } catch { /* egal */ } }
       const { c } = await botClient(b.zugang, { protokoll: (e) => { if (e.s >= 400 || e.s === 0) log(`[bot ${b.nr}] HTTP ${e.m} ${e.p} -> ${e.s}${e.code ? ` ${e.code}` : ''}${e.fehler ? ` ${e.fehler}` : ''}`); } });
       b.c = c;
-      c.on('friend:added', (f) => { b.freunde.add(f.id); weiter(); });
-      c.on('friend:removed', (f) => { b.freunde.delete(f.id); });
-      // Wer selbst eine Anfrage an den Bot schickt und in einem offenen Auftrag steht, wird angenommen.
+      c.on('friend:added', (f) => { b.freunde.add(f.id); const e = vorfreunde[f.id]; if (e?.bot === b.nr) vorSetzen(e, 'ja'); weiter(); });
+      c.on('friend:removed', (f) => { b.freunde.delete(f.id); const e = vorfreunde[f.id]; if (e?.bot === b.nr && e.zustand === 'ja') vorSetzen(e, 'nein', 'removed the bot as friend'); });
+      c.on('friend:request:declined', (p) => { const e = vorfreunde[p?.id]; if (e?.bot === b.nr && e.zustand === 'anfrage') vorSetzen(e, 'nein', 'declined the friend request'); });
+      // Wer selbst eine Anfrage an den Bot schickt und in einem offenen Auftrag steht (oder diesem Bot vorab zugeteilt ist), wird angenommen.
       c.on('friend:request', (p) => {
-        const gesucht = Object.values(auftraege).some((a) => L.OFFEN.has(a.zustand) && a.mitglieder.some((m) => m.epicId === p.id));
+        const gesucht = vorfreunde[p.id]?.bot === b.nr || Object.values(auftraege).some((a) => L.OFFEN.has(a.zustand) && a.mitglieder.some((m) => m.epicId === p.id));
         if (gesucht) p.accept().then(() => log(`[bot ${b.nr}] Anfrage von ${kurz(p.id)} angenommen`)).catch((e) => log(`[bot ${b.nr}] Anfrage von ${kurz(p.id)}: ${fehlerText(e)}`));
       });
       c.on('party:member:joined', () => weiter());
@@ -299,6 +394,9 @@ async function dienst() {
       // Eine Party aus einem frueheren Lauf verlassen.
       if (c.party) await c.party.leave(false).catch(() => {});
       log(`[bot ${b.nr}] bereit: ${b.name} (${kurz(b.konto)}), ${b.freunde.size} Freunde`);
+      b.vorVoll = b.freunde.size >= L.FREUNDE_GRENZE;
+      zuteilen();
+      vorAbgleich(b);
       weiter();
     } catch (e) {
       const text = fehlerText(e);
@@ -307,6 +405,7 @@ async function dienst() {
       const ms = b.zustand === 'gesperrt' ? 30 * 60_000 : BACKOFF[Math.min(b.versuche, BACKOFF.length - 1)];
       b.versuche += 1;
       log(`[bot ${b.nr}] Anmeldung gescheitert (${b.zustand}): ${text} - neuer Versuch in ${ms / 1000} s`);
+      if (b.zustand === 'gesperrt') zuteilen();
       setTimeout(() => { void anmelden(b); }, ms);
     } finally { b.anmeldenLaeuft = false; }
   }
@@ -329,10 +428,14 @@ async function dienst() {
     weiterUhr = setTimeout(() => {
       weiterUhr = null;
       const wartend = Object.values(auftraege).filter((a) => a.zustand === 'wartet').sort((a, b) => a.erstellt - b.erstellt);
+      if (!wartend.length) return;
+      const zugeteilt = new Map([...bots.keys()].map((nr) => [nr, new Set()]));
+      for (const e of Object.values(vorfreunde)) if (e.bot !== null) zugeteilt.get(e.bot)?.add(e.epicId);
       for (const a of wartend) {
-        const liste = [...bots.values()].map((b) => ({ nr: b.nr, zustand: b.zustand, frei: b.frei && !(a.nichtBots ?? []).includes(b.nr), freunde: b.freunde, freundeZahl: b.freunde.size }));
+        const liste = [...bots.values()].filter((b) => !(a.nichtBots ?? []).includes(b.nr))
+          .map((b) => ({ nr: b.nr, zustand: b.zustand, frei: b.frei, freunde: b.freunde, freundeZahl: b.freunde.size, zugeteilt: zugeteilt.get(b.nr) }));
         const nr = L.botWaehlen(liste, a);
-        if (nr === null) break;
+        if (nr === null) continue;
         const b = bots.get(nr);
         b.frei = false; b.auftrag = a.id; a.bot = nr; a.botName = b.name ?? null;
         void ausfuehren(b, a);
@@ -345,7 +448,7 @@ async function dienst() {
   /** Bis bedingung() stimmt oder die Zeit um ist; prueft jede Sekunde (Ereignisse beschleunigen nichts, die Bedingung liest den Zustand). */
   async function bis(bedingung, ms, a) {
     const ende = Date.now() + ms;
-    while (Date.now() < ende) { if (bedingung() || abgebrochen(a)) return bedingung(); await warte(1000); }
+    while (Date.now() < ende) { if (bedingung() || abgebrochen(a)) return bedingung(); await warte(TAKT_MS); }
     return bedingung();
   }
 
@@ -405,7 +508,7 @@ async function dienst() {
         for (const m of einladbar) if (istDrin(m.epicId) && m.party !== 'drin') { m.party = 'drin'; speichern(); }
         if (einladbar.every((m) => m.party === 'drin')) break;
         if (Date.now() > naechste) { naechste = Date.now() + 60_000; for (const m of einladbar) if (m.party !== 'drin') await einladen(m); }
-        await warte(1000);
+        await warte(TAKT_MS);
       }
       for (const m of a.mitglieder) if (m.party !== 'drin') m.party = 'nicht';
       if (abgebrochen(a)) { await c.party?.leave(false).catch(() => {}); zustand(a, 'abgebrochen'); return; }
@@ -428,6 +531,7 @@ async function dienst() {
       await c?.party?.leave(false).catch(() => {});
       if (L.botKaputt(text)) {
         b.zustand = 'gesperrt'; b.fehler = text;
+        zuteilen();
         a.nichtBots = [...(a.nichtBots ?? []), b.nr];
         a.bot = null;
         zustand(a, 'wartet', `bot ${b.nr} banned/invalid - another bot takes over`);
@@ -448,7 +552,11 @@ async function dienst() {
     aktiv: bots.size > 0,
     ...(bots.size ? {} : { grund: 'kein Bot-Konto eingerichtet (LOBBY_BOT_1 ... in web.env, siehe tools/lobby-bots-einrichten.md)' }),
     gestartet: START,
-    bots: [...bots.values()].map((b) => ({ nr: b.nr, name: b.name ?? null, konto: kurz(b.konto ?? b.zugang.accountId), zustand: b.zustand, frei: b.frei, auftrag: b.auftrag, freunde: b.freunde.size, fehler: b.fehler, seit: b.seit ?? null })),
+    bots: [...bots.values()].map((b) => ({
+      nr: b.nr, name: b.name ?? null, konto: kurz(b.konto ?? b.zugang.accountId), zustand: b.zustand, frei: b.frei, auftrag: b.auftrag, freunde: b.freunde.size, fehler: b.fehler, seit: b.seit ?? null,
+      zugeteilt: Object.values(vorfreunde).filter((e) => e.bot === b.nr).length,
+    })),
+    vorfreunde: L.vorfreundeZaehlen(vorfreunde),
     warteschlange: Object.values(auftraege).filter((a) => a.zustand === 'wartet').length,
     laufend: Object.values(auftraege).filter((a) => L.OFFEN.has(a.zustand) && a.zustand !== 'wartet').length,
     auftraege: Object.keys(auftraege).length,
@@ -487,6 +595,23 @@ async function dienst() {
       speichern(); weiter();
       return json(res, 200, { ok: true, angenommen, fehler });
     }
+    if (u.pathname === '/vorfreunde' && req.method === 'POST') {
+      const k = await koerper(req);
+      if (!k || !Array.isArray(k.spieler)) return json(res, 400, { ok: false, fehler: 'spieler fehlt' });
+      const r = L.vorfreundeAufnehmen(vorfreunde, k.spieler.slice(0, 2000));
+      if (r.neu) log(`Vorab-Freundschaften: ${r.neu} neu gemeldet (${r.schon} schon bekannt)`);
+      zuteilen(); speichern();
+      return json(res, 200, { ok: true, ...r });
+    }
+    if (u.pathname === '/vorfreunde/abfrage' && req.method === 'POST') {
+      const k = await koerper(req);
+      const raus = {};
+      for (const id of (Array.isArray(k?.ids) ? k.ids : []).slice(0, 5000)) {
+        const e = vorfreunde[String(id).replace(/-/g, '').toLowerCase()];
+        if (e) raus[e.epicId] = L.vorfreundOeffentlich({ ...e, botName: e.bot !== null ? (bots.get(e.bot)?.name ?? e.botName) : e.botName });
+      }
+      return json(res, 200, { spieler: raus });
+    }
     if (u.pathname === '/abbrechen' && req.method === 'POST') {
       const k = await koerper(req);
       for (const id of Array.isArray(k?.ids) ? k.ids : []) {
@@ -508,8 +633,9 @@ async function dienst() {
     const b = { nr: z.nr, zugang: z, c: null, zustand: 'aus', frei: false, auftrag: null, freunde: new Set(), fehler: null, versuche: 0 };
     bots.set(z.nr, b);
   }
+  zuteilen();
   // Nacheinander anmelden (nicht alle zugleich - schont Epics Anmeldung).
-  void (async () => { for (const b of bots.values()) { await anmelden(b); await warte(3000); } })();
+  void (async () => { for (const b of bots.values()) { await anmelden(b); await warte(ANMELDE_ABSTAND_MS); } })();
 
   // Jede Minute ein Lagebericht.
   setInterval(() => {
@@ -522,6 +648,7 @@ async function dienst() {
     log(`${sig} - Ende`);
     if (speichernUhr) { clearTimeout(speichernUhr); speichernUhr = null; }
     await fs.writeFile(AUFTRAEGE_DATEI, JSON.stringify(auftraege)).catch(() => {});
+    await fs.writeFile(VORFREUNDE_DATEI, JSON.stringify(vorfreunde)).catch(() => {});
     await Promise.all([...bots.values()].map(async (b) => { try { await b.c?.party?.leave(false); } catch { /* egal */ } try { await b.c?.logout(); } catch { /* egal */ } }));
     process.exit(0);
   };

@@ -363,16 +363,30 @@ export async function qualiSetzen(slug: string, id: string, e: { ids?: unknown; 
 
 /* ------------------------------------------------------------ Spieler */
 
+/**
+ * Vorab-Freundschaft (Lobby-Bots, lib/lobbyDienst): wer in einer Session "drin" ist, bekommt seinen Bot, und der schickt ihm schon jetzt eine
+ * Freundschaftsanfrage. Ein Team (gleicher Teamname in der Session) = ein Bot. Demo-Sessions nicht. Ist der Dienst nicht da, geschieht nichts.
+ */
+async function vorfreundMelden(slug: string, s: CreatorSession | undefined, a: Anmeldung | undefined): Promise<void> {
+  if (!s || !a || s.demo || a.status !== 'drin' || !/^[0-9a-f]{32}$/.test(a.epicId)) return;
+  const teil = (MODI[s.modus]?.groesse ?? 1) > 1 && a.team ? a.team.trim().toLowerCase() : a.kontoId;
+  const gruppe = `cr-${crypto.createHash('sha1').update(`${slug}:${s.id}:${teil}`).digest('hex').slice(0, 16)}`;
+  const { lobbyVorfreundeMelden } = await import('@/lib/lobbyDienst');
+  await lobbyVorfreundeMelden([{ epicId: a.epicId, name: a.epic, gruppe, quelle: `creator:${slug}` }]).catch(() => false);
+}
+
 export async function anmelden(slug: string, id: string, k: Konto, felder: { team?: unknown }): Promise<{ ok: boolean; fehler?: string; status?: string }> {
   const tn = teamName(felder.team);
   if (tn.fehler) return { ok: false, fehler: tn.fehler };
-  return aendereSessions(slug, (liste) => {
+  let fuerBot: { s: CreatorSession; a: Anmeldung } | null = null;
+  const r = await aendereSessions(slug, (liste) => {
     const s = liste.find((x) => x.id === id);
     if (!s) return { ok: false, fehler: 'Unknown session.' };
     const alt = s.anmeldungen[k.id];
     if (alt) {
       // Schon angemeldet: nur den Teamnamen aendern.
       alt.team = tn.name ?? '';
+      fuerBot = { s, a: alt };
       return { ok: true, status: alt.status };
     }
     const r = anmeldungPruefen(s, k);
@@ -380,8 +394,12 @@ export async function anmelden(slug: string, id: string, k: Konto, felder: { tea
     s.anmeldungen[k.id] = {
       kontoId: k.id, epicId: epicIdNorm(k.epicId), epic: k.epicName ?? 'Epic player', team: tn.name ?? '', zeit: Date.now(), status: r.status as Anmeldung['status'],
     };
+    fuerBot = { s, a: s.anmeldungen[k.id] };
     return { ok: true, status: r.status };
   });
+  const fb = fuerBot as { s: CreatorSession; a: Anmeldung } | null;
+  if (r.ok && fb) await vorfreundMelden(slug, fb.s, fb.a);
+  return r;
 }
 
 export async function abmelden(slug: string, id: string, k: Konto): Promise<{ ok: boolean }> {
@@ -394,15 +412,20 @@ export async function abmelden(slug: string, id: string, k: Konto): Promise<{ ok
 
 /** Der Creator entscheidet ueber eine Anmeldung (Freigabe-Modus, Warteliste): drin, wartet, abgelehnt - oder entfernen. */
 export async function entscheiden(slug: string, id: string, kontoId: string, status: string): Promise<{ ok: boolean; fehler?: string }> {
-  return aendereSessions(slug, (liste) => {
+  let fuerBot: { s: CreatorSession; a: Anmeldung } | null = null;
+  const r = await aendereSessions(slug, (liste) => {
     const s = liste.find((x) => x.id === id);
     const a = s?.anmeldungen[kontoId];
     if (!s || !a) return { ok: false, fehler: 'Unknown sign-up.' };
     if (status === 'entfernen') { delete s.anmeldungen[kontoId]; return { ok: true }; }
     if (!['drin', 'wartet', 'abgelehnt'].includes(status)) return { ok: false, fehler: 'Unknown status.' };
     a.status = status as Anmeldung['status'];
+    fuerBot = { s, a };
     return { ok: true };
   });
+  const fb = fuerBot as { s: CreatorSession; a: Anmeldung } | null;
+  if (r.ok && fb) await vorfreundMelden(slug, fb.s, fb.a);
+  return r;
 }
 
 /** Ein Spieler setzt den Drop seines Teams (Prozent des Kartenbildes); null nimmt ihn zurueck. */
@@ -533,6 +556,14 @@ export async function sessionAuskunft(slug: string, id: string, k: Konto | null,
   const teams = teamsAusAnmeldungen(s.anmeldungen, s.modus);
   const eigen = k ? s.anmeldungen[k.id] : undefined;
   const liste = bestenliste(s.spiele, s.wertung);
+  // Der eigene Lobby-Bot (Vorab-Freundschaft), wenn man drin ist und der Dienst ihn kennt.
+  let vorfreund: { botName: string | null; zustand: string | null; text: string } | null = null;
+  if (eigen?.status === 'drin' && !s.demo && sessionPhase(s) !== 'vorbei' && /^[0-9a-f]{32}$/.test(eigen.epicId)) {
+    const { lobbyVorfreunde } = await import('@/lib/lobbyDienst');
+    const { vorfreundText } = await import('@/lib/lobbyAuftraege.mjs');
+    const v = (await lobbyVorfreunde([eigen.epicId]))?.[eigen.epicId] ?? null;
+    if (v) vorfreund = { botName: v.botName, zustand: v.zustand, text: vorfreundText(v, 'the session') as string };
+  }
   return {
     creator: { slug: c.slug, name: c.name, avatar: c.avatar, twitch: c.twitch, demo: Boolean(c.demo), unlisted: c.unlisted },
     session: {
@@ -558,6 +589,7 @@ export async function sessionAuskunft(slug: string, id: string, k: Konto | null,
       epicName: k.epicName ?? null,
       qualifiziert: s.zugang !== 'qualifiziert' || s.qualifiziert.includes(epicIdNorm(k.epicId)),
       anmeldung: eigen ? { status: eigen.status, team: eigen.team, drop: eigen.drop ?? null, zeit: eigen.zeit } : null,
+      vorfreund,
     } : null,
     verwalter: verwalter ? {
       anmeldungen: Object.values(s.anmeldungen).sort((a, b) => a.zeit - b.zeit).map((a) => ({ kontoId: a.kontoId, epicId: a.epicId, epic: a.epic, team: a.team, status: a.status, zeit: a.zeit, drop: Boolean(a.drop) })),

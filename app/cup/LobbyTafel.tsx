@@ -9,6 +9,7 @@ import type { Auskunft } from './page';
  * Cup-Tag: die Lobby-Bots auf der Admin-Tafel (/cup). Gehobene Haende, Custom-Schluessel, "Dispatch", und je Team der Stand des Auftrags beim
  * Lobby-Dienst (Freundschaftsanfrage / Party / Einladung / Leiter / fertig / Fehler) - alle 3 s neu, solange etwas laeuft.
  * Der Schluessel wird nur hingeschickt und nie angezeigt (die Seite bekommt ihn nicht zurueck).
+ * Vorab-Freundschaften: je Spieler sein Bot und ob die Anfrage raus / angenommen ist (der Bot schickt sie gleich nach der Auswahl).
  */
 
 type Modus = keyof typeof MODI;
@@ -33,6 +34,12 @@ const BOT: Record<string, { text: string; farbe: string }> = {
   fehler: { text: 'login error', farbe: 'text-amber-300' }, gesperrt: { text: 'banned / invalid', farbe: 'text-rose-300' },
 };
 
+const VOR: Record<string, { text: string; farbe: string }> = {
+  ja: { text: '✓ friend', farbe: 'text-emerald-300' }, anfrage: { text: '… request pending', farbe: 'text-sky-300' },
+  wartet: { text: 'request queued', farbe: 'text-slate-400' }, nein: { text: '✗ no friend', farbe: 'text-rose-300' }, voll: { text: '✗ bots full', farbe: 'text-rose-300' },
+};
+const epicNorm = (x: string | undefined) => String(x ?? '').replace(/-/g, '').toLowerCase();
+
 function Mitglied({ m, leiter }: { m: Auftrag['mitglieder'][number]; leiter: boolean }) {
   const freund = m.freund === 'ja' ? '✓ friend' : m.freund === 'anfrage' ? '… request' : m.freund === 'nein' ? '✗ no friend' : '';
   const party = m.party === 'drin' ? '✓ in party' : m.party === 'eingeladen' ? '… invited' : m.party === 'nicht' ? '✗ not joined' : '';
@@ -56,6 +63,8 @@ export default function LobbyTafel({ stand, neu, tu, laeuft }: {
   const mitHand = teams.filter((t) => handVon(t) && !OFFEN.has(l.auftraege[t.schluessel]?.zustand ?? ''));
   const laufend = teams.filter((t) => OFFEN.has(l.auftraege[t.schluessel]?.zustand ?? '')).length;
   const dienst = l.dienst;
+  const vor = l.vorfreunde ?? {};
+  const vorZahl = teams.flatMap((t) => t.spieler).reduce((z, s) => { const v = vor[epicNorm(s.epicId)]; z[v?.zustand ?? 'fehlt'] = (z[v?.zustand ?? 'fehlt'] ?? 0) + 1; z.alle += 1; return z; }, { alle: 0 } as Record<string, number>);
 
   // Live: alle 3 s, solange Auftraege laufen oder Haende oben sind.
   useEffect(() => {
@@ -86,6 +95,15 @@ export default function LobbyTafel({ stand, neu, tu, laeuft }: {
         ))}
         {dienst?.aktiv && <span className="rounded-full border border-zinc-800 px-3 py-1 text-slate-500">queue {dienst.warteschlange} · running {dienst.laufend}</span>}
       </div>
+      {teams.length > 0 && (
+        <p className="mt-2 text-[11px] text-slate-400" title="Each selected team gets one bot; it sends the friend requests right after the selection, spread out. On cup day dispatch uses that bot - no friend request needed.">
+          Pre-friending: <b className="text-emerald-300">{vorZahl.ja ?? 0}/{vorZahl.alle} friends</b>
+          {vorZahl.anfrage ? <> · <span className="text-sky-300">{vorZahl.anfrage} request pending</span></> : null}
+          {vorZahl.wartet ? <> · {vorZahl.wartet} queued</> : null}
+          {(vorZahl.nein ?? 0) + (vorZahl.voll ?? 0) ? <> · <span className="text-rose-300">{(vorZahl.nein ?? 0) + (vorZahl.voll ?? 0)} failed (they add the bot themselves)</span></> : null}
+          {vorZahl.fehlt ? <> · {vorZahl.fehlt} not with the lobby service yet</> : null}
+        </p>
+      )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <input type="password" autoComplete="off" value={schluessel} onChange={(e) => setSchluessel(e.target.value)} maxLength={16}
@@ -117,7 +135,15 @@ export default function LobbyTafel({ stand, neu, tu, laeuft }: {
               <span className="flex flex-1 flex-wrap gap-x-3 gap-y-1">
                 {auftrag
                   ? auftrag.mitglieder.map((m) => <Mitglied key={m.epicId} m={m} leiter={(auftrag.neuerLeiter ?? auftrag.leiter) === m.epicId} />)
-                  : t.spieler.map((s) => <b key={s.id} className="text-slate-100">{s.epic}</b>)}
+                  : t.spieler.map((s) => {
+                    const v = vor[epicNorm(s.epicId)];
+                    return (
+                      <span key={s.id} className="inline-flex items-center gap-1.5" title={v?.grund ?? ''}>
+                        <b className="text-slate-100">{s.epic}</b>
+                        {v && <span className={`text-[11px] ${VOR[v.zustand]?.farbe ?? 'text-slate-500'}`}>{VOR[v.zustand]?.text ?? v.zustand}{v.botName ? ` · ${v.botName}` : ''}</span>}
+                      </span>
+                    );
+                  })}
               </span>
               {z && (
                 <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${z.farbe}`} title={zustandText(auftrag)}>
