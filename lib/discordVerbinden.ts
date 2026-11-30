@@ -649,8 +649,8 @@ export async function kategorieAufbauen(): Promise<{ ok: boolean; text: string }
  *   twitch:  das Glitch-Logo (Twitch Purple) aus Twitchs Markenpaket brand.twitch.com/uploads/Twitch-Brand.zip, Datei unveraendert unter
  *            public/marken/twitch-glitch-purple.png (sha256 0a7bc78f...; das Paket d892d03a..., geholt am 30.11.2026 ueber GitHub Actions)
  *   comphub: public/logos/CompHub-Logo.png
- *   epic:    Epics eigene Seiten (Presse/Marke) sperren automatische Abrufe (403, auch von GitHub aus, 30.11.2026) - ohne offizielle Datei bleibt
- *            das Unicode-Zeichen. Liegt einmal eine offizielle Datei unter public/marken/epic-games.png, wird sie genommen.
+ *   epic:    public/marken/epic-games.png - das Zeichen, das die Anmeldeseite schon zeigt (public/icons/epic.svg), als PNG 128 x 128
+ *            (Epics Presse-Seiten sperren automatische Abrufe, 30.11.2026). Fehlt die Datei, bleibt das Unicode-Zeichen.
  */
 const LOGO_DATEIEN: Record<Marke, string> = {
   twitch: 'public/marken/twitch-glitch-purple.png',
