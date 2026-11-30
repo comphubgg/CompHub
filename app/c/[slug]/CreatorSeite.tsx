@@ -31,7 +31,7 @@ function SessionKarte({ slug, s }: { slug: string; s: SessionKurz }) {
       <p className="mt-1 text-sm text-slate-400">{s.modusName} · {s.spieleZahl} game{s.spieleZahl === 1 ? '' : 's'} · {ZUGANG[s.zugang] ?? s.zugang}</p>
       <div className="mt-3 flex flex-wrap gap-2 text-xs">
         {s.phase === 'kommt' && <span className={`rounded-full px-2.5 py-1 font-semibold ${s.anmeldungOffen ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-800 text-slate-400'}`}>{s.anmeldungOffen ? 'Sign-ups open' : 'Sign-ups closed'}</span>}
-        <span className="rounded-full bg-zinc-800 px-2.5 py-1 font-semibold text-slate-300">{s.angemeldet} / {s.plaetze} players</span>
+        {(s.phase !== 'vorbei' || s.angemeldet > 0) && <span className="rounded-full bg-zinc-800 px-2.5 py-1 font-semibold text-slate-300">{s.angemeldet} / {s.plaetze} signed up</span>}
         {s.gespielt > 0 && <span className="rounded-full bg-zinc-800 px-2.5 py-1 font-semibold text-slate-300">{s.gespielt}/{s.spieleZahl} games played</span>}
         {s.phase === 'vorbei' && s.sieger.length > 0 && <span className="rounded-full bg-amber-400/15 px-2.5 py-1 font-semibold text-amber-300">🏆 {s.sieger.join(' · ')}</span>}
       </div>
