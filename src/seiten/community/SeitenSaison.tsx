@@ -98,7 +98,7 @@ export function XpRechner() {
           <div className="pointer-events-none absolute -right-20 -top-28 h-80 w-80 rounded-full bg-akz/15 blur-3xl" />
           <p className="ueber relative">{tageProWoche < 7 ? `On each of your ${spieltage} play days` : 'Every day until the season ends'}</p>
           <p className="relative mt-2 flex flex-wrap items-baseline gap-x-4">
-            <span className="titel text-8xl text-white lg:text-9xl"><Zaehler wert={zeigeProTag} /></span>
+            <span className="titel text-7xl text-white sm:text-8xl lg:text-9xl"><Zaehler wert={zeigeProTag} /></span>
             <span className="titel text-4xl text-akz">XP</span>
           </p>
           <p className="relative mt-1 text-sm text-white/55">
