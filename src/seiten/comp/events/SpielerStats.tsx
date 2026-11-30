@@ -1,104 +1,32 @@
-import { motion } from 'framer-motion';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { flagge } from '../../../teile/Glas';
+import { Leer, Segment } from '../../../ds/Bausteine';
 import { useWer } from '../../../teile/Anmeldung';
 import { zahl } from './gemeinsam';
-import { type Eintrag, type LbSpieler, spielerName } from './Bestenliste';
-import { Hochkant } from './teile';
+import type { Eintrag, LbSpieler } from './Bestenliste';
+import { type Ergebnis, type RangSeite, type Ueberblick, genauHolen, holen, ueberblickHolen } from './spielerDaten';
+import { ERSTE, Kachel, type KachelStand, type Kennzahl, KENNZAHLEN, Spitzen, UeberblickTafel, spitzeVon, wertVon } from './StatKacheln';
+import StatRangliste from './StatRangliste';
+import SpielerTabelle from './SpielerTabelle';
+
+export { spielerStatsVorladen } from './spielerDaten';
 
 /*
- * Player stats eines Spieltags - dichte Tabelle wie bei Osirion: klebender Kopf, klebende Spielerspalte, Zahlen rechtsbuendig und tabellarisch, jede
- * Spalte sortierbar.
+ * Player stats eines Spieltags - aufgebaut wie auf main (Betreiber, 30.11.2026: "die Stats auf V2 muessen aussehen wie auf meiner Main-Version, also wie
+ * bei Osirion"): oben die Summen des Spieltags mit den Plattformen, darunter je Kennzahl der Beste, dann die Kacheln - je Kennzahl die besten 10 mit
+ * Flagge, zwei Reihen zu fuenf, der Rest hinter "Show more", oben rechts in jeder Kachel die ganze Rangliste ueber alle Spieler (StatRangliste). Die
+ * dichte Tabelle aller Spieler steht hinter "Full table" (SpielerTabelle). Optik: Design-System 3.0 (Flaechen, Akzentfarbe, Bebas-Titel).
  *
- * Tempo (Betreiber 28.11.: "laedt zu lange oder gar nicht"): /api/cup-spieler rechnet auf dem Server 7-30 s (gemessen 28.11. an Cups von S43:
- * Performance Eval 7 s, Scott Pilgrim Cup EU 17-28 s, Ranked Solo 14 s - unabhaengig von `limit`). Darum
- *   1. steht die Tabelle SOFORT da - aus der Bestenliste, die die Cup-Seite schon hat (Platz, Punkte, Spiele, Siege je Spieler); die Replay-Spalten
- *      (Elims, Schaden, Treffer ...) fuellen sich, sobald die Antwort da ist, bis dahin stehen dort ruhige Platzhalter und oben laeuft die Uhr;
- *   2. holt die Cup-Seite die Antwort schon beim Oeffnen vor (spielerStatsVorladen) - beim Klick auf den Reiter ist sie meist schon fertig;
- *   3. haelt ein Zwischenspeicher je Spieltag die Antwort (Reiterwechsel kostet nichts), live wird erst nach Ende der vorigen Abfrage neu gefragt.
- * Eine Suche ab drei Zeichen fragt zusaetzlich den Server im ganzen Feld (auch weit hinter den gezeigten 500).
- * Sternchen-Regel wie auf der Seite: solange nicht alle Runden gelesen sind, bekommen Spieler ohne elimsAusReplay ein Sternchen an den Replay-Werten.
+ * Tempo: nichts wartet auf alles.
+ *   - Die Summen kommen aus /api/cup-stats (~2 s), die Tabelle steht sofort aus der Bestenliste der Cup-Seite.
+ *   - Die Kacheln stehen sofort als Rahmen mit Titel; ihr Inhalt kommt aus /api/cup-spieler (7-30 s, die Cup-Seite holt es schon beim Oeffnen vor,
+ *     spielerStatsVorladen) - bis dahin laeuft nur IN den Kacheln ein Platzhalter. Keine Kachel laesst sich allein aus der Bestenliste rechnen: Epic
+ *     zaehlt dort je Team, und selbst im Solo weichen Elims und Ueberlebenszeit von den Replays ab (30.11.2026, PlayStation Cup EU: Elims bei 12 von
+ *     569 Spielern, Zeit bei 412 von 569) - eine Kachel, die erst Epics Zahl und dann eine andere zeigt, waere falsch.
+ *   - Kacheln mit `genau` (StatKacheln.tsx) holen danach ihre Top 10 aus der ganzen Rangliste, eine nach der anderen.
  */
 
-interface Zeile {
-  epicId: string; name: string; land?: string | null; rang?: number; platz?: number | null; spiele?: number; elims?: number; knocks?: number; tode?: number;
-  kd?: number; elimsJeMatch?: number; clutch?: number | null; damage?: number; damageTaken?: number; quote?: number | null; hits?: number; headshots?: number;
-  builds?: number; matsFarmed?: number; timeAlive?: number; distanz?: number; reboots?: number; timeInStorm?: number; elimsAusReplay?: boolean; partner?: string[];
-}
-interface Antwort {
-  vorhanden: boolean; spieler: Zeile[]; gesamt?: number; runden?: number; rundenGesamt?: number; hinweis?: string; streckeGeschaetzt?: boolean;
-  summen?: Record<string, number> | null; plattformen?: Record<string, number> | null; liveVorlaeufig?: boolean;
-}
-type Ergebnis = { art: 'ok'; d: Antwort } | { art: 'anmelden' } | { art: 'fehler' };
-
-/* ---------------------------------------------------------------- Abfrage mit Zwischenspeicher */
-const vorrat = new Map<string, { zeit: number; p: Promise<Ergebnis> }>();
-function abfragen(eventId: string, windowId: string, q = ''): Promise<Ergebnis> {
-  const ab = new AbortController();
-  const uhr = setTimeout(() => ab.abort(), 120_000);
-  return fetch(`/api/cup-spieler?window=${encodeURIComponent(windowId)}&event=${encodeURIComponent(eventId)}${q ? `&q=${encodeURIComponent(q)}` : ''}`, { signal: ab.signal })
-    .then(async (r): Promise<Ergebnis> => {
-      if (r.status === 401 || r.status === 403) return { art: 'anmelden' };
-      if (!r.ok) return { art: 'fehler' };
-      return { art: 'ok', d: await r.json() };
-    })
-    .catch((): Ergebnis => ({ art: 'fehler' }))
-    .finally(() => clearTimeout(uhr));
-}
-/** Holt die Player stats eines Spieltags (oder nimmt die gemerkte Antwort, solange sie juenger als `alter` ms ist). */
-function holen(eventId: string, windowId: string, alter = 10 * 60_000): Promise<Ergebnis> {
-  const k = `${eventId}|${windowId}`;
-  const da = vorrat.get(k);
-  if (da && Date.now() - da.zeit < alter) return da.p;
-  const p = abfragen(eventId, windowId).then((e) => { if (e.art === 'fehler') vorrat.delete(k); return e; });
-  vorrat.set(k, { zeit: Date.now(), p });
-  return p;
-}
-/** Fuer die Cup-Seite: die Antwort schon holen, bevor jemand den Reiter oeffnet. */
-export function spielerStatsVorladen(eventId: string, windowId: string) { void holen(eventId, windowId); }
-
-/* ---------------------------------------------------------------- Spalten */
-type Format = 'zahl' | 'dez' | 'zeit' | 'km';
-type Feld = 'platz' | 'punkte' | 'spiele' | 'siege' | 'elims' | 'knocks' | 'kd' | 'elimsJeMatch' | 'clutch' | 'damage' | 'damageTaken' | 'quote' | 'hits'
-  | 'headshots' | 'builds' | 'matsFarmed' | 'timeAlive' | 'distanz' | 'timeInStorm' | 'reboots';
-interface Spalte { feld: Feld; titel: string; lang?: string; f?: Format; replay?: boolean; klein?: boolean }
-/** Sofort da (aus der Bestenliste). */
-const BASIS: Spalte[] = [
-  { feld: 'platz', titel: 'Place', lang: 'Placement of the team on this match day' }, { feld: 'punkte', titel: 'Pts', lang: 'Points of the team' },
-  { feld: 'spiele', titel: 'Games' }, { feld: 'siege', titel: 'Wins', klein: true },
-];
-/** Aus den Replays (kommen nach). */
-const REPLAY: Spalte[] = [
-  { feld: 'elims', titel: 'Elims', replay: true }, { feld: 'knocks', titel: 'Knocks', replay: true }, { feld: 'kd', titel: 'K/D', f: 'dez', lang: 'from 5 games', replay: true },
-  { feld: 'elimsJeMatch', titel: 'Elims/G', f: 'dez', lang: 'Eliminations per game, from 5 games', replay: true }, { feld: 'clutch', titel: 'Clutch', lang: 'Clutch points', replay: true },
-  { feld: 'damage', titel: 'Damage', replay: true }, { feld: 'damageTaken', titel: 'Dmg taken', replay: true }, { feld: 'quote', titel: 'Ratio', f: 'dez', lang: 'Damage dealt / taken', replay: true },
-  { feld: 'hits', titel: 'Hits', replay: true }, { feld: 'headshots', titel: 'HS', lang: 'Headshots', replay: true }, { feld: 'builds', titel: 'Builds', replay: true },
-  { feld: 'matsFarmed', titel: 'Mats', lang: 'Materials farmed', replay: true }, { feld: 'timeAlive', titel: 'Alive', f: 'zeit', lang: 'Time alive', replay: true },
-  { feld: 'distanz', titel: 'Km', f: 'km', lang: 'Distance travelled', replay: true }, { feld: 'timeInStorm', titel: 'Storm', f: 'zeit', lang: 'Time in storm', replay: true },
-  { feld: 'reboots', titel: 'Reboots', replay: true },
-];
-/** Platzhalter-Spalten, solange die Replay-Antwort fehlt (danach nur die mit Werten). */
-const ERWARTET: Feld[] = ['elims', 'knocks', 'damage', 'damageTaken', 'hits', 'headshots', 'builds', 'timeAlive', 'distanz'];
-/** Die Tagesbesten oben. */
-const BESTE: Array<{ feld: Feld; titel: string; f?: Format }> = [
-  { feld: 'elims', titel: 'Top elims' }, { feld: 'damage', titel: 'Top damage' }, { feld: 'headshots', titel: 'Top headshots' },
-  { feld: 'builds', titel: 'Top builds' }, { feld: 'matsFarmed', titel: 'Top mats farmed' }, { feld: 'timeAlive', titel: 'Longest alive', f: 'zeit' },
-];
-const zeigen = (v: unknown, f?: Format) => {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
-  if (f === 'dez') return zahl(v, 2);
-  if (f === 'km') return zahl(v / 1000, 1);
-  if (f === 'zeit') { const m = Math.floor(v / 60); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m ${String(Math.round(v % 60)).padStart(2, '0')}s`; }
-  return zahl(v);
-};
-
-/** Eine Zeile der Tabelle: Spieler, Werte aus der Bestenliste, Werte aus den Replays (w). */
-interface Reihe { id: string; p: LbSpieler; platz?: number | null; punkte?: number; spiele?: number; siege?: number; partner: string[]; w?: Zeile }
-const wert = (r: Reihe, feld: Feld): number | undefined => {
-  const v = feld === 'platz' ? r.platz ?? r.w?.platz : feld === 'punkte' ? r.punkte : feld === 'siege' ? r.siege : feld === 'spiele' ? r.w?.spiele ?? r.spiele : r.w?.[feld];
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-};
+type Ansicht = 'kacheln' | 'tabelle';
 
 export default function SpielerStats({ eventId, windowId, live, spielerInfo, tabelle }: {
   eventId: string; windowId: string; live: boolean; spielerInfo: Map<string, LbSpieler>; tabelle: Eintrag[];
@@ -106,11 +34,13 @@ export default function SpielerStats({ eventId, windowId, live, spielerInfo, tab
   const [erg, setErg] = useState<Ergebnis | null>(null);
   const [seit, setSeit] = useState(Date.now());
   const [sek, setSek] = useState(0);
-  const [sort, setSort] = useState<{ feld: Feld; ab: boolean }>({ feld: 'platz', ab: false });
-  const [q, setQ] = useState('');
-  const [treffer, setTreffer] = useState<Zeile[] | null>(null);
-  const [zeige, setZeige] = useState(100);
   const [nochmal, setNochmal] = useState(0);
+  const [ueber, setUeber] = useState<Ueberblick | null | undefined>(undefined);
+  const [ansicht, setAnsicht] = useState<Ansicht>('kacheln');
+  const [voll, setVoll] = useState<Kennzahl | null>(null);
+  const [alle, setAlle] = useState(false);
+  const [markiert, setMarkiert] = useState<string | null>(null);
+  const [genau, setGenau] = useState<Record<string, { stand: string; s: RangSeite | null }>>({});
   const { oeffnen } = useWer();
 
   // ---- Replay-Werte holen (aus dem Vorrat); live nach Ende der vorigen Abfrage jede Minute neu
@@ -134,187 +64,140 @@ export default function SpielerStats({ eventId, windowId, live, spielerInfo, tab
     const i = setInterval(() => setSek(Math.round((Date.now() - seit) / 1000)), 1000);
     return () => clearInterval(i);
   }, [erg, seit]);
-
-  // ---- Suche im ganzen Feld (Server), sobald drei Zeichen da sind
+  // ---- Summen des Spieltags (schnell); live jede Minute neu
   useEffect(() => {
-    const t = q.trim();
-    setTreffer(null);
-    if (t.length < 3 || erg?.art !== 'ok') return;
-    let weg = false;
-    const uhr = setTimeout(() => abfragen(eventId, windowId, t).then((e) => { if (!weg) setTreffer(e.art === 'ok' ? e.d.spieler ?? [] : []); }), 500);
-    return () => { weg = true; clearTimeout(uhr); };
-  }, [q, eventId, windowId, erg?.art]);
+    let weg = false; let takt: ReturnType<typeof setTimeout> | undefined;
+    setUeber(undefined);
+    const runde = (alter?: number) => ueberblickHolen(eventId, windowId, alter).then((u) => {
+      if (weg) return;
+      setUeber((alt) => u ?? (alt === undefined ? null : alt));
+      if (live) takt = setTimeout(() => runde(55_000), 60_000);
+    });
+    runde(live ? 55_000 : undefined);
+    return () => { weg = true; if (takt) clearTimeout(takt); };
+  }, [eventId, windowId, live]);
+  // anderer Spieltag: zurueck zur Uebersicht
+  useEffect(() => { setVoll(null); setAlle(false); }, [eventId, windowId]);
 
   const d = erg?.art === 'ok' ? erg.d : null;
   const hatReplay = !!d?.vorhanden && !!d.spieler?.length;
   const teilweise = !!d?.rundenGesamt && (d.rundenGesamt ?? 0) > (d.runden ?? 0);
+  const stand = d?.aktualisiert ?? '';
+  const spieler = useMemo(() => d?.spieler ?? [], [d]);
+  // Kennzahlen mit Werten; solange die Antwort fehlt, die ersten zehn als Rahmen
+  const mitWerten = useMemo(() => (hatReplay ? KENNZAHLEN.filter((k) => spieler.some((z) => wertVon(z, k.feld) > 0)) : KENNZAHLEN.slice(0, ERSTE)), [hatReplay, spieler]);
+  const gezeigt = alle ? mitWerten : mitWerten.slice(0, ERSTE);
+  const schluessel = (feld: string) => `${eventId}|${windowId}|${feld}`;
 
-  // ---- Zeilen: alle Spieler der Bestenliste, dazu die Replay-Werte (und Spieler, die nur die Replays kennen)
-  const reihen = useMemo(() => {
-    const m = new Map<string, Reihe>();
-    for (const e of tabelle) for (const p of e.players) {
-      m.set(p.id, { id: p.id, p, platz: e.rank, punkte: e.points, spiele: e.games, siege: e.wins, partner: e.players.filter((x) => x.id !== p.id).map(spielerName) });
+  /*
+   * ---- Die genauen Top 10 der Kacheln, deren Spitze die gekuerzte Liste nicht sicher hat - der Reihe nach (spielerDaten.genauHolen). Gemerkt je
+   * Kennzahl mit dem Stand, zu dem sie gehoeren: kommt live ein neuer Stand, bleibt die alte Liste stehen (mit Kreisel), bis die neue da ist.
+   */
+  const genauFelder = gezeigt.filter((k) => k.genau).map((k) => k.feld).join(',');
+  useEffect(() => {
+    if (!hatReplay || !genauFelder) return;
+    let weg = false;
+    for (const feld of genauFelder.split(',')) {
+      const k = `${eventId}|${windowId}|${feld}`;
+      genauHolen(eventId, windowId, feld, stand).then((s) => {
+        if (weg) return;
+        // ein Fehlschlag beim Nachfassen ersetzt keine Liste, die schon dasteht
+        setGenau((g) => (g[k]?.stand === stand || (!s && g[k]?.s) ? g : { ...g, [k]: { stand, s } }));
+      });
     }
-    const dazu = (z: Zeile) => {
-      const r = m.get(z.epicId);
-      if (r) r.w = z;
-      else m.set(z.epicId, { id: z.epicId, p: spielerInfo.get(z.epicId) ?? { id: z.epicId, name: z.name, land: z.land }, platz: z.platz, partner: z.partner ?? [], w: z });
-    };
-    for (const z of d?.spieler ?? []) dazu(z);
-    for (const z of treffer ?? []) dazu(z);
-    return [...m.values()];
-  }, [tabelle, d, treffer, spielerInfo]);
+    return () => { weg = true; };
+  }, [hatReplay, genauFelder, eventId, windowId, stand]);
 
-  const replaySpalten = useMemo(() => (hatReplay
-    ? REPLAY.filter((s) => d!.spieler.some((z) => { const v = z[s.feld as keyof Zeile]; return typeof v === 'number' && v > 0; }))
-    : erg ? [] : REPLAY.filter((s) => ERWARTET.includes(s.feld))), [hatReplay, d, erg]);
-  const basisSpalten = useMemo(() => BASIS.filter((s) => (s.feld === 'siege' ? reihen.some((r) => (r.siege ?? 0) > 0) : true)), [reihen]);
-  const spalten = [...basisSpalten, ...replaySpalten];
-  const solo = (tabelle[0]?.players.length ?? 1) === 1;
+  const kachel = (k: Kennzahl): KachelStand => {
+    if (!hatReplay) return { k, zeilen: null };
+    if (!k.genau) return { k, zeilen: spitzeVon(spieler, k.feld) };
+    const e = genau[schluessel(k.feld)];
+    if (!e) return { k, zeilen: null, laedtGenau: true };
+    const neu = e.stand !== stand;
+    if (!e.s) return { k, zeilen: spitzeVon(spieler, k.feld), ungefaehr: true, laedtGenau: neu };
+    return { k, laedtGenau: neu, zeilen: e.s.zeilen.filter((z) => wertVon(z, k.feld) > 0).slice(0, 10).map((z, i) => ({ ...z, statRang: z.statRang ?? i + 1 })) };
+  };
+  const spitzen = mitWerten.slice(0, ERSTE).map((k) => ({ k, z: kachel(k).zeilen?.[0] ?? null }));
 
-  const liste = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    const vomServer = new Set((treffer ?? []).map((z) => z.epicId));
-    const l = t ? reihen.filter((r) => vomServer.has(r.id) || `${r.p.name} ${r.p.anzeige ?? ''} ${r.w?.name ?? ''}`.toLowerCase().includes(t)) : reihen;
-    // ohne Wert immer ans Ende, egal in welche Richtung sortiert wird
-    return [...l].sort((a, b) => {
-      const x = wert(a, sort.feld); const y = wert(b, sort.feld);
-      if (x === undefined || y === undefined) return x === undefined ? (y === undefined ? 0 : 1) : -1;
-      return sort.ab ? y - x : x - y;
-    });
-  }, [reihen, q, sort, treffer]);
-
-  const beste = useMemo(() => BESTE.map((b) => {
-    let top: Reihe | null = null; let best = 0;
-    for (const r of reihen) { const v = wert(r, b.feld); if (v !== undefined && v > best) { best = v; top = r; } }
-    return top ? { ...b, r: top as Reihe, v: best } : null;
-  }).filter((x): x is NonNullable<typeof x> => !!x), [reihen]);
-
-  const kopf = (feld: Feld) => setSort((s) => ({ feld, ab: s.feld === feld ? !s.ab : feld !== 'platz' }));
-  const plattformen = d?.plattformen ? Object.entries(d.plattformen).sort((a, b) => b[1] - a[1]) : [];
-  const plattSumme = plattformen.reduce((a, [, n]) => a + n, 0);
-
-  // ---- Zustand der Replay-Werte in einer Zeile (blockiert nie die Tabelle)
+  // ---- Stand der Replay-Werte in einer Zeile
+  const aktualisiert = stand && Number.isFinite(Date.parse(stand)) ? new Date(stand).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
   const zustand = !erg ? (
-    <span className="flex items-center gap-2 text-white/55">
+    <span className="flex items-center gap-2 text-xs text-white/55">
       <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/15 border-t-akz" />
       Reading replay stats <span className="zahl text-white/35">{sek}s</span>{sek > 12 && <span className="hidden text-white/35 md:inline">– big cups take up to 30 s</span>}
     </span>
   ) : erg.art === 'anmelden' ? (
-    <span className="flex items-center gap-2 text-white/55">Replay stats need a CompHub account. <button type="button" onClick={() => oeffnen('konto')} className="font-semibold text-akz hover:underline">Sign in</button></span>
+    <span className="text-xs text-white/55">Replay stats need a CompHub account. <button type="button" onClick={() => oeffnen('konto')} className="font-semibold text-akz hover:underline">Sign in</button></span>
   ) : erg.art === 'fehler' ? (
-    <span className="flex items-center gap-2 text-white/55">Replay stats aren't reachable right now. <button type="button" onClick={() => setNochmal((n) => n + 1)} className="font-semibold text-akz hover:underline">Retry</button></span>
+    <span className="text-xs text-white/55">Replay stats aren't reachable right now. <button type="button" onClick={() => setNochmal((n) => n + 1)} className="font-semibold text-akz hover:underline">Retry</button></span>
   ) : !hatReplay ? (
-    <span className="text-white/50">Per-player replay values are not read for this match day yet – placement and points below.</span>
+    <span className="text-xs text-white/50">Per-player replay values are not read for this match day yet.</span>
   ) : (
-    <span className="zahl text-white/50">
-      {teilweise ? <span className="text-amber-300/90">{zahl(d!.runden)} of {zahl(d!.rundenGesamt)} games read</span> : <>{zahl(d!.runden)} games read</>}
-      {d!.liveVorlaeufig && <span className="text-amber-300/90"> · live, provisional</span>}
+    <span className="zahl flex flex-wrap items-center gap-x-2 text-xs text-white/50">
+      <span className={`h-1.5 w-1.5 rounded-full ${live || teilweise ? 'animate-pulse bg-amber-300' : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'}`} />
+      {teilweise ? <span className="text-amber-300/90">{zahl(d!.runden)} of {zahl(d!.rundenGesamt)} games read</span> : <span>{zahl(d!.runden)} games read</span>}
+      {d!.liveVorlaeufig && <span className="text-amber-300/90">· live, provisional</span>}
+      {aktualisiert && <span className="text-white/35">· updated {aktualisiert}</span>}
     </span>
   );
-  const tafelLeer = erg && !beste.some((b) => b.feld !== 'elims');
 
+  if (voll) {
+    return (
+      <div className="p-3 sm:p-5">
+        <StatRangliste key={voll.feld} eventId={eventId} windowId={windowId} k={voll} stand={stand} auswahl={mitWerten} spielerInfo={spielerInfo} zurueck={() => setVoll(null)} wechseln={setVoll} />
+      </div>
+    );
+  }
+
+  const kachelnZeigen = !erg || hatReplay;
   return (
-    <div>
-      {/* ------------------------------------------------ Tagesbeste: kleine Kacheln, ein Klick sortiert danach (feste Hoehe, damit nichts springt) */}
-      {!tafelLeer && (
-        <div className="ohne-leiste flex gap-px overflow-x-auto border-b border-white/[0.06] bg-white/[0.06] md:grid md:grid-cols-3 xl:grid-cols-6">
-          {BESTE.map((b0, i) => {
-            const b = beste.find((x) => x.feld === b0.feld);
-            const an = sort.feld === b0.feld;
-            if (!b) return (
-              <div key={b0.feld} className="h-[68px] w-[190px] shrink-0 bg-fl px-4 py-3 md:w-auto">
-                <p className="text-[9px] font-semibold uppercase tracking-[0.2em] text-white/30">{b0.titel}</p>
-                <span className="mt-2 block h-5 w-20 rounded bg-white/[0.05]" />
+    <div className="space-y-4 p-3 sm:p-5">
+      {/* ------------------------------------------------ Werkzeugzeile: Ansicht, Stand der Replays */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+        <Segment id="ps-ansicht" klein wert={ansicht} onWahl={setAnsicht} wahl={[{ k: 'kacheln', titel: 'Overview' }, { k: 'tabelle', titel: 'Full table' }]} />
+        {zustand}
+        <Link to="/competitive/how-it-works" className="ml-auto text-[11px] text-white/35 transition hover:text-akz">How we count</Link>
+      </div>
+
+      {ansicht === 'tabelle' ? <SpielerTabelle eventId={eventId} windowId={windowId} erg={erg} spielerInfo={spielerInfo} tabelle={tabelle} /> : (
+        <>
+          <UeberblickTafel u={ueber} summen={d?.summen} runden={d?.runden} gesamt={d?.gesamt} plattformen={d?.plattformen} laedtSpieler={!erg} />
+
+          {kachelnZeigen ? (
+            <>
+              <Spitzen eintraege={spitzen} spielerInfo={spielerInfo} aufVoll={hatReplay ? setVoll : () => {}} markiert={markiert} setMarkiert={setMarkiert} />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                {gezeigt.map((k, i) => (
+                  <Kachel key={k.feld} s={kachel(k)} spielerInfo={spielerInfo} markiert={markiert} setMarkiert={setMarkiert} aufVoll={setVoll} teil={teilweise} verz={Math.min(i, 10) * 0.035} />
+                ))}
               </div>
-            );
-            return (
-              <motion.button key={b.feld} type="button" onClick={() => setSort({ feld: b.feld, ab: true })} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.04 }}
-                className={`flex h-[68px] w-[190px] min-w-0 shrink-0 items-center gap-3 px-4 text-left transition md:w-auto ${an ? 'bg-akz/10' : 'bg-fl hover:bg-white/[0.03]'}`}>
-                <Hochkant p={spielerInfo.get(b.r.id) ?? b.r.p} mass="h-12 w-9" rund="rounded-md" />
-                <span className="min-w-0">
-                  <span className={`block truncate text-[9px] font-semibold uppercase tracking-[0.2em] ${an ? 'text-akz' : 'text-white/40'}`}>{b.titel}</span>
-                  <span className="titel zahl block text-2xl">{zeigen(b.v, b.f)}</span>
-                  <span className="block truncate text-[11px] font-semibold text-white/70">{spielerName(spielerInfo.get(b.r.id) ?? b.r.p)}</span>
-                </span>
-              </motion.button>
-            );
-          })}
-        </div>
+              {hatReplay && mitWerten.length > ERSTE && (
+                <div className="flex justify-center">
+                  <button type="button" onClick={() => setAlle((x) => !x)} className="knopf !px-5">
+                    {alle ? 'Show less' : <>Show more <span className="zahl text-white/45">({mitWerten.length - ERSTE})</span></>}
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <Leer text={erg?.art === 'ok' ? 'Per-player replay values are not read for this match day yet – placement and points are in the full table.' : erg?.art === 'anmelden' ? 'Replay stats need a CompHub account.' : "Replay stats aren't reachable right now."}>
+              {erg?.art === 'ok' ? <button type="button" onClick={() => setAnsicht('tabelle')} className="knopf">Open the full table</button>
+                : erg?.art === 'anmelden' ? <button type="button" onClick={() => oeffnen('konto')} className="knopf-prim">Sign in</button>
+                  : <button type="button" onClick={() => setNochmal((n) => n + 1)} className="knopf">Retry</button>}
+            </Leer>
+          )}
+        </>
       )}
 
-      {/* ------------------------------------------------ Werkzeugzeile: Stand der Replays, Summen, Plattformen, Suche */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/[0.06] px-4 py-2.5 text-xs sm:px-5">
-        <span className="zahl font-semibold text-white/70">{zahl(Math.max(reihen.length, d?.gesamt ?? 0))} players</span>
-        {zustand}
-        {hatReplay && d!.summen && !teilweise && (
-          <span className="zahl hidden text-white/40 lg:inline">
-            {zahl(d!.summen.elims)} elims{d!.summen.damage ? ` · ${zahl(d!.summen.damage)} damage` : ''}{d!.summen.headshots ? ` · ${zahl(d!.summen.headshots)} headshots` : ''}
-          </span>
-        )}
-        {plattSumme > 0 && (
-          <span className="zahl hidden items-center gap-3 text-white/40 2xl:flex">
-            {plattformen.slice(0, 4).map(([n, c]) => <span key={n}>{n} <span className="text-white/65">{Math.round((c / plattSumme) * 100)}%</span></span>)}
-          </span>
-        )}
-        <input value={q} onChange={(e) => { setQ(e.target.value); setZeige(100); }} placeholder="Search a player…" className="eingabe ml-auto w-full !py-1.5 sm:w-56" />
-      </div>
-
-      {/* ------------------------------------------------ Tabelle: Kopf klebt oben, Spieler klebt links */}
-      <div className="max-h-[78vh] overflow-auto">
-        <table className="w-full min-w-max border-separate border-spacing-0 text-[13px]">
-          <thead>
-            <tr>
-              <th className="sticky left-0 top-0 z-30 w-10 border-b border-white/[0.08] bg-fl py-2 pl-4 pr-1 text-left text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40 sm:w-[52px] sm:pl-5">#</th>
-              <th className="sticky left-10 top-0 z-30 border-b border-r border-white/[0.08] bg-fl px-2 py-2 text-left text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40 sm:left-[52px]">Player</th>
-              {spalten.map((s, i) => {
-                const an = sort.feld === s.feld;
-                const warten = s.replay && !erg;
-                return (
-                  <th key={s.feld} title={s.lang} onClick={() => !warten && kopf(s.feld)} aria-sort={an ? (sort.ab ? 'descending' : 'ascending') : undefined}
-                    className={`sticky top-0 z-20 select-none whitespace-nowrap border-b border-white/[0.08] bg-fl px-2 py-2 text-right text-[10px] font-semibold uppercase tracking-[0.14em] transition ${warten ? 'text-white/25' : 'cursor-pointer hover:text-white'} ${an ? '!text-akz' : 'text-white/40'} ${i === basisSpalten.length ? 'border-l border-l-white/[0.06]' : ''} ${s.klein ? 'hidden sm:table-cell' : ''}`}>
-                    {s.titel}<span className="inline-block w-2.5 text-[8px]">{an ? (sort.ab ? '▼' : '▲') : ''}</span>
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {liste.slice(0, zeige).map((r, i) => {
-              const stern = teilweise && !!r.w && !r.w.elimsAusReplay;
-              const info = spielerInfo.get(r.id);
-              const land = info?.land || r.p.land || r.w?.land || info?.spielLand;
-              return (
-                <tr key={r.id} className="group/z">
-                  <td className="zahl sticky left-0 z-10 border-b border-white/[0.04] bg-fl py-1 pl-4 pr-1 text-[11px] font-bold text-white/35 group-hover/z:bg-[#141722] sm:pl-5">{i + 1}</td>
-                  <td className="sticky left-10 z-10 max-w-[170px] border-b border-r border-white/[0.04] border-r-white/[0.08] bg-fl px-2 py-1 group-hover/z:bg-[#141722] sm:left-[52px] sm:max-w-[320px]">
-                    <Link to={`/competitive/player/${r.id}`} className="flex min-w-0 items-center gap-2">
-                      {land ? <img src={flagge(land)} alt="" className="h-3 w-[18px] shrink-0 rounded-[2px] object-cover" /> : <span className="w-[18px] shrink-0" />}
-                      <span className="truncate font-semibold text-white transition hover:text-akz">{spielerName(info ?? r.p)}</span>
-                      {!solo && r.partner.length > 0 && <span className="hidden truncate text-[11px] text-white/35 xl:inline">w/ {r.partner.join(', ')}</span>}
-                    </Link>
-                  </td>
-                  {spalten.map((s, k) => {
-                    const v = wert(r, s.feld);
-                    const an = sort.feld === s.feld;
-                    return (
-                      <td key={s.feld} className={`zahl whitespace-nowrap border-b border-white/[0.04] px-2 py-1 text-right group-hover/z:bg-white/[0.03] ${k === basisSpalten.length ? 'border-l border-l-white/[0.06]' : ''} ${s.klein ? 'hidden sm:table-cell' : ''} ${an ? 'font-bold text-white' : v === undefined ? 'text-white/20' : s.feld === 'siege' && v > 0 ? 'font-semibold text-amber-300' : 'text-white/70'}`}>
-                        {s.replay && !erg ? <span className="ml-auto block h-2 w-8 rounded-sm bg-white/[0.06]" />
-                          : <>{s.feld === 'platz' && v !== undefined ? `#${v}` : zeigen(v, s.f)}{stern && s.replay && v !== undefined ? <span className="text-amber-300">*</span> : null}</>}
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {!liste.length && <p className="p-10 text-center text-sm text-white/45">{q ? (q.trim().length >= 3 && erg?.art === 'ok' && treffer === null ? 'Searching the whole field…' : 'No player matches this search.') : 'No results yet.'}</p>}
-      </div>
-      {liste.length > zeige && <div className="flex justify-center border-t border-white/[0.06] p-3"><button type="button" onClick={() => setZeige((x) => x + 200)} className="knopf">Show more ({zahl(liste.length - zeige)})</button></div>}
-      <p className="border-t border-white/[0.06] px-5 py-2.5 text-[11px] leading-relaxed text-white/40">
+      {/* ------------------------------------------------ woher die Zahlen kommen */}
+      <p className="text-[11px] leading-relaxed text-white/35">
         {teilweise && <><span className="text-amber-300">*</span> Not every game of this player has been read from the replays yet – replay values are provisional. </>}
-        Place, points and wins are the team's; everything else is per player, counted from the server replays. Distance in km{d?.streckeGeschaetzt ? ' (estimated from position samples)' : ''}.
+        Every value is per player, counted from the server replays of this match day{ansicht === 'tabelle' ? ' (place, points and wins are the team’s)' : ''}.
+        {d?.schadenAusReplay && ' In solo cups the top 10,000 players show Epic’s own damage and headshots.'}
+        {d?.streckeGeschaetzt && ' Distance is estimated – Epic doesn’t report it in team cups, it is projected from the replay positions.'}
+        {d?.schadenTeil && (d.schadenTeil.teams > 0
+          ? ` Damage, hits and headshots: from the full replays of all ${zahl(d.schadenTeil.matches)} games of the best ${zahl(d.schadenTeil.teams)} teams.`
+          : ` Damage, hits and headshots: ${zahl(d.schadenTeil.matches)} of ${zahl(d.schadenTeil.vonMindestens ?? d.schadenTeil.matches)} games fully read, the rest follows.`)}
       </p>
     </div>
   );
