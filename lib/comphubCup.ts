@@ -5,10 +5,11 @@ import {
   pruefeAnmeldung, auszaehlen, teamsBilden, gruppenBilden, ersteAuswahl, stellung, drinText, nichtDrinText, startText,
   MODI, CUP_NAME, CUP_ZIEL, CUP_X, SEITE,
 } from '@/lib/cupAnmeldung.mjs';
-import { handSetzen, teamVon, auftraegeBauen, vorfreundeMeldungen } from '@/lib/cupLobby.mjs';
-import { spielerSicht, OFFEN, vorfreundText } from '@/lib/lobbyAuftraege.mjs';
+import { handSetzen, teamVon, auftraegeBauen, vorfreundeMeldungen, freundHinweiseFaellig, lobbyNachrichtenFaellig } from '@/lib/cupLobby.mjs';
+import { spielerSicht, OFFEN, vorfreundText, freundHinweisText, beitrittSchritte, fristenPruefen, MODI as LOBBY_MODI } from '@/lib/lobbyAuftraege.mjs';
+import { auswahlNachricht, schluesselNachricht, problemNachricht, ergebnisNachricht, endeNachricht, freundNachricht, regelnPruefen } from '@/lib/lobbyNachrichten.mjs';
 import {
-  lobbyStatus, lobbyAuftraege, lobbySchicken, lobbyAbbrechen, lobbyVorfreunde, lobbyVorfreundeMelden, type LobbyAuftrag, type LobbyVorfreund,
+  lobbyStatus, lobbyAuftraege, lobbySchicken, lobbyAbbrechen, lobbyVorfreunde, lobbyVorfreundeMelden, lobbyVorfreundErneut, type LobbyAuftrag, type LobbyAuftragNeu, type LobbyVorfreund,
 } from '@/lib/lobbyDienst';
 
 /*
@@ -43,8 +44,20 @@ export interface CupStand {
   discord?: Record<string, { kanal: string; nachricht: string }>;
   /** Cup-Tag: gehobene Haende (Konto -> wann, woher) - lib/cupLobby.mjs. */
   haende?: Record<string, { zeit: number; quelle: 'seite' | 'discord' }>;
-  /** Lobby-Bots: der Custom-Schluessel (NUR hier und beim Lobby-Dienst, nie in einer Antwort an Spieler) und je Team die Id des letzten Auftrags. */
-  lobby?: { schluessel?: string; runde?: number; auftraege: Record<string, string> };
+  /**
+   * Lobby-Bots: der Custom-Schluessel (NUR hier und beim Lobby-Dienst, nie in einer Antwort an Spieler), je Team die Id des letzten Auftrags,
+   * der Weg ('beitritt' Standard | 'eigen'), Fristen je Schritt (s), die Regeln des Veranstalters (in der "Key is set"-DM), ob die Befoerderung
+   * noetig ist (Stand heute ja - erst abschalten, wenn --probe-zwei/--probe-spieler "ohne Befoerderung: MOEGLICH" zeigt), und wer welche
+   * Nachricht schon hat (gesendet: je Auftrag und Endzustand; freundHinweise: je Konto und Grund; ergebnis/ende: je Konto).
+   */
+  lobby?: {
+    schluessel?: string; runde?: number; auftraege: Record<string, string>;
+    modus?: 'beitritt' | 'eigen'; fristen?: { freund?: number; beitritt?: number; leiter?: number }; regeln?: string; ohneBefoerdern?: boolean;
+    gesendet?: Record<string, Record<string, number>>;
+    freundHinweise?: Record<string, Record<string, { art: string; zeit: number }>>;
+    ergebnis?: Record<string, { art: string; zeit: number }>;
+    ende?: Record<string, { art: string; zeit: number }>;
+  };
 }
 
 const DATEI = 'comphub-cup.json';
@@ -135,6 +148,8 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
     stimmen: { zahl: stimmen.zahl, gesamt: stimmen.gesamt },
     angemeldet: liste.length,
     streams,
+    /** Wie der Lobby-Bot ins Team kommt (fuer die Anleitung auf /cup): Weg und ob der Partyleiter ihn befoerdern muss. */
+    lobbyWeg: { modus: s.lobby?.modus ?? 'beitritt', befoerdern: mitBefoerdern(s) },
     ich: konto ? {
       name: konto.name,
       epicVerifiziert: Boolean(konto.epicVerifiziert && konto.epicId),
@@ -153,7 +168,7 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
       hand: Boolean(s.haende?.[konto.id]),
       lobby: meinAuftrag && konto.epicId ? spielerSicht(meinAuftrag, konto.epicId) : null,
       vorfreund: vor && meldungen.some((m) => m.epicId === eigeneEpic)
-        ? { botName: meinVor?.botName ?? null, zustand: meinVor?.zustand ?? null, text: vorfreundText(meinVor) as string }
+        ? { botName: meinVor?.botName ?? null, zustand: meinVor?.zustand ?? null, grund: meinVor?.grund ?? null, text: vorfreundText(meinVor) as string }
         : null,
     } : null,
     admin: admin ? {
@@ -172,8 +187,15 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
         dienst,
         schluesselGesetzt: Boolean(s.lobby?.schluessel),
         haende: s.haende ?? {},
-        auftraege: Object.fromEntries(Object.entries(s.lobby?.auftraege ?? {}).map(([team, id]) => [team, auftraege[id] ?? null])),
+        auftraege: Object.fromEntries(Object.entries(s.lobby?.auftraege ?? {}).map(([team, id]) => [team, auftraege[id] ? { ...auftraege[id], schritteBeitritt: beitrittSchritte(auftraege[id]) } : null])),
         vorfreunde: vor ?? {},
+        modus: s.lobby?.modus ?? 'beitritt',
+        fristen: { freund: 30, beitritt: 30, leiter: 30, ...(s.lobby?.fristen ?? {}) },
+        regeln: s.lobby?.regeln ?? '',
+        ohneBefoerdern: Boolean(s.lobby?.ohneBefoerdern),
+        freundHinweise: s.lobby?.freundHinweise ?? {},
+        ergebnisGesendet: Object.keys(s.lobby?.ergebnis ?? {}).length,
+        endeGesendet: Object.keys(s.lobby?.ende ?? {}).length,
       },
     } : null,
   };
@@ -291,10 +313,10 @@ export async function cupLobbyDispatch(e: { schluessel?: string; nur?: unknown }
   const ids = Object.entries(s.lobby?.auftraege ?? {});
   const stand = await lobbyAuftraege(ids.map(([, id]) => id));
   const laufend = ids.filter(([, id]) => stand[id] && OFFEN.has(stand[id].zustand)).map(([team]) => team);
-  const b = auftraegeBauen(s, { nur, schluessel, runde: s.lobby?.runde ?? 1, laufend });
+  const b = auftraegeBauen(s, { nur, schluessel, runde: s.lobby?.runde ?? 1, laufend, modus: s.lobby?.modus ?? 'beitritt', fristen: s.lobby?.fristen ?? {} });
   if (!b.ok) return { ok: false, text: b.fehler ?? 'Not possible.' };
   if (!b.auftraege.length) return { ok: false, text: nur === 'haende' ? 'No raised hands (outside teams already being handled).' : 'No selected team to send (all already running?).' };
-  const r = await lobbySchicken(b.auftraege.map((x) => x.auftrag));
+  const r = await lobbySchicken(b.auftraege.map((x) => x.auftrag) as LobbyAuftragNeu[]);
   if (r.text) return { ok: false, text: r.text };
   const teamVonId = new Map(b.auftraege.map((x) => [x.auftrag.id, x.team]));
   await aendereCup((x) => {
@@ -306,6 +328,9 @@ export async function cupLobbyDispatch(e: { schluessel?: string; nur?: unknown }
       for (const kid of team.split('+')) if (x.haende) delete x.haende[kid];
     }
   });
+  // Die Schritte per DM an den Teamchef (nicht abwarten - die Tafel soll sofort antworten).
+  const angenommen = new Set(r.angenommen);
+  void lobbyAuswahlNachrichten(b.auftraege.filter((x) => angenommen.has(x.auftrag.id)) as Array<{ leiterKonto: string; auftrag: { leiter: string; modus: string; fristen: Record<string, number> } }>, s).catch(() => {});
   const fehler = Object.entries(r.fehler);
   return {
     ok: r.angenommen.length > 0,
@@ -315,6 +340,164 @@ export async function cupLobbyDispatch(e: { schluessel?: string; nur?: unknown }
       b.ohneEpic.length ? `Without verified Epic id (skipped): ${b.ohneEpic.join(', ')}.` : '',
     ].filter(Boolean).join(' '),
   };
+}
+
+/* ------------------------------------------------------------ Nachrichten der Lobby-Bots (lib/lobbyNachrichten.mjs) */
+
+type Inhalt = { embeds: unknown[]; components?: unknown[]; text: string };
+/** Eine Nachricht an einen Spieler: Discord-DM -> sein Chat unter "Chats" -> E-Mail. -> 'dm' | 'chat' | 'mail' | 'seite' (nicht erreicht) | 'token'. */
+async function lobbySenden(kontoId: string, inhalt: Inhalt, betreff: string): Promise<'dm' | 'chat' | 'mail' | 'seite' | 'token'> {
+  const k = await nachId(kontoId);
+  if (k?.dienste?.discord) {
+    const { cupEmbedNachricht } = await import('@/lib/discord');
+    const r = await cupEmbedNachricht(k.dienste.discord, inhalt).catch(() => null);
+    if (r === 'dm' || r === 'chat') return r;
+    if (r === 'token') return 'token';
+  }
+  if (k?.email && versandDa()) {
+    const ok = await sendeMail({ an: k.email, betreff, text: inhalt.text, knopf: { titel: 'Open the cup page', ziel: SEITE } }).catch(() => false);
+    if (ok) return 'mail';
+  }
+  return 'seite';
+}
+
+const mitBefoerdern = (s: CupStand) => (s.lobby?.modus ?? 'beitritt') === 'beitritt' && !s.lobby?.ohneBefoerdern;
+
+/** Beim Dispatch: je Team die Schritte an den Teamchef (blau). Im Weg 'eigen' gibt es keine Beitrittsanfrage - dann die kurze Fassung. */
+async function lobbyAuswahlNachrichten(liste: Array<{ leiterKonto: string; auftrag: { leiter: string; modus: string; fristen: Record<string, number> } }>, s: CupStand) {
+  const vor = (await lobbyVorfreunde(liste.map((x) => x.auftrag.leiter))) ?? {};
+  for (const x of liste) {
+    const v = vor[x.auftrag.leiter];
+    const bot = v?.botName ?? 'your CompHub bot';
+    const inhalt = x.auftrag.modus === 'eigen'
+      ? problemlosEigen(bot)
+      : auswahlNachricht({ bot, fristen: { freund: 30, beitritt: 30, leiter: 30, ...(s.lobby?.fristen ?? {}) }, schonFreund: v?.zustand === 'ja', mitBefoerdern: mitBefoerdern(s), event: CUP_NAME, seite: SEITE });
+    await lobbySenden(x.leiterKonto, inhalt as Inhalt, `${CUP_NAME}: you're up`);
+    await new Promise((w) => setTimeout(w, 400));
+  }
+}
+function problemlosEigen(bot: string): Inhalt {
+  const n = auswahlNachricht({ bot, schonFreund: true, mitBefoerdern: false, event: CUP_NAME, seite: SEITE }) as Inhalt;
+  const e = n.embeds[0] as { description: string };
+  e.description = `Your team has been picked for **${CUP_NAME}**. Your CompHub lobby bot is \`${bot}\`.\n\n**1.** Accept the **party invite** from \`${bot}\` in Fortnite (the key is already set in its party).\n**2.** As soon as \`${bot}\` has **left the party**, ready up right away.`;
+  return n;
+}
+
+/**
+ * Laeuft im Dienst "web" alle 20 s (instrumentation-node.ts): Nachrichten zu fertigen Auftraegen (gruen: Schluessel steht + Regeln; rot: abgelehnt,
+ * Frist abgelaufen, Fehler) - je Auftrag und Zustand einmal; alle 5 Minuten zusaetzlich die Freundschafts-Nachrichten (gesendet/blockiert/
+ * fehlgeschlagen - je Spieler und Grund einmal). Ohne laufenden Cup tut es nichts.
+ */
+let letzteFreundRunde = 0;
+export async function cupLobbyNachrichten({ erinnern = false } = {}): Promise<{ ok: boolean; text: string }> {
+  const s = await liesCup();
+  if (s.phase !== 'geschlossen' || !s.modus) return { ok: false, text: 'Close the vote first.' };
+  const zahl = { lobby: 0, freund: 0, nicht: 0 };
+  let token = false;
+  // 1. Fertige Auftraege
+  const ids = Object.entries(s.lobby?.auftraege ?? {});
+  if (ids.length) {
+    const stand = await lobbyAuftraege(ids.map(([, id]) => id));
+    const jeTeam = Object.fromEntries(ids.map(([team, id]) => [team, stand[id] ?? null]));
+    for (const f of lobbyNachrichtenFaellig(s, jeTeam) as Array<{ team: string; auftrag: LobbyAuftrag; zustand: string; leiterKonto: string; merke: string }>) {
+      const bot = f.auftrag.botName ?? 'your CompHub bot';
+      let inhalt: Inhalt;
+      if (f.zustand === 'fertig') {
+        const andere = f.auftrag.mitglieder.filter((m) => m.epicId !== (f.auftrag.gastgeber ?? f.auftrag.leiter));
+        const vor = (await lobbyVorfreunde(andere.map((m) => m.epicId))) ?? {};
+        inhalt = schluesselNachricht({ bot, regeln: s.lobby?.regeln ?? '', mitspielerOffen: andere.filter((m) => vor[m.epicId]?.zustand !== 'ja').map((m) => m.name || 'a teammate'), seite: SEITE }) as Inhalt;
+      } else if (f.zustand === 'abgelehnt') inhalt = problemNachricht({ grund: 'abgelehnt', bot, fremde: (f.auftrag.fremde ?? []).map((x) => ({ name: x.name, warum: x.warum })), seite: SEITE }) as Inhalt;
+      else inhalt = problemNachricht({ grund: f.zustand, bot, text: f.auftrag.grund ?? '', seite: SEITE }) as Inhalt;
+      const art = await lobbySenden(f.leiterKonto, inhalt, `${CUP_NAME}: lobby`);
+      if (art === 'token') { token = true; break; }
+      await aendereCup((x) => {
+        x.lobby = { ...(x.lobby ?? { auftraege: {} }) };
+        x.lobby.gesendet = { ...(x.lobby.gesendet ?? {}), [f.merke]: { ...(x.lobby.gesendet?.[f.merke] ?? {}), [f.zustand]: Date.now() } };
+      });
+      zahl.lobby += 1;
+    }
+  }
+  // 2. Freundschaft mit dem eigenen Bot (alle 5 Minuten, oder sofort mit erinnern)
+  if (!token && (erinnern || Date.now() - letzteFreundRunde > 5 * 60_000)) {
+    letzteFreundRunde = Date.now();
+    const meldungen = vorfreundeMeldungen(s) as Array<{ epicId: string }>;
+    const vor = meldungen.length ? await lobbyVorfreunde(meldungen.map((m) => m.epicId)) : {};
+    if (vor) {
+      // Gesammelt schreiben (je 10 Nachrichten ein Commit ins Daten-Archiv statt einer je Nachricht).
+      let offen: Array<{ kontoId: string; grund: string; art: string }> = [];
+      const merken = async () => {
+        if (!offen.length) return;
+        const l = offen; offen = [];
+        await aendereCup((x) => {
+          x.lobby = { ...(x.lobby ?? { auftraege: {} }) };
+          const h = { ...(x.lobby.freundHinweise ?? {}) };
+          for (const e of l) h[e.kontoId] = { ...(h[e.kontoId] ?? {}), [e.grund]: { art: e.art, zeit: Date.now() } };
+          x.lobby.freundHinweise = h;
+        });
+      };
+      for (const f of freundHinweiseFaellig(s, vor, { erinnern }) as Array<{ kontoId: string; grund: string; bot: string; zustand: string }>) {
+        const inhalt = freundNachricht(freundHinweisText(f.bot, f.grund, { zustand: f.zustand, seite: SEITE }), f.grund, { seite: SEITE }) as Inhalt;
+        const art = await lobbySenden(f.kontoId, inhalt, `${CUP_NAME}: your lobby bot ${f.bot}`);
+        if (art === 'token') { token = true; break; }
+        if (art === 'seite') { zahl.nicht += 1; continue; }
+        offen.push({ kontoId: f.kontoId, grund: f.grund, art });
+        if (offen.length >= 10) await merken();
+        zahl.freund += 1;
+        await new Promise((w) => setTimeout(w, 400));
+      }
+      await merken();
+    }
+  }
+  return {
+    ok: !token,
+    text: [`Lobby messages: ${zahl.lobby}, bot friendship messages: ${zahl.freund}.`, zahl.nicht ? `${zahl.nicht} not reachable (no Discord/email).` : '',
+      token ? 'Discord rejected the bot token (401).' : ''].filter(Boolean).join(' '),
+  };
+}
+
+/** Admin: "Send 'track your results'" (nach dem ersten eingelesenen Spiel) / "Send 'event finished'" - an alle ausgewaehlten Spieler, je einmal. */
+export async function cupErgebnisNachricht(art: 'ergebnis' | 'ende'): Promise<{ ok: boolean; text: string }> {
+  const s = await liesCup();
+  if (s.phase !== 'geschlossen' || !s.modus) return { ok: false, text: 'Close the vote first.' };
+  const link = `${SEITE}#leaderboard`;
+  const inhalt = (art === 'ergebnis' ? ergebnisNachricht({ event: CUP_NAME, link }) : endeNachricht({ event: CUP_NAME, link })) as Inhalt;
+  const schon = s.lobby?.[art] ?? {};
+  const auswahl = new Set(s.auswahl);
+  let n = 0; let token = false;
+  for (const t of teamsBilden(s.anmeldungen, s.modus)) {
+    if (!auswahl.has(t.schluessel)) continue;
+    for (const sp of t.spieler) {
+      if (schon[sp.id]) continue;
+      const r = await lobbySenden(sp.id, inhalt, art === 'ergebnis' ? `${CUP_NAME}: follow your results` : `${CUP_NAME}: finished`);
+      if (r === 'token') { token = true; break; }
+      if (r === 'seite') continue;
+      await aendereCup((x) => { x.lobby = { ...(x.lobby ?? { auftraege: {} }) }; x.lobby[art] = { ...(x.lobby[art] ?? {}), [sp.id]: { art: r, zeit: Date.now() } }; });
+      n += 1;
+      await new Promise((w) => setTimeout(w, 400));
+    }
+    if (token) break;
+  }
+  return { ok: !token, text: token ? 'Discord rejected the bot token (401).' : `Sent to ${n} player${n === 1 ? '' : 's'}.` };
+}
+
+/** Admin: Weg, Fristen, Regeln, Befoerderung (Lobby-Bots). */
+export async function cupLobbyEinstellen(e: { modus?: unknown; fristen?: unknown; regeln?: unknown; ohneBefoerdern?: unknown }): Promise<{ ok: boolean; text: string }> {
+  await aendereCup((s) => {
+    s.lobby = { ...(s.lobby ?? { auftraege: {} }) };
+    if (typeof e.modus === 'string' && (LOBBY_MODI as string[]).includes(e.modus)) s.lobby.modus = e.modus as 'beitritt' | 'eigen';
+    if (e.fristen && typeof e.fristen === 'object') s.lobby.fristen = fristenPruefen(e.fristen);
+    if (typeof e.regeln === 'string') s.lobby.regeln = regelnPruefen(e.regeln);
+    if (typeof e.ohneBefoerdern === 'boolean') s.lobby.ohneBefoerdern = e.ohneBefoerdern;
+  });
+  return { ok: true, text: 'Lobby settings saved.' };
+}
+
+/** Spieler auf /cup: "Send again" - der Bot schickt die Freundschaftsanfrage neu (nach dem Einschalten der Anfragen in Epic). */
+export async function cupFreundErneut(k: Konto): Promise<{ ok: boolean; fehler?: string }> {
+  const e = String(k.epicId ?? '').replace(/-/g, '').toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(e)) return { ok: false, fehler: 'Verify your Epic account first.' };
+  const r = await lobbyVorfreundErneut(e);
+  return r ?? { ok: false, fehler: 'The lobby bots are not reachable right now.' };
 }
 
 /** Einen laufenden Auftrag abbrechen (Team-Schluessel) - der Bot verlaesst die Party. */

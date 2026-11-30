@@ -21,8 +21,10 @@
  *   node scripts/lobby-dienst.mjs --probe [--zugang datei.json] [--schluessel KEY]
  *        Ein Bot allein: anmelden, private Party erstellen, Schluessel setzen, bei Epic zuruecklesen, verlassen, abmelden. Beruehrt keinen Spieler.
  *   node scripts/lobby-dienst.mjs --probe-zwei [--schluessel KEY]
- *        Zwei Bot-Konten (LOBBY_BOT_1 und _2): Freundschaft, Party, Schluessel, Einladung, Beitritt, Leiter wechseln, verlassen - Bot 2 liest den
- *        Schluessel zurueck. Der volle Ablauf, nur zwischen eigenen Bots.
+ *        Zwei Bot-Konten (LOBBY_BOT_1 = "Team", _2 = Lobby-Bot): der Weg 'beitritt' - Beitrittsanfrage, alle Versuche, den Schluessel OHNE
+ *        Befoerderung zu setzen, dann mit Befoerderung (nur EOS / beide), Lesbarkeit fuer ein Mitglied, Rueckgabe, Verlassen. Ergebnistabelle.
+ *   node scripts/lobby-dienst.mjs --probe-spieler <Epic-Id> [--schluessel KEY]
+ *        Bot 1 gegen einen echten Fortnite-Client (Spieler klickt nach Ansage): was der echte Client beim Beitritt, Befoerdern und Zurueckgeben tut.
  *   Ausgabe der Proben: jeder Schritt mit HTTP-Status und Dauer. Nie Schluessel/Token; Konto-Ids gekuerzt.
  */
 import fs from 'node:fs/promises';
@@ -189,13 +191,36 @@ function warteAuf(c, ereignis, filter, ms) {
   });
 }
 
+/** Rohe Abrufe fuer die Probe (an fnbr vorbei, damit Epic selbst antwortet - nicht fnbrs eigene Leiter-Pruefung). */
+async function roh(c, methode, url, data, store = 'fortnite') {
+  const { Enums } = await fnbr().catch(() => ({ Enums: null }));
+  const key = store === 'eos' ? (Enums?.AuthSessionStoreKey?.FortniteEOS ?? 'fortniteEOS') : (Enums?.AuthSessionStoreKey?.Fortnite ?? 'fortnite');
+  return c.http.epicgamesRequest({ method: methode, url, ...(data ? { headers: { 'Content-Type': 'application/json' }, data } : {}) }, key);
+}
+const BR = 'https://party-service-prod.ol.epicgames.com/party/api/v1/Fortnite';
+const EOS_PARTY = 'https://api.epicgames.dev/epic/party/internal/v2';
+
+/*
+ * --probe-zwei: der Weg 'beitritt' zwischen zwei eigenen Bots. A spielt das Team (macht eine private Party wie ein Spieler), B ist der Lobby-Bot.
+ * Ziel (Betreiber, 30.11.2026): so wie Yunite - der Spieler nimmt NUR die Beitrittsanfrage an, keine Befoerderung. Darum probiert B, bevor A ihn
+ * befoerdert, jeden Weg, den die Schnittstellen hergeben, den Schluessel als einfaches Mitglied zu setzen; jeder Versuch steht mit Epics Antwort
+ * in der Tabelle. Danach der Weg mit Befoerderung: wer sieht den Schluessel, bleibt er beim Zurueckgeben und nach dem Gehen?
+ * Grenze: A ist ein fnbr-Bot, kein echtes Fortnite. Was ein echter Fortnite-Client tut (z. B. den Schluessel beim Leiterwechsel ueberschreiben),
+ * zeigt erst --probe-spieler mit einem echten Spieler.
+ */
 async function probeZwei() {
   const z = await zugaengeLaden();
-  if (z.length < 2) { plog(`PROBE zwei: braucht zwei Bot-Konten (LOBBY_BOT_1 und LOBBY_BOT_2), gefunden ${z.length}`); await probeEnde(false); }
+  if (z.length < 2) { plog(`PROBE zwei: braucht zwei Bot-Konten (LOBBY_BOT_1 und LOBBY_BOT_2), gefunden ${z.length} - die Bots sind noch nicht verbunden, nichts bewiesen`); await probeEnde(false); }
   const KEY = arg('--schluessel') || `chprobe${crypto.randomInt(1000, 9999)}`;
   const A = await botClient(z[0], { protokoll: httpProtokoll('A') });
   const B = await botClient(z[1], { protokoll: httpProtokoll('B') });
   const a = A.c; const b = B.c;
+  const tabelle = [];
+  const zeile = (frage, antwort, beleg = '') => { tabelle.push([frage, antwort, beleg]); plog(`PROBE | ${frage} | ${antwort}${beleg ? ` | ${beleg}` : ''}`); };
+  /** Einen Versuch ausfuehren: -> 'erlaubt' | 'verboten (<Epic-Code>)' | 'Fehler (...)'. */
+  const versuch = async (fn) => { try { await fn(); return 'erlaubt'; } catch (e) { const code = e?.code ?? e?.response?.data?.errorCode ?? ''; return /forbidden|permission|not_leader|PartyPermission/i.test(`${code} ${e?.constructor?.name}`) ? `verboten (${code || e?.constructor?.name})` : `Fehler (${fehlerText(e) || e?.constructor?.name})`; } };
+  const keyBei = async (c) => (await c.getRawFortniteParty(c.party.id).catch(() => null))?.meta?.['Default:CustomMatchKey_s'] ?? null;
+  const captain = async (c) => (await c.getRawFortniteParty(c.party.id).catch(() => null))?.members?.find((m) => m.role === 'CAPTAIN')?.account_id ?? null;
   let ok = true;
   try {
     await schritt('beide anmelden', async () => { await Promise.all([a.login(), b.login()]); return { A: a.user.self.displayName, B: b.user.self.displayName }; });
@@ -208,27 +233,162 @@ async function probeZwei() {
       return 'neu befreundet';
     });
     for (const c of [a, b]) if (c.party) await c.party.leave(false).catch(() => {});
-    await schritt('A: Party erstellen + Schluessel', async () => { await a.createParty({ maxSize: 4 }); await a.party.setCustomMatchmakingKey(KEY); return (await lobbyMeta(a, a.party)).customKey; });
+
+    // 1. A = "Team": private Party (wie ein Spieler, der mit seinem Team in einer Party sitzt).
+    await schritt('A: private Party (als "Team")', async () => { await a.createParty({ maxSize: 4 }); return { lobby: kurz(a.party.id), privat: a.party.isPrivate, build: a.config.partyBuildId }; });
+
+    // 2. B kommt per Beitrittsanfrage hinein; A nimmt an (in Fortnite: Benachrichtigung annehmen = A laedt B ein).
+    let anfrageKam = false;
+    a.on('party:joinrequest', (r) => { if (r.sender?.id === b.user.self.id) { anfrageKam = true; r.accept().catch((e) => plog(`A nimmt Anfrage nicht an: ${fehlerText(e)}`)); } });
     b.on('party:invite', (inv) => { if (inv.sender?.id === a.user.self.id) inv.accept().catch((e) => plog(`B Einladung: ${fehlerText(e)}`)); });
-    await schritt('A laedt B ein, B nimmt an', async () => {
-      const beigetreten = warteAuf(a, 'party:member:joined', (m) => m.id === b.user.self.id, 60_000);
-      await a.party.invite(b.user.self.id);
-      await beigetreten;
-      return { groesse: a.party.size };
+    const presence = b.friend.list.get(a.user.self.id)?.party;
+    zeile('A (privat) in B\'s Presence: Party-Id sichtbar / privat', presence ? `${presence.id ? 'ja' : 'nein'} / ${presence.isPrivate}` : 'keine Presence');
+    await schritt('B: Beitrittsanfrage an A, A nimmt an, B tritt bei', async () => {
+      const drin = warteAuf(a, 'party:member:joined', (m) => m.id === b.user.self.id, 45_000);
+      await b.sendRequestToJoin(a.user.self.id);
+      await drin;
+      return { groesse: a.party.size, anfrageKamBeiA: anfrageKam };
     });
-    await schritt('A macht B zum Leiter', async () => { await a.party.promote(b.user.self.id); await new Promise((r) => setTimeout(r, 2000)); return { leiter: kurz(a.party.leader?.id) }; });
-    await schritt('A verlaesst die Party', async () => { await a.party.leave(false); return 'raus'; });
-    await new Promise((r) => setTimeout(r, 2000));
-    const m = await schritt('B liest Schluessel/Leiter', () => lobbyMeta(b, b.party));
-    if (m.customKey !== KEY) { ok = false; plog(`PROBE FEHL Schluessel nach Leiterwechsel: "${m.customKey}"`); } else plog('PROBE ok   Schluessel bleibt nach Leiterwechsel + Verlassen');
-    if (!b.party?.me?.isLeader) { ok = false; plog('PROBE FEHL B ist nicht Leiter'); } else plog('PROBE ok   B ist Leiter');
-    await schritt('B raeumt auf', async () => { await b.party.setCustomMatchmakingKey(''); await b.party.leave(false); return 'raus'; });
+    zeile('Beitrittsanfrage kommt beim Leiter an (party:joinrequest)', anfrageKam ? 'ja' : 'nein');
+    zeile('B in A\'s Party (EOS + Fortnite-Lobby)', a.party?.members?.has(b.user.self.id) && b.party?.id === a.party?.id ? 'ja' : 'nein', `Lobby ${kurz(b.party?.id)}`);
+    zeile('Fortnite-Lobby-Captain nach dem Beitritt', (await captain(a)) === a.user.self.id ? 'A (Team)' : kurz(await captain(a)));
+
+    // Emote ohne Besitz: B (besitzt keine Emotes) setzt eins, A liest B's Mitglieds-Meta zurueck.
+    for (const eid of [EMOTE_OK, EMOTE_NEIN].filter(Boolean)) {
+      const r = await versuch(() => b.party.me.setEmote(eid));
+      await warte(1500);
+      const raw = await a.getRawFortniteParty(a.party.id).catch(() => null);
+      const meta = raw?.members?.find((m) => m.account_id === b.user.self.id)?.meta?.['Default:FrontendEmote_j'] ?? '';
+      zeile(`Emote ${eid} ohne Besitz setzen (A liest B's Mitglieds-Meta)`, `${r}; bei A: ${String(meta).includes(eid) ? 'sichtbar' : 'nicht sichtbar'}`);
+    }
+    await b.party.me.clearEmote?.().catch(() => {});
+
+    // 3. Ohne Befoerderung: alle Wege, als einfaches Mitglied den Schluessel zu setzen. Nach jedem: liest A den Schluessel?
+    const ohne = [];
+    const pruefe = async (name, fn) => {
+      const r = await versuch(fn);
+      await warte(1500);
+      const k = await keyBei(a);
+      const gesetzt = k === KEY;
+      ohne.push(gesetzt);
+      zeile(`ohne Befoerderung: ${name}`, `${r}; Schluessel danach in der Party: ${gesetzt ? 'JA' : 'nein'}`);
+      if (gesetzt) await a.party.setCustomMatchmakingKey('').catch(() => {});
+    };
+    await pruefe('B PATCH Party-Meta (party-service /parties/<id>)', () => b.party.sendPatch({ 'Default:CustomMatchKey_s': KEY }));
+    await pruefe('B PATCH Party-Meta mit A\'s Revision + vollem Config-Block', () => roh(b, 'PATCH', `${BR}/parties/${b.party.id}`, { config: {}, meta: { delete: [], update: { 'Default:CustomMatchKey_s': KEY } }, revision: b.party.revision }));
+    await pruefe('B eigene Mitglieds-Meta Default:CustomMatchKey_s', () => b.party.me.sendPatch({ 'Default:CustomMatchKey_s': KEY }));
+    await pruefe('B PATCH EOS-Party (attributes)', () => roh(b, 'PATCH', `${EOS_PARTY}/parties/${b.party.eosId}`, { attributes: { CustomMatchKey_s: KEY }, revision: b.party.eosRevision }, 'eos'));
+    await pruefe('B befoerdert sich selbst (party-service promote)', () => roh(b, 'POST', `${BR}/parties/${b.party.id}/members/${b.user.self.id}/promote`));
+    await pruefe('B befoerdert sich selbst (EOS promote)', () => roh(b, 'POST', `${EOS_PARTY}/parties/${b.party.eosId}/members/${b.user.self.id}/promote`, null, 'eos'));
+    zeile('B ist nach den Versuchen Leiter (EOS / Lobby-Captain)', `${b.party?.me?.isLeader ? 'ja' : 'nein'} / ${(await captain(a)) === b.user.self.id ? 'ja' : 'nein'}`);
+    const ohneGeht = ohne.some(Boolean);
+    zeile('ERGEBNIS ohne Befoerderung', ohneGeht ? 'MOEGLICH (siehe Zeile mit JA)' : 'mit diesen Wegen nicht moeglich - Befoerderung durch den Partyleiter noetig');
+
+    // 4. Mit Befoerderung. Erst nur EOS (wie es ein echter Fortnite-Client laut fnbr-Fork Issue #11 tut) - folgt der Lobby-Captain?
+    await schritt('A befoerdert B nur in der EOS-Party', async () => { await a.eosParty.promote(a.party.eosId, b.user.self.id); await warte(4000); return { eosLeiterB: b.party?.me?.isLeader }; });
+    zeile('Lobby-Captain folgt einer reinen EOS-Befoerderung', (await captain(a)) === b.user.self.id ? 'ja' : 'nein');
+    zeile('B setzt Schluessel nach reiner EOS-Befoerderung', await versuch(() => b.party.sendPatch({ 'Default:CustomMatchKey_s': KEY })));
+    if ((await keyBei(a)) !== KEY) {
+      // Wie fnbr promote(): beide Befoerderungen. A ist noch Lobby-Captain und darf das.
+      zeile('A befoerdert B zusaetzlich im party-service', await versuch(() => roh(a, 'POST', `${BR}/parties/${a.party.id}/members/${b.user.self.id}/promote`)));
+      await warte(3000);
+      zeile('B setzt Schluessel als Leiter', await versuch(() => b.party.setCustomMatchmakingKey(KEY)));
+    }
+    await warte(2000);
+    const kB = await keyBei(b); const kA = await keyBei(a);
+    zeile('Schluessel bei Epic (B liest zurueck)', kB === KEY ? 'stimmt' : `fehlt (${kB === null ? 'null' : 'anders'})`);
+    if (kB !== KEY) ok = false;
+    zeile('MITGLIED A liest den Schluessel (GET party-service /parties/<id>)', kA === KEY ? 'JA - jedes Party-Mitglied kann ihn lesen' : 'nein');
+    zeile('MITGLIED A hat ihn auch ohne Abruf (Meta-Update per XMPP in fnbr a.party.meta)', a.party?.meta?.customMatchmakingKey === KEY ? 'JA' : 'nein');
+
+    // 5. Leiter zurueck an A, Schluessel noch da? Dann B geht - Schluessel noch da?
+    await schritt('B gibt den Leiter an A zurueck', async () => { await b.party.promote(a.user.self.id); await warte(3000); return { leiterA: a.party?.me?.isLeader }; });
+    zeile('Schluessel nach Rueckgabe des Leiters (A ist fnbr, kein echtes Fortnite)', (await keyBei(a)) === KEY ? 'bleibt' : 'WEG');
+    await schritt('B verlaesst die Party', async () => { await b.party.leave(false); await warte(3000); return 'raus'; });
+    zeile('Schluessel nachdem der Bot gegangen ist', (await keyBei(a)) === KEY ? 'bleibt' : 'WEG');
+    if ((await keyBei(a)) !== KEY) ok = false;
+    await schritt('A raeumt auf (Schluessel leeren, Party verlassen)', async () => { await a.party.setCustomMatchmakingKey('').catch(() => {}); await a.party.leave(false); return 'raus'; });
   } catch { ok = false; } finally {
+    plog('PROBE TABELLE (Frage | Antwort | Beleg):');
+    for (const [f, r, beleg] of tabelle) plog(`PROBE   ${f.padEnd(70)} ${r}${beleg ? `  (${beleg})` : ''}`);
     await Promise.all([a.logout().catch(() => {}), b.logout().catch(() => {})]);
   }
   await probeEnde(ok);
 }
 
+/*
+ * --probe-spieler <Epic-Id>: ein Bot (LOBBY_BOT_1) gegen einen ECHTEN Fortnite-Client (z. B. der Betreiber mit seinem eigenen Konto ALS SPIELER -
+ * das Konto wird dabei nie als Bot angemeldet, es ist nur Gegenueber). Nur so laesst sich zeigen, was der echte Client tut:
+ *   - kommt die Beitrittsanfrage als Benachrichtigung an, und was muss man klicken?
+ *   - uebernimmt der Client des Leiters einen Schluessel aus der Mitglieds-Meta des Bots? (ohne Befoerderung)
+ *   - folgt der Lobby-Captain, wenn der Spieler in Fortnite "Promote to Party Leader" drueckt (fnbr-Fork Issue #11: dort nicht)?
+ *   - ueberschreibt der Client den Schluessel, wenn er den Leiter zurueckbekommt / der Bot geht?
+ * Der Spieler muss mit dem Bot befreundet sein und in Fortnite in einer Party sitzen (allein reicht). Dauer: hoechstens ~4 Minuten.
+ */
+async function probeSpieler() {
+  const ziel = String(arg('--probe-spieler') ?? '').replace(/-/g, '').toLowerCase();
+  const z = (await zugaengeLaden())[0];
+  if (!z || !HEX32.test(ziel)) { plog('PROBE spieler: braucht LOBBY_BOT_1 und --probe-spieler <32-stellige Epic-Id des Spielers>'); await probeEnde(false); }
+  const KEY = arg('--schluessel') || `chprobe${crypto.randomInt(1000, 9999)}`;
+  const { c } = await botClient(z, { protokoll: httpProtokoll('bot') });
+  const tabelle = [];
+  const zeile = (f, r) => { tabelle.push([f, r]); plog(`PROBE | ${f} | ${r}`); };
+  const keyJetzt = async () => (await c.getRawFortniteParty(c.party.id).catch(() => null))?.meta?.['Default:CustomMatchKey_s'] ?? null;
+  const captain = async () => (await c.getRawFortniteParty(c.party.id).catch(() => null))?.members?.find((m) => m.role === 'CAPTAIN')?.account_id ?? null;
+  let ok = true;
+  try {
+    await schritt('anmelden', async () => { await c.login(); return c.user.self.displayName; });
+    if (!c.friend.list.has(ziel)) { zeile('Spieler ist Freund des Bots', 'nein - erst den Bot in Fortnite als Freund hinzufuegen'); throw new Error('kein Freund'); }
+    if (c.party) await c.party.leave(false).catch(() => {});
+    const pp = c.friend.list.get(ziel)?.party;
+    zeile('Presence des Spielers: Party / privat / Build', pp ? `${pp.id ? 'ja' : 'nein'} / ${pp.isPrivate} / ${pp.buildId ?? '-'}` : 'keine');
+    if (pp?.buildId && /^1:3:\d+$/.test(String(pp.buildId))) c.config.partyBuildId = String(pp.buildId);
+    let inv = null;
+    c.on('party:invite', (i) => { if (i.sender?.id === ziel) inv = i; });
+    plog(`PROBE >>> Spieler: in Fortnite die Benachrichtigung "${c.user.self.displayName} moechte deiner Party beitreten" ANNEHMEN (60 s)`);
+    await c.sendRequestToJoin(ziel);
+    const t0 = Date.now();
+    while (!inv && Date.now() - t0 < 60_000) await warte(250);
+    zeile('Beitrittsanfrage angenommen (Fortnite schickt Einladung)', inv ? `ja, nach ${Math.round((Date.now() - t0) / 1000)} s` : 'nein (60 s)');
+    if (!inv) throw new Error('nicht angenommen');
+    await inv.accept();
+    const lobby = await c.getRawFortniteParty(c.party.id);
+    zeile('Bot in derselben Fortnite-Lobby wie der Spieler', lobby?.members?.some((m) => m.account_id === ziel) ? 'ja' : 'NEIN (Build passt nicht)');
+    zeile('Lobby-Captain', (await captain()) === ziel ? 'Spieler' : kurz(await captain()));
+    // Ohne Befoerderung
+    const r1 = await c.party.sendPatch({ 'Default:CustomMatchKey_s': KEY }).then(() => 'erlaubt', (e) => `verboten (${e?.code ?? e?.constructor?.name})`);
+    zeile('ohne Befoerderung: Party-Meta als Mitglied', `${r1}; Schluessel danach: ${(await keyJetzt()) === KEY ? 'JA' : 'nein'}`);
+    await c.party.me.sendPatch({ 'Default:CustomMatchKey_s': KEY }).catch(() => {});
+    await warte(8000);
+    zeile('ohne Befoerderung: uebernimmt der Client des Leiters den Schluessel aus der Mitglieds-Meta?', (await keyJetzt()) === KEY ? 'JA' : 'nein');
+    await c.party.me.sendPatch({ 'Default:CustomMatchKey_s': '' }).catch(() => {});
+    // Mit Befoerderung
+    plog(`PROBE >>> Spieler: in Fortnite ${c.user.self.displayName} anwaehlen -> "Promote to Party Leader" (90 s)`);
+    try { await c.party.sendMessage(`Probe: please promote ${c.user.self.displayName} to party leader`); } catch { /* egal */ }
+    const t1 = Date.now();
+    while (!c.party?.me?.isLeader && Date.now() - t1 < 90_000) await warte(250);
+    zeile('Befoerdert (EOS-Leiter)', c.party?.me?.isLeader ? `ja, nach ${Math.round((Date.now() - t1) / 1000)} s` : 'nein (90 s)');
+    if (!c.party?.me?.isLeader) throw new Error('nicht befoerdert');
+    await warte(3000);
+    zeile('Lobby-Captain folgt der Befoerderung aus Fortnite', (await captain()) === c.user.self.id ? 'ja' : 'NEIN (wie fnbr-Fork Issue #11)');
+    const r2 = await c.party.setCustomMatchmakingKey(KEY).then(() => 'gesetzt', (e) => `verboten (${e?.code ?? e?.constructor?.name})`);
+    await warte(1500);
+    zeile('Schluessel als Leiter setzen', `${r2}; bei Epic: ${(await keyJetzt()) === KEY ? 'stimmt' : 'fehlt'}`);
+    if ((await keyJetzt()) !== KEY) ok = false;
+    await c.party.promote(ziel);
+    await warte(6000);
+    zeile('Schluessel 6 s nachdem der echte Client den Leiter zurueckbekam', (await keyJetzt()) === KEY ? 'bleibt' : 'WEG (Client hat ihn ueberschrieben)');
+    plog('PROBE >>> Spieler: in Fortnite unter Einstellungen > Spiel nachsehen, ob dort ein Custom-Schluessel steht / im Lobby-Bild angezeigt wird (Screenshot)');
+    if ((await keyJetzt()) !== KEY) ok = false;
+  } catch (e) { ok = false; plog(`PROBE abgebrochen: ${fehlerText(e)}`); } finally {
+    await c.party?.leave(false).catch(() => {});
+    plog('PROBE TABELLE (Frage | Antwort):');
+    for (const [f, r] of tabelle) plog(`PROBE   ${f.padEnd(80)} ${r}`);
+    plog('PROBE >>> Spieler: den Custom-Schluessel in Fortnite wieder leeren (Einstellungen > Spiel), falls er geblieben ist.');
+    await c.logout().catch(() => {});
+  }
+  await probeEnde(ok);
+}
 
 /* ================================================================== Dienst */
 /*
@@ -239,7 +399,7 @@ async function probeZwei() {
  * HTTP (nur im Compose-Netz, http://lobby:3220; ist LOBBY_DIENST_GEHEIM gesetzt, muss "Authorization: Bearer ..." mitkommen):
  *   GET  /status                 -> { aktiv, grund?, bots: [...], warteschlange, auftraege: n }
  *   GET  /auftraege[?ids=a,b]    -> { auftraege: { id: Auftrag ohne Schluessel } }
- *   POST /auftraege { auftraege: [{ id, schluessel, mitglieder: [{ epicId, name }], leiter, titel }] }
+ *   POST /auftraege { auftraege: [{ id, schluessel, mitglieder: [{ epicId, name }], leiter, titel, modus? ('beitritt' | 'eigen') }] }
  *        -> { ok, angenommen: [ids], fehler: { id: text } }  (ein laufender Auftrag mit derselben id bleibt; ein fertiger/fehlgeschlagener wird ersetzt)
  *   POST /abbrechen { ids }      -> { ok }
  *   POST /vorfreunde { spieler: [{ epicId, name, gruppe, quelle }] }  -> { ok, neu, schon }
@@ -248,13 +408,40 @@ async function probeZwei() {
  *        zusammen hoechstens alle LOBBY_VORFREUND_LUECKE_MS (2000) ms, bei Drosselung mit wachsender Pause - eine Freundschaftsanfrage. Am Spieltag
  *        nimmt der Dispatch zuerst diesen Bot. Stand in <daten>/lobby-vorfreunde.json.
  *   POST /vorfreunde/abfrage { ids: [epicId] }  -> { spieler: { epicId: { bot, botName, zustand, grund, geaendert } } }
- * Zeiten: LOBBY_FREUND_S (300) auf die Annahme der Freundschaftsanfrage warten, LOBBY_BEITRITT_S (180) auf den Beitritt zur Party.
+ *   POST /vorfreunde/erneut { epicId }  -> { ok, fehler?, zustand }  "Send again" des Spielers (lib/lobbyAuftraege.mjs vorfreundErneut)
+ * Fristen (Standard je 30 s wie Yunite; ein Auftrag kann eigene mitbringen, fristen { freund, beitritt, leiter } aus dem Admin): LOBBY_FREUND_S auf die
+ * Annahme der Freundschaftsanfrage, LOBBY_BEITRITT_S auf den Beitritt (Beitrittsanfrage annehmen bzw. Einladung in die Bot-Party annehmen),
+ * LOBBY_LEITER_S auf die Befoerderung zum Partyleiter (Weg 'beitritt'). Abgelaufen -> Zustand 'zeit' ("timed out"), neu ueber Hand/Admin.
  */
 const PORT = Number(process.env.LOBBY_DIENST_PORT || 3220);
 const HOST = process.env.LOBBY_DIENST_HOST || '0.0.0.0';
 const GEHEIM = (process.env.LOBBY_DIENST_GEHEIM || '').trim();
-const FREUND_MS = Number(process.env.LOBBY_FREUND_S || 300) * 1000;
-const BEITRITT_MS = Number(process.env.LOBBY_BEITRITT_S || 180) * 1000;
+/** Fristen je Schritt (der Auftrag kann eigene mitbringen: fristen { freund, beitritt, leiter } in s, aus dem Admin) - Standard 30 s wie Yunite. */
+const FREUND_MS = Number(process.env.LOBBY_FREUND_S || 30) * 1000;
+const BEITRITT_MS = Number(process.env.LOBBY_BEITRITT_S || 30) * 1000;
+/** Weg 'beitritt': so lange wartet der Bot in der Party des Teams darauf, dass der Partyleiter ihn befoerdert. */
+const LEITER_MS = Number(process.env.LOBBY_LEITER_S || 30) * 1000;
+/** Die Frist eines Schritts fuer diesen Auftrag in ms. */
+const frist = (a, k) => (a.fristen?.[k] ? a.fristen[k] * 1000 : { freund: FREUND_MS, beitritt: BEITRITT_MS, leiter: LEITER_MS }[k]);
+/** ... und so lange darauf, dass der Fortnite-Lobby-Captain der Befoerderung folgt (Schluessel schreiben erlaubt). */
+const LEITER_BR_MS = Number(process.env.LOBBY_LEITER_BR_S || 20) * 1000;
+/** Nach der Rueckgabe des Leiters: so lange warten, dann den Schluessel noch einmal lesen (ueberschreibt ihn der Client des neuen Leiters?). */
+const NACHKONTROLLE_MS = Number(process.env.LOBBY_NACHKONTROLLE_MS || 4000);
+/*
+ * Sichtbares Zeichen in der Lobby (wie Yunite): ein Emote, waehrend der Bot den Schluessel setzt, ein anderes, wenn er ihn NICHT setzt (Fremder/Gesperrter
+ * in der Party, Frist abgelaufen). Lobby-Kosmetik ist Mitglieds-Meta (Default:FrontendEmote_j), die der Client selbst schreibt - die Bots besitzen
+ * keine Emotes; ob Epic das prueft, zeigt --probe-zwei (A liest B's Meta). Klappt es nicht, laeuft alles ohne Emote weiter. Leer = aus.
+ */
+const EMOTE_OK = (process.env.LOBBY_EMOTE_OK ?? 'EID_DanceMoves').trim();
+const EMOTE_NEIN = (process.env.LOBBY_EMOTE_NEIN ?? 'EID_Facepalm').trim();
+async function emote(c, id) {
+  if (!id || !c?.party?.me?.setEmote) return false;
+  try { await c.party.me.setEmote(id); log(`[bot ${c.user?.self?.displayName ?? '?'}] Emote ${id}`); return true; } catch (e) { log(`Emote ${id}: ${fehlerText(e)}`); return false; }
+}
+/** Vor der Bitte um Befoerderung den Schluessel als einfaches Mitglied versuchen (LOBBY_OHNE_BEFOERDERN=0 schaltet das ab). */
+const OHNE_BEFOERDERN_VERSUCHEN = process.env.LOBBY_OHNE_BEFOERDERN !== '0';
+/** Klappt der Beitritt nicht: auf die eigene Party des Bots zurueckfallen (LOBBY_RUECKFALL=0 schaltet das ab). */
+const RUECKFALL = process.env.LOBBY_RUECKFALL !== '0';
 const AUFTRAEGE_DATEI = path.join(DATEN, 'lobby-auftraege.json');
 const VORFREUNDE_DATEI = path.join(DATEN, 'lobby-vorfreunde.json');
 const VOR_ABSTAND_MS = Number(process.env.LOBBY_VORFREUND_ABSTAND_S || 30) * 1000;
@@ -307,6 +494,8 @@ async function dienst() {
       if (e.zustand === 'ja') { vorSetzen(e, 'wartet', 'not friends any more'); continue; }
       const p = b.c?.friend?.pendingList?.get?.(e.epicId);
       if (p?.direction === 'OUTGOING' && e.zustand === 'wartet') vorSetzen(e, 'anfrage');
+      // Der Spieler hat den Bot selbst hinzugefuegt, waehrend der Bot nicht angemeldet war: jetzt annehmen.
+      if (p?.direction === 'INCOMING') p.accept().then(() => { b.freunde.add(e.epicId); vorSetzen(e, 'ja'); }).catch((err) => log(`[bot ${b.nr}] Anfrage von ${kurz(e.epicId)}: ${fehlerText(err)}`));
     }
   }
   const offeneAnfragen = (nr) => Object.values(vorfreunde).filter((e) => e.bot === nr && e.zustand === 'anfrage').length;
@@ -386,7 +575,12 @@ async function dienst() {
         if (gesucht) p.accept().then(() => log(`[bot ${b.nr}] Anfrage von ${kurz(p.id)} angenommen`)).catch((e) => log(`[bot ${b.nr}] Anfrage von ${kurz(p.id)}: ${fehlerText(e)}`));
       });
       c.on('party:member:joined', () => weiter());
-      // Einladungen an den Bot: kein Zuhoerer - fnbr laesst sie dann liegen (ein Bot geht in keine fremde Party; die Probe --probe-zwei nimmt sie selbst an).
+      // Einladungen an den Bot: nur die eines Mitglieds des Teams, dessen Auftrag gerade auf den Beitritt wartet (Weg 'beitritt' - Fortnite schickt
+      // eine Einladung, wenn der Spieler die Beitrittsanfrage annimmt oder den Bot selbst einlaedt). Alles andere bleibt liegen.
+      c.on('party:invite', (inv) => {
+        const a = b.auftrag ? auftraege[b.auftrag] : null;
+        if (a?.zustand === 'beitritt' && a.mitglieder.some((m) => m.epicId === inv?.sender?.id)) { b.einladung = inv; log(`[auftrag ${a.id}] Einladung von ${kurz(inv.sender.id)}`); }
+      });
       await c.login();
       b.name = c.user.self.displayName; b.konto = c.user.self.id;
       b.freunde = new Set([...c.friend.list.keys()]);
@@ -452,80 +646,273 @@ async function dienst() {
     return bedingung();
   }
 
+  /** Freundschaft mit den gegebenen Mitgliedern (Anfrage raus, auf Annahme warten). genug(): frueher aufhoeren (Weg 'beitritt': der Gastgeber reicht). */
+  async function freundSchritt(b, a, genug = () => false) {
+    const c = b.c;
+    for (const m of a.mitglieder) { if (b.freunde.has(m.epicId)) m.freund = 'ja'; else if (m.freund === 'ja') m.freund = null; }
+    const fehlend = a.mitglieder.filter((m) => m.freund !== 'ja' && m.freund !== 'anfrage');
+    if (!a.mitglieder.some((m) => m.freund !== 'ja')) return;
+    zustand(a, 'freund');
+    for (const m of fehlend) {
+      const offen = c.friend.pendingList.get(m.epicId);
+      try {
+        if (offen?.direction === 'INCOMING') { await offen.accept(); m.freund = 'ja'; b.freunde.add(m.epicId); continue; }
+        if (offen?.direction === 'OUTGOING') { m.freund = 'anfrage'; continue; }
+        await c.friend.add(m.epicId);
+        m.freund = 'anfrage';
+      } catch (e) {
+        const n = e?.constructor?.name ?? '';
+        if (n === 'DuplicateFriendshipError') { m.freund = 'ja'; b.freunde.add(m.epicId); } else if (n === 'FriendshipRequestAlreadySentError') m.freund = 'anfrage';
+        else { m.freund = 'nein'; m.grund = n === 'InviteeFriendshipSettingsError' ? 'does not accept friend requests' : n === 'InviteeFriendshipRequestLimitExceededError' ? 'too many pending friend requests' : fehlerText(e); log(`[auftrag ${a.id}] Anfrage an ${kurz(m.epicId)}: ${m.grund}`); if (L.botKaputt(fehlerText(e))) throw e; }
+      }
+      await warte(400);
+    }
+    speichern();
+    await bis(() => {
+      for (const m of a.mitglieder) if (m.freund === 'anfrage' && b.freunde.has(m.epicId)) m.freund = 'ja';
+      return genug() || a.mitglieder.every((m) => m.freund === 'ja' || m.freund === 'nein');
+    }, frist(a, 'freund'), a);
+    if (!genug()) for (const m of a.mitglieder) if (m.freund === 'anfrage') { m.freund = 'nein'; m.grund = 'friend request not accepted'; }
+  }
+
+  /*
+   * Weg 'beitritt' (Standard): der Bot kommt in die Party des Teams. -> { ok: true } | { rueckfall: grund } (dann Weg 'eigen').
+   * Was Epic dabei erlaubt (fnbr 5.0.2, dist/src/structures/party/ClientParty.js und managers/EOSPartyManager.js; tools/lobby-bots-einrichten.md):
+   *  - Beitreten: offene Party eines Freundes (Presence "Friends"/"Public") direkt; private Party nur ueber eine Beitrittsanfrage
+   *    (POST epic/party/internal/v2/users/<Gastgeber>/joinRequests/<Bot>), die der Spieler in Fortnite annimmt - Fortnite schickt dann eine
+   *    Einladung, die der Bot annimmt. Ebenso jede Einladung eines Teammitglieds.
+   *  - Leiter werden: nur der Leiter befoerdert (party-service .../members/<id>/promote und EOS .../promote, sonst party_change_forbidden).
+   *    Ein Mitglied kann sich nicht selbst befoerdern - der Partyleiter muss "Promote to Party Leader" druecken.
+   *  - Schluessel: nur der Leiter darf die Party-Meta schreiben (PATCH party-service /parties/<id> -> party_change_forbidden).
+   */
+  async function beitreten(b, a) {
+    const c = b.c;
+    const ids = new Set(a.mitglieder.map((m) => m.epicId));
+    // Gastgeber: der Teamchef (Hand gehoben / erster), wenn befreundet - sonst das erste befreundete Mitglied.
+    const gast = () => (b.freunde.has(a.leiter) ? a.leiter : a.mitglieder.find((m) => b.freunde.has(m.epicId))?.epicId ?? null);
+    if (!gast()) await freundSchritt(b, a, () => Boolean(gast()));
+    if (abgebrochen(a)) return { ende: 'abgebrochen' };
+    a.gastgeber = gast();
+    if (!a.gastgeber) { zustand(a, 'zeit', `nobody accepted the friend request within ${frist(a, 'freund') / 1000} s`); return { ende: 'zeit' }; }
+    const name = a.mitglieder.find((m) => m.epicId === a.gastgeber)?.name || kurz(a.gastgeber);
+
+    // 1. In die Party des Teams
+    zustand(a, 'beitritt');
+    if (c.party) await c.party.leave(false).catch(() => {});
+    b.einladung = null;
+    const imTeam = () => Boolean(c.party && [...c.party.members.keys()].some((id) => ids.has(id)));
+    const freund = c.friend.list.get(a.gastgeber);
+    const pp = freund?.party;
+    // Die Fortnite-Lobby-Id haengt am Build ("<eos>-<netCL>-default"): den des Gastgebers nehmen, wenn seine Presence ihn nennt.
+    if (pp?.buildId && /^1:3:\d+$/.test(String(pp.buildId)) && c.config) c.config.partyBuildId = String(pp.buildId);
+    if (pp?.id && !pp.isPrivate) {
+      a.beitrittWeg = 'direkt'; speichern();
+      try { await c.joinParty(pp.id); } catch (e) { log(`[auftrag ${a.id}] direkter Beitritt: ${fehlerText(e)} - jetzt Beitrittsanfrage`); }
+    }
+    if (!imTeam()) {
+      if (a.beitrittWeg === 'direkt') { a.beitrittWeg = 'anfrage'; zustand(a, 'beitritt', 'party not open - join request'); } else a.beitrittWeg = 'anfrage';
+      const ende = Date.now() + frist(a, 'beitritt');
+      let naechste = 0;
+      while (Date.now() < ende && !abgebrochen(a) && !imTeam()) {
+        if (b.einladung) {
+          const inv = b.einladung; b.einladung = null;
+          try { await inv.accept(); } catch (e) { log(`[auftrag ${a.id}] Einladung von ${kurz(inv.sender?.id)}: ${fehlerText(e)}`); }
+          continue;
+        }
+        // Eine Beitrittsanfrage gilt 60 s - kurz davor eine neue.
+        if (Date.now() > naechste && !c.party) {
+          naechste = Date.now() + 55_000;
+          try { await c.sendRequestToJoin(a.gastgeber); log(`[auftrag ${a.id}] Beitrittsanfrage an ${kurz(a.gastgeber)}`); } catch (e) {
+            log(`[auftrag ${a.id}] Beitrittsanfrage: ${fehlerText(e)}`);
+            if (L.botKaputt(fehlerText(e))) throw e;
+          }
+        }
+        await warte(TAKT_MS);
+      }
+    }
+    if (abgebrochen(a)) { await c.party?.leave(false).catch(() => {}); return { ende: 'abgebrochen' }; }
+    if (!imTeam()) { await c.party?.leave(false).catch(() => {}); zustand(a, 'zeit', `${name} did not accept the join request within ${frist(a, 'beitritt') / 1000} s`); return { ende: 'zeit' }; }
+    // Wirklich dieselbe Fortnite-Lobby wie das Team? (Bei falschem Build landet der Bot in einer eigenen, leeren Lobby.)
+    const roh = await c.getRawFortniteParty(c.party.id);
+    const lobbyIds = new Set((roh?.members ?? []).map((m) => m.account_id));
+    if (roh?.members && ![...ids].some((id) => lobbyIds.has(id))) { await c.party.leave(false).catch(() => {}); return { rueckfall: 'joined the EOS party but not the team\'s Fortnite lobby (game build mismatch)' }; }
+    for (const m of a.mitglieder) m.party = c.party.members.has(m.epicId) ? 'drin' : null;
+    // Wer sitzt in der Party? Alle Epic-Ids (Leiter wie Mitglieder) gegen das angemeldete Team und die Sperrliste des Veranstalters.
+    // Vor dem Schluessel noch einmal (es kann jemand spaet dazukommen), und solange der Bot wartet, bei jedem Takt.
+    const fremdeJetzt = async (frisch = false) => {
+      const ids2 = new Set(c.party ? [...c.party.members.keys()] : []);
+      let namen = {};
+      if (frisch && c.party) {
+        const r = await c.getRawFortniteParty(c.party.id);
+        for (const m of r?.members ?? []) { ids2.add(m.account_id); namen[m.account_id] = m.meta?.['urn:epic:member:dn_s'] ?? null; }
+      }
+      for (const [id, m] of c.party?.members ?? []) namen[id] = namen[id] ?? m?.displayName ?? null;
+      return L.fremdeInParty(a, [...ids2], c.user.self.id).map((f) => ({ ...f, name: namen[f.epicId] ?? null }));
+    };
+    const ablehnen = async (fremde) => {
+      a.fremde = fremde;
+      if (await emote(c, EMOTE_NEIN)) await warte(2500);
+      await c.party?.leave(false).catch(() => {});
+      zustand(a, 'abgelehnt', L.fremdeText(fremde));
+      return { ende: 'abgelehnt' };
+    };
+    let fremde = await fremdeJetzt(true);
+    if (fremde.length) return ablehnen(fremde);
+
+    // 2a. Erst ohne Befoerderung versuchen (so wie Yunite es den Spielern sagt: nur die Beitrittsanfrage annehmen): als einfaches Mitglied die
+    //     Party-Meta schreiben - ClientParty.sendPatch prueft nicht selbst, Epic entscheidet. Bisher antwortet Epic darauf mit
+    //     party_change_forbidden (fnbr bildet das auf PartyPermissionError ab); erlaubt Epic es eines Tages, entfaellt der Klick des Spielers.
+    if (OHNE_BEFOERDERN_VERSUCHEN && c.party && typeof c.party.sendPatch === 'function' && !c.party.me?.isLeader) {
+      try {
+        await c.party.sendPatch({ 'Default:CustomMatchKey_s': a.schluessel });
+        const k0 = await c.getRawFortniteParty(c.party.id);
+        a.mitgliedSchreibt = k0?.meta?.['Default:CustomMatchKey_s'] === a.schluessel;
+      } catch (e) { a.mitgliedSchreibt = false; log(`[auftrag ${a.id}] Schluessel als Mitglied: ${fehlerText(e) || e?.constructor?.name}`); }
+      if (a.mitgliedSchreibt) {
+        void emote(c, EMOTE_OK);
+        fremde = await fremdeJetzt(true);
+        if (fremde.length) { await c.party?.sendPatch({ 'Default:CustomMatchKey_s': '' }).catch(() => {}); return ablehnen(fremde); }
+        zustand(a, 'leiter', 'key set as member - no promotion needed');
+        await warte(NACHKONTROLLE_MS);
+        const k3 = c.party ? await c.getRawFortniteParty(c.party.id).catch(() => null) : null;
+        a.schluesselNachRueckgabe = k3 ? k3.meta?.['Default:CustomMatchKey_s'] === a.schluessel : null;
+        await c.party?.leave(false).catch(() => {});
+        if (a.schluesselNachRueckgabe === false) { zustand(a, 'fehler', 'key set as member, but it was cleared again'); return { ende: 'fehler' }; }
+        zustand(a, 'fertig');
+        return { ende: 'fertig' };
+      }
+    }
+
+    // 2b. Auf die Befoerderung warten - nur der Partyleiter kann sie geben ("waiting for leader").
+    zustand(a, 'befoerdern');
+    const hallo = `Hi! I'm ${b.name ?? 'the CompHub bot'} from CompHub. Party leader: select me and choose "Promote to Party Leader" - I set the custom key, give leader back and leave.`;
+    try { await c.party.sendMessage?.(hallo); } catch { /* Chat ist nur ein Hinweis */ }
+    const leiterJetzt = () => Boolean(c.party?.me?.isLeader);
+    const endeL = Date.now() + frist(a, 'leiter');
+    let eosAbfrage = Date.now() + 5000;
+    while (Date.now() < endeL && !abgebrochen(a) && c.party && !leiterJetzt()) {
+      for (const m of a.mitglieder) if (c.party.members.has(m.epicId)) m.party = 'drin';
+      fremde = await fremdeJetzt();
+      if (fremde.length) return ablehnen(await fremdeJetzt(true));
+      // Falls die STOMP-Meldung verloren ging: alle 5 s bei Epic nachsehen.
+      if (Date.now() > eosAbfrage) {
+        eosAbfrage = Date.now() + 5000;
+        try { const e = await c.eosParty?.getParty?.(c.party.eosId); if (e && e.revision > (c.party.eosRevision ?? 0) && typeof c.party.updateEOSData === 'function') c.party.updateEOSData(e); } catch { /* naechster Takt */ }
+      }
+      await warte(TAKT_MS);
+    }
+    if (abgebrochen(a)) { await c.party?.leave(false).catch(() => {}); return { ende: 'abgebrochen' }; }
+    if (!c.party) { zustand(a, 'fehler', 'the bot was removed from the party'); return { ende: 'fehler' }; }
+    if (!leiterJetzt()) { if (await emote(c, EMOTE_NEIN)) await warte(2500); await c.party.leave(false).catch(() => {}); zustand(a, 'zeit', `the bot was not promoted to party leader within ${frist(a, 'leiter') / 1000} s`); return { ende: 'zeit' }; }
+
+    fremde = await fremdeJetzt(true);
+    if (fremde.length) return ablehnen(fremde);
+
+    // 3. Schluessel setzen und bei Epic pruefen. Der Fortnite-Lobby-Captain kann der EOS-Befoerderung kurz nachhinken (fnbr-Fork Issue #11:
+    //    er folgte dort gar nicht) - darum bis LEITER_BR_MS erneut versuchen, sonst Rueckfall.
+    zustand(a, 'schluessel');
+    void emote(c, EMOTE_OK);
+    const endeK = Date.now() + LEITER_BR_MS;
+    let gesetzt = false; let letzterFehler = '';
+    while (!gesetzt && Date.now() < endeK && c.party) {
+      try { await c.party.setCustomMatchmakingKey(a.schluessel); gesetzt = true; } catch (e) {
+        letzterFehler = fehlerText(e);
+        if (e?.constructor?.name !== 'PartyPermissionError' && !/party_change_forbidden/.test(letzterFehler)) throw e;
+        await warte(2000);
+      }
+    }
+    if (!gesetzt) { await c.party?.leave(false).catch(() => {}); return { rueckfall: `promoted, but Epic refused the key (${letzterFehler || 'not party leader'}) - Fortnite lobby captain did not follow` }; }
+    const k1 = await c.getRawFortniteParty(c.party.id);
+    if (k1?.meta?.['Default:CustomMatchKey_s'] !== a.schluessel) throw new Error('key not in party meta after setting it');
+
+    // 4. Leiter zurueck an den Gastgeber (sonst wer drin ist), Schluessel noch einmal pruefen, gehen. Der Bot kann nicht queuen (kein Spiel-
+    //    Client) und belegt im Squad einen Platz - er muss gehen. Die Nachkontrolle zeigt, ob der Fortnite-Client des neuen Leiters den
+    //    Schluessel beim Wechsel ueberschreibt.
+    zustand(a, 'leiter');
+    const ziel = c.party.members.has(a.gastgeber) ? a.gastgeber : [...c.party.members.keys()].find((id) => ids.has(id));
+    a.neuerLeiter = ziel;
+    await c.party.promote(ziel);
+    await bis(() => c.party?.leader?.id === ziel, 10_000, a);
+    await warte(NACHKONTROLLE_MS);
+    const k2 = c.party ? await c.getRawFortniteParty(c.party.id).catch(() => null) : null;
+    a.schluesselNachRueckgabe = k2 ? k2.meta?.['Default:CustomMatchKey_s'] === a.schluessel : null;
+    await c.party?.leave(false).catch(() => {});
+    if (a.schluesselNachRueckgabe === false) {
+      zustand(a, 'fehler', `key was cleared when party leader went back to ${name} - Fortnite reset it (tell the CompHub team)`);
+      return { ende: 'fehler' };
+    }
+    zustand(a, 'fertig');
+    return { ende: 'fertig' };
+  }
+
+  /* Weg 'eigen' (Rueckfall): eigene Party des Bots mit Schluessel, Team einladen, Teamchef zum Leiter, gehen. */
+  async function eigeneParty(b, a) {
+    const c = b.c;
+    for (const m of a.mitglieder) m.party = null;
+    await freundSchritt(b, a);
+    if (abgebrochen(a)) { zustand(a, 'abgebrochen'); return; }
+    const einladbar = a.mitglieder.filter((m) => m.freund === 'ja');
+    if (!einladbar.length) { zustand(a, 'zeit', `nobody accepted the friend request within ${frist(a, 'freund') / 1000} s`); return; }
+
+    // Party + Schluessel (vor der Einladung - wer beitritt, ist sofort in der Party mit Schluessel)
+    zustand(a, 'party');
+    if (c.party) await c.party.leave(false);
+    await c.createParty({ maxSize: Math.min(16, a.mitglieder.length + 1) });
+    await c.party.setCustomMatchmakingKey(a.schluessel);
+    const roh = await c.getRawFortniteParty(c.party.id);
+    if (roh?.meta?.['Default:CustomMatchKey_s'] !== a.schluessel) throw new Error('key not in party meta after setting it');
+
+    // Einladen, auf den Beitritt warten (alle 60 s erneut einladen, wer noch fehlt)
+    zustand(a, 'eingeladen');
+    const istDrin = (id) => Boolean(c.party?.members?.has(id));
+    const einladen = async (m) => {
+      try { await c.party.invite(m.epicId); m.party = 'eingeladen'; } catch (e) {
+        if (e?.constructor?.name === 'PartyAlreadyJoinedError') m.party = 'drin';
+        else { m.party = m.party ?? 'nicht'; m.grund = fehlerText(e); log(`[auftrag ${a.id}] Einladung an ${kurz(m.epicId)}: ${m.grund}`); }
+      }
+    };
+    for (const m of einladbar) { await einladen(m); await warte(300); }
+    speichern();
+    const ende = Date.now() + frist(a, 'beitritt');
+    let naechste = Date.now() + 60_000;
+    while (Date.now() < ende && !abgebrochen(a)) {
+      for (const m of einladbar) if (istDrin(m.epicId) && m.party !== 'drin') { m.party = 'drin'; speichern(); }
+      if (einladbar.every((m) => m.party === 'drin')) break;
+      if (Date.now() > naechste) { naechste = Date.now() + 60_000; for (const m of einladbar) if (m.party !== 'drin') await einladen(m); }
+      await warte(TAKT_MS);
+    }
+    for (const m of a.mitglieder) if (m.party !== 'drin') m.party = 'nicht';
+    if (abgebrochen(a)) { await c.party?.leave(false).catch(() => {}); zustand(a, 'abgebrochen'); return; }
+    const drin = a.mitglieder.filter((m) => m.party === 'drin');
+    if (!drin.length) { await c.party?.leave(false).catch(() => {}); zustand(a, 'zeit', `nobody joined the party within ${frist(a, 'beitritt') / 1000} s`); return; }
+
+    // Leiter: der Teamchef, wenn er drin ist - sonst wer zuerst drin war
+    zustand(a, 'leiter');
+    const leiter = drin.some((m) => m.epicId === a.leiter) ? a.leiter : drin[0].epicId;
+    a.neuerLeiter = leiter;
+    await c.party.promote(leiter);
+    await bis(() => c.party?.leader?.id === leiter, 10_000, a);
+    if (c.party?.leader?.id !== leiter) throw new Error('leader promotion did not arrive');
+
+    // Verlassen - die Party bleibt mit Schluessel beim Team
+    await c.party.leave(false);
+    zustand(a, 'fertig', drin.length < a.mitglieder.length ? `${drin.length}/${a.mitglieder.length} joined` : null);
+  }
+
   async function ausfuehren(b, a) {
     const c = b.c;
     try {
       a.versuche = (a.versuche ?? 0) + 1;
-      // 1. Freundschaft
-      for (const m of a.mitglieder) { m.freund = b.freunde.has(m.epicId) ? 'ja' : null; m.party = null; }
-      const fehlend = a.mitglieder.filter((m) => m.freund !== 'ja');
-      if (fehlend.length) {
-        zustand(a, 'freund');
-        for (const m of fehlend) {
-          const offen = c.friend.pendingList.get(m.epicId);
-          try {
-            if (offen?.direction === 'INCOMING') { await offen.accept(); m.freund = 'ja'; b.freunde.add(m.epicId); continue; }
-            if (offen?.direction === 'OUTGOING') { m.freund = 'anfrage'; continue; }
-            await c.friend.add(m.epicId);
-            m.freund = 'anfrage';
-          } catch (e) {
-            const n = e?.constructor?.name ?? '';
-            if (n === 'DuplicateFriendshipError') { m.freund = 'ja'; b.freunde.add(m.epicId); } else if (n === 'FriendshipRequestAlreadySentError') m.freund = 'anfrage';
-            else { m.freund = 'nein'; m.grund = n === 'InviteeFriendshipSettingsError' ? 'does not accept friend requests' : n === 'InviteeFriendshipRequestLimitExceededError' ? 'too many pending friend requests' : fehlerText(e); log(`[auftrag ${a.id}] Anfrage an ${kurz(m.epicId)}: ${m.grund}`); if (L.botKaputt(fehlerText(e))) throw e; }
-          }
-          await warte(400);
-        }
-        speichern();
-        await bis(() => { for (const m of a.mitglieder) if (m.freund === 'anfrage' && b.freunde.has(m.epicId)) m.freund = 'ja'; return a.mitglieder.every((m) => m.freund === 'ja' || m.freund === 'nein'); }, FREUND_MS, a);
-        for (const m of a.mitglieder) if (m.freund === 'anfrage') { m.freund = 'nein'; m.grund = 'friend request not accepted'; }
+      if ((a.modus ?? 'beitritt') === 'beitritt' && !a.rueckfall) {
+        const r = await beitreten(b, a);
+        if (r.ende === 'abgebrochen') { zustand(a, 'abgebrochen'); return; }
+        // 'abgelehnt': kein Rueckfall - der Bot gibt diesem Team keinen Schluessel, bis die Party sauber ist (Hand neu heben).
+        if (r.ende) return;
+        if (!RUECKFALL) { zustand(a, 'fehler', r.rueckfall); return; }
+        a.rueckfall = { t: Date.now(), grund: r.rueckfall };
+        log(`[auftrag ${a.id}] Rueckfall auf die eigene Party des Bots: ${r.rueckfall}`);
       }
-      if (abgebrochen(a)) { zustand(a, 'abgebrochen'); return; }
-      const einladbar = a.mitglieder.filter((m) => m.freund === 'ja');
-      if (!einladbar.length) { zustand(a, 'fehler', 'nobody accepted the friend request'); return; }
-
-      // 2. Party + Schluessel (vor der Einladung - wer beitritt, ist sofort in der Party mit Schluessel)
-      zustand(a, 'party');
-      if (c.party) await c.party.leave(false);
-      await c.createParty({ maxSize: Math.min(16, a.mitglieder.length + 1) });
-      await c.party.setCustomMatchmakingKey(a.schluessel);
-      const roh = await c.getRawFortniteParty(c.party.id);
-      if (roh?.meta?.['Default:CustomMatchKey_s'] !== a.schluessel) throw new Error('key not in party meta after setting it');
-
-      // 3. Einladen, auf den Beitritt warten (alle 60 s erneut einladen, wer noch fehlt)
-      zustand(a, 'eingeladen');
-      const istDrin = (id) => Boolean(c.party?.members?.has(id));
-      const einladen = async (m) => {
-        try { await c.party.invite(m.epicId); m.party = 'eingeladen'; } catch (e) {
-          if (e?.constructor?.name === 'PartyAlreadyJoinedError') m.party = 'drin';
-          else { m.party = m.party ?? 'nicht'; m.grund = fehlerText(e); log(`[auftrag ${a.id}] Einladung an ${kurz(m.epicId)}: ${m.grund}`); }
-        }
-      };
-      for (const m of einladbar) { await einladen(m); await warte(300); }
-      speichern();
-      const ende = Date.now() + BEITRITT_MS;
-      let naechste = Date.now() + 60_000;
-      while (Date.now() < ende && !abgebrochen(a)) {
-        for (const m of einladbar) if (istDrin(m.epicId) && m.party !== 'drin') { m.party = 'drin'; speichern(); }
-        if (einladbar.every((m) => m.party === 'drin')) break;
-        if (Date.now() > naechste) { naechste = Date.now() + 60_000; for (const m of einladbar) if (m.party !== 'drin') await einladen(m); }
-        await warte(TAKT_MS);
-      }
-      for (const m of a.mitglieder) if (m.party !== 'drin') m.party = 'nicht';
-      if (abgebrochen(a)) { await c.party?.leave(false).catch(() => {}); zustand(a, 'abgebrochen'); return; }
-      const drin = a.mitglieder.filter((m) => m.party === 'drin');
-      if (!drin.length) { await c.party?.leave(false).catch(() => {}); zustand(a, 'fehler', 'nobody joined the party'); return; }
-
-      // 4. Leiter: der Teamchef, wenn er drin ist - sonst wer zuerst drin war
-      zustand(a, 'leiter');
-      const leiter = drin.some((m) => m.epicId === a.leiter) ? a.leiter : drin[0].epicId;
-      a.neuerLeiter = leiter;
-      await c.party.promote(leiter);
-      await bis(() => c.party?.leader?.id === leiter, 10_000, a);
-      if (c.party?.leader?.id !== leiter) throw new Error('leader promotion did not arrive');
-
-      // 5. Verlassen - die Party bleibt mit Schluessel beim Team
-      await c.party.leave(false);
-      zustand(a, 'fertig', drin.length < a.mitglieder.length ? `${drin.length}/${a.mitglieder.length} joined` : null);
+      await eigeneParty(b, a);
     } catch (e) {
       const text = fehlerText(e);
       await c?.party?.leave(false).catch(() => {});
@@ -542,6 +929,7 @@ async function dienst() {
       } else zustand(a, 'fehler', text);
     } finally {
       if (b.auftrag === a.id) { b.auftrag = null; if (b.zustand === 'bereit') b.frei = true; }
+      b.einladung = null;
       weiter();
     }
   }
@@ -612,6 +1000,13 @@ async function dienst() {
       }
       return json(res, 200, { spieler: raus });
     }
+    if (u.pathname === '/vorfreunde/erneut' && req.method === 'POST') {
+      const k = await koerper(req);
+      const e = vorfreunde[String(k?.epicId ?? '').replace(/-/g, '').toLowerCase()];
+      const r = L.vorfreundErneut(e);
+      if (r.ok) { log(`[vorfreund ${kurz(e.epicId)}] Send again (Bot ${e.bot})`); speichern(); }
+      return json(res, r.ok ? 200 : 400, { ...r, zustand: e?.zustand ?? null });
+    }
     if (u.pathname === '/abbrechen' && req.method === 'POST') {
       const k = await koerper(req);
       for (const id of Array.isArray(k?.ids) ? k.ids : []) {
@@ -658,4 +1053,5 @@ async function dienst() {
 
 if (ARG.includes('--probe')) await probeEins();
 else if (ARG.includes('--probe-zwei')) await probeZwei();
+else if (ARG.includes('--probe-spieler')) await probeSpieler();
 else if (!process.env.LOBBY_NUR_BIBLIOTHEK) await dienst();

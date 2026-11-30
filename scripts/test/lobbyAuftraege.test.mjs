@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   auftragPruefen, schluesselPruefen, botWaehlen, oeffentlich, zustandText, spielerSicht, setzeZustand, botKaputt, voruebergehend, aufraeumen,
   vorfreundeAufnehmen, vorfreundeZuteilen, vorfreundNaechster, vorfreundFehler, vorfreundText, vorfreundOeffentlich, vorfreundeZaehlen, FREUNDE_GRENZE,
+  beitrittSchritte, freundHinweisGrund, freundHinweisFaellig, freundHinweisText, vorfreundErneut,
 } from '../../lib/lobbyAuftraege.mjs';
 
 const A = 'a'.repeat(32); const B = 'b'.repeat(32); const C = 'c'.repeat(32);
@@ -52,7 +53,7 @@ test('Der Schluessel geht nie nach aussen', () => {
 });
 
 test('Texte und Fehlerarten', () => {
-  const a = auftragPruefen({ id: 'x', schluessel: 'abcd', mitglieder: [{ epicId: A }, { epicId: B }] }).auftrag;
+  const a = auftragPruefen({ id: 'x', schluessel: 'abcd', mitglieder: [{ epicId: A }, { epicId: B }], modus: 'eigen' }).auftrag;
   a.mitglieder[0].party = 'drin';
   setzeZustand(a, 'fertig');
   assert.match(zustandText(a), /1\/2 joined/);
@@ -161,6 +162,66 @@ test('Vorab-Freundschaften: Reihenfolge, Fehlerarten mit Backoff, Texte, nichts 
   assert.match(vorfreundText({ ...o, zustand: 'anfrage' }), /Accept the friend request from CompHub1 in Fortnite before cup day/);
   assert.match(vorfreundText({ ...o, zustand: 'ja' }), /friends with CompHub1/);
   assert.match(vorfreundText({ ...o, zustand: 'anfrage' }, 'the session'), /before the session/);
-  assert.match(vorfreundText({ ...o, zustand: 'nein', grund: 'does not accept friend requests' }), /add CompHub1 as a friend/);
+  assert.match(vorfreundText({ ...o, zustand: 'nein', grund: 'does not accept friend requests' }), /Add CompHub1 as a friend in Fortnite yourself \(Friends → Add friend → type CompHub1\).*Send again/);
   assert.match(vorfreundText(null), /A CompHub bot will send you a friend request/);
+});
+
+test('Weg "beitritt": Standard, Texte nennen Bot und Klick, Schritte fuer die Admin-Tafel, Rueckfall', () => {
+  const a = auftragPruefen({ id: 'x', schluessel: 'abcd', mitglieder: [{ epicId: A, name: 'Chef' }, { epicId: B }], leiter: A }).auftrag;
+  assert.equal(a.modus, 'beitritt');
+  assert.equal(auftragPruefen({ id: 'x', schluessel: 'abcd', mitglieder: [{ epicId: A }], modus: 'eigen' }).auftrag.modus, 'eigen');
+  assert.equal(auftragPruefen({ id: 'x', schluessel: 'abcd', mitglieder: [{ epicId: A }], modus: 'quatsch' }).auftrag.modus, 'beitritt');
+  a.botName = 'CompHub3';
+  setzeZustand(a, 'beitritt', null, 1);
+  assert.match(zustandText(a), /CompHub3 asked to join your party - Chef: accept the join request/);
+  a.beitrittWeg = 'direkt';
+  assert.match(zustandText(a), /CompHub3 is joining your party/);
+  setzeZustand(a, 'befoerdern', null, 2);
+  assert.match(zustandText(a), /select CompHub3 and choose "Promote to Party Leader"/);
+  assert.deepEqual(beitrittSchritte(a).map((x) => x.stand), ['ok', 'jetzt', 'offen', 'offen', 'offen']);
+  assert.deepEqual(beitrittSchritte(a).map((x) => x.text), ['joining', 'in party', 'leader', 'key set', 'done']);
+  setzeZustand(a, 'schluessel', null, 3); setzeZustand(a, 'leiter', null, 4); setzeZustand(a, 'fertig', null, 5);
+  assert.match(zustandText(a), /key is set in your party/);
+  assert.deepEqual(beitrittSchritte(a).map((x) => x.stand), ['ok', 'ok', 'ok', 'ok', 'ok']);
+  assert.equal(spielerSicht(a, A).leiter, true);
+  assert.equal(spielerSicht(a, A).modus, 'beitritt');
+  // Haengt an der Befoerderung -> Rueckfall auf die eigene Party: die Tafel zeigt, wo es hing.
+  const r = auftragPruefen({ id: 'y', schluessel: 'abcd', mitglieder: [{ epicId: A }], leiter: A }).auftrag;
+  setzeZustand(r, 'beitritt', null, 1); setzeZustand(r, 'befoerdern', null, 2);
+  r.rueckfall = { t: 3, grund: 'not promoted' };
+  setzeZustand(r, 'party', null, 4); setzeZustand(r, 'leiter', null, 5);
+  assert.deepEqual(beitrittSchritte(r).map((x) => x.stand), ['ok', 'fehler', 'offen', 'offen', 'offen']);
+  assert.equal(spielerSicht(r, A).modus, 'eigen');
+  assert.match(zustandText(r), /Handing party leader/);
+  assert.deepEqual(beitrittSchritte(auftragPruefen({ id: 'z', schluessel: 'abcd', mitglieder: [{ epicId: A }], modus: 'eigen' }).auftrag), []);
+});
+
+test('Nachrichten zur Freundschaft: je Zustand ein Grund, je Grund einmal, genauer Bot-Name, Send again', () => {
+  const v = (zustand, grund = null) => ({ epicId: A, bot: 3, botName: 'CompHub3', zustand, grund, geaendert: 0 });
+  assert.equal(freundHinweisGrund(v('anfrage')), 'gesendet');
+  assert.equal(freundHinweisGrund(v('nein', 'does not accept friend requests')), 'blockiert');
+  assert.equal(freundHinweisGrund(v('nein', 'friend request not accepted')), 'fehlgeschlagen');
+  assert.equal(freundHinweisGrund(v('nein', 'Epic account not found')), null);
+  assert.equal(freundHinweisGrund(v('ja')), null);
+  assert.equal(freundHinweisGrund(v('wartet')), null);
+  assert.equal(freundHinweisGrund({ ...v('anfrage'), bot: null }), null);
+  assert.equal(freundHinweisFaellig(v('anfrage'), {}), 'gesendet');
+  assert.equal(freundHinweisFaellig(v('anfrage'), { gesendet: { art: 'dm', zeit: 1 } }), null);
+  assert.equal(freundHinweisFaellig(v('nein', 'does not accept friend requests'), { gesendet: { art: 'dm', zeit: 1 } }), 'blockiert');
+  const g = freundHinweisText('CompHub3', 'gesendet');
+  assert.match(g, /\*\*CompHub3\*\* sent you a friend request in Fortnite - \*\*accept it before cup day\*\* \(Friends → Requests\)/);
+  const b = freundHinweisText('CompHub3', 'blockiert');
+  assert.match(b, /your Epic settings block friend requests/);
+  assert.match(b, /Add CompHub3 as a friend in Fortnite\*\* \(Friends → Add friend → type \*\*CompHub3\*\*\)/);
+  assert.match(b, /Send again/);
+  assert.match(freundHinweisText('CompHub3', 'erinnerung', { zustand: 'anfrage' }), /Reminder: \*\*CompHub3\*\* sent you a friend request/);
+  assert.match(freundHinweisText('CompHub3', 'erinnerung', { zustand: 'nein' }), /Reminder: you are not friends/);
+  for (const t of [g, b]) assert.ok(t.length < 1900);
+
+  const e = { epicId: A, bot: 3, zustand: 'nein', grund: 'does not accept friend requests', versuche: 6, naechster: 99 };
+  assert.ok(vorfreundErneut(e, 1_000_000).ok);
+  assert.deepEqual([e.zustand, e.grund, e.versuche, e.naechster], ['wartet', null, 0, 0]);
+  assert.equal(vorfreundErneut(e, 1_000_000 + 60_000).ok, false, 'hoechstens alle 2 Minuten');
+  assert.equal(vorfreundErneut({ ...e, zustand: 'ja', erneut: 0 }).ok, false);
+  assert.equal(vorfreundErneut(null).ok, false);
 });

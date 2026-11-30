@@ -221,13 +221,25 @@ export default function CupSeite() {
         {ich.stellung === 'drin' && ich.vorfreund && (
           <p className={`mt-3 rounded-xl border px-4 py-3 text-sm ${ich.vorfreund.zustand === 'ja' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' : ich.vorfreund.zustand === 'nein' || ich.vorfreund.zustand === 'voll' ? 'border-rose-500/40 bg-rose-500/10 text-rose-200' : 'border-sky-500/40 bg-sky-500/10 text-sky-200'}`}>
             🤝 {ich.vorfreund.text}
+            {(ich.vorfreund.zustand === 'nein' || ich.vorfreund.zustand === 'anfrage') && (
+              <button type="button" disabled={laeuft} onClick={() => void schicke({ was: 'freund-erneut' })} className="mt-2 block rounded-full border border-current px-3 py-1 text-xs font-bold hover:opacity-80">Send again</button>
+            )}
           </p>
         )}
         {ich.stellung === 'warteliste' && <p className="mt-4 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm text-sky-200">You&apos;re on the waiting list - if a spot opens up, you are next in line.</p>}
         {ich.stellung === 'drin' && stand.cupTag && (
           <div className="mt-4 rounded-xl border border-zinc-700 bg-zinc-950/60 px-4 py-4">
             <p className="text-sm font-bold text-slate-100">Cup day lobby</p>
-            <p className="mt-1 text-xs text-slate-400">Not in the lobby? Raise your hand - a CompHub lobby bot sends you a friend request and a party invite in Fortnite with the key already set. Accept both, then ready up. You never need the key.</p>
+            {stand.lobbyWeg.modus === 'eigen'
+              ? <p className="mt-1 text-xs text-slate-400">Not in the lobby? Raise your hand - your CompHub lobby bot{ich.vorfreund?.botName ? <> (<b className="text-slate-200">{ich.vorfreund.botName}</b>)</> : null} sends you a party invite in Fortnite with the key already set. Accept it; once the bot has left the party, ready up. You never need the key.</p>
+              : (
+                <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs text-slate-400">
+                  <li>Get into your party with your team - <b className="text-slate-200">you as party leader</b> - and raise your hand.</li>
+                  <li>Your lobby bot{ich.vorfreund?.botName ? <> <b className="text-slate-200">{ich.vorfreund.botName}</b></> : null} <b className="text-slate-200">asks to join your party</b>: accept that notification in Fortnite (it is not the friend request).</li>
+                  {stand.lobbyWeg.befoerdern && <li>When the bot is in your party: select it in the lobby → <b className="text-slate-200">Promote to Party Leader</b>. It sets the key and gives leader straight back.</li>}
+                  <li>As soon as the bot has <b className="text-slate-200">left your party</b>, ready up. You never see the key. You get these steps by Discord DM too.</li>
+                </ol>
+              )}
             {ich.lobby && (
               <p className={`mt-3 rounded-lg border px-3 py-2 text-sm ${ich.lobby.zustand === 'fertig' ? 'border-emerald-500/50 text-emerald-200' : ich.lobby.zustand === 'fehler' ? 'border-rose-500/50 text-rose-200' : 'border-sky-500/50 text-sky-200'}`}>
                 {ich.lobby.text}

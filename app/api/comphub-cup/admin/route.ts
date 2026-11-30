@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import {
   cupSchliessen, cupWiederOeffnen, cupAuswahlSetzen, cupEntfernen, cupEinstellen, cupBenachrichtigen, cupKanaeleAushaengen,
-  cupLobbyDispatch, cupLobbyAbbrechen, cupHandRunter,
+  cupLobbyDispatch, cupLobbyAbbrechen, cupHandRunter, cupLobbyEinstellen, cupLobbyNachrichten, cupErgebnisNachricht,
 } from '@/lib/comphubCup';
 
 /*
@@ -18,6 +18,9 @@ import {
  *   { was: 'lobby', schluessel?, nur }   "Dispatch": Teams an die Lobby-Bots (nur: 'haende' | 'alle' | [Team-Schluessel]) - lib/cupLobby.mjs
  *   { was: 'lobby-abbrechen', team }     einen laufenden Lobby-Auftrag abbrechen
  *   { was: 'hand-runter', id }           die Hand eines Spielers senken
+ *   { was: 'lobby-einstellen', modus?, fristen?, regeln?, ohneBefoerdern? }  Weg der Lobby-Bots, Fristen je Schritt, Regeln fuer die "Key is set"-DM
+ *   { was: 'freund-erinnern' }           "Remind players who aren't friends yet" (einmal je Spieler)
+ *   { was: 'ergebnis' | 'ende' }         "Track your results" / "Event finished" an alle ausgewaehlten Spieler (je einmal)
  */
 
 export const dynamic = 'force-dynamic';
@@ -42,6 +45,9 @@ export async function POST(request: Request) {
                   : k.was === 'lobby' ? await cupLobbyDispatch({ schluessel: typeof k.schluessel === 'string' ? k.schluessel : undefined, nur: k.nur })
                     : k.was === 'lobby-abbrechen' ? await cupLobbyAbbrechen(String(k.team ?? ''))
                       : k.was === 'hand-runter' ? await cupHandRunter(String(k.id ?? ''))
+                        : k.was === 'lobby-einstellen' ? await cupLobbyEinstellen({ modus: k.modus, fristen: k.fristen, regeln: k.regeln, ohneBefoerdern: k.ohneBefoerdern })
+                          : k.was === 'freund-erinnern' ? await cupLobbyNachrichten({ erinnern: true })
+                            : k.was === 'ergebnis' || k.was === 'ende' ? await cupErgebnisNachricht(k.was)
                         : { ok: false, text: 'Unknown action.' };
     return NextResponse.json(r, { status: r.ok ? 200 : 207 });
   } catch (e) {

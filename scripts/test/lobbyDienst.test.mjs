@@ -1,7 +1,9 @@
 // node --test scripts/test/lobbyDienst.test.mjs
 //
 // Der ganze Lobby-Dienst (scripts/lobby-dienst.mjs) mit 10 Bots gegen die Epic-Attrappe (scripts/test/lobby-attrappe.mjs, LOBBY_ATTRAPPE=1):
-// Vorab-Freundschaften fuer 25 Squads (100 Spieler), dann "Dispatch all" - und es wird gemessen, wie lange ein Team und alle zusammen brauchen.
+// Vorab-Freundschaften fuer 25 Squads (100 Spieler), dann "Dispatch all" - je einmal auf beiden Wegen ('beitritt': Bot in die Party des Teams,
+// 'eigen': eigene Party des Bots) - und es wird gemessen, wie lange ein Team und alle zusammen brauchen.
+// (Weg 'beitritt': Annahme der Beitrittsanfrage + Befoerderung durch den Spieler je ANNAHME ms.)
 // Schnell (Standard): 100 ms je Epic-Abruf, Spieler nehmen die Party-Einladung nach 1 s an.
 // Realistisch (fuer die Zahlen): LOBBY_MESSUNG=1 - 300 ms je Abruf, Annahme nach 3 s.
 import test from 'node:test';
@@ -29,11 +31,11 @@ async function bis(f, ms, text) {
   throw new Error(`Zeit um: ${text}`);
 }
 
-test('Lobby-Dienst mit 10 Bots: Vorab-Freundschaften je Team, Dispatch ueber den befreundeten Bot, Durchsatz', { timeout: 180_000 }, async (t) => {
+test('Lobby-Dienst mit 10 Bots: Vorab-Freundschaften je Team, Dispatch ueber den befreundeten Bot, Durchsatz', { timeout: 300_000 }, async (t) => {
   const daten = await fs.mkdtemp(path.join(os.tmpdir(), 'lobby-test-'));
   const port = await freierPort();
   const env = {
-    ...process.env, LOBBY_ATTRAPPE: '1', LOBBY_ATTRAPPE_MS: '500', LOBBY_ATTRAPPE_EINLADUNG_MS: String(ANNAHME), LOBBY_ATTRAPPE_LATENZ_MS: String(LATENZ),
+    ...process.env, LOBBY_ATTRAPPE: '1', LOBBY_ATTRAPPE_MS: '500', LOBBY_ATTRAPPE_EINLADUNG_MS: String(ANNAHME), LOBBY_ATTRAPPE_BEFOERDERN_MS: String(ANNAHME), LOBBY_ATTRAPPE_LATENZ_MS: String(LATENZ),
     COMPHUB_DATEN: daten, LOBBY_DIENST_PORT: String(port), LOBBY_DIENST_HOST: '127.0.0.1', LOBBY_DIENST_GEHEIM: 'testgeheim',
     LOBBY_ANMELDE_ABSTAND_MS: '20', LOBBY_VORFREUND_ABSTAND_S: '0.05', LOBBY_VORFREUND_LUECKE_MS: '20', LOBBY_VORFREUND_PAUSE_S: '0.5',
   };
@@ -81,34 +83,42 @@ test('Lobby-Dienst mit 10 Bots: Vorab-Freundschaften je Team, Dispatch ueber den
   assert.equal(s1.vorfreunde.ja, 100);
   assert.ok(s1.bots.every((b) => b.freunde >= 8 && b.freunde <= 12), s1.bots.map((b) => b.freunde).join(','));
 
-  // Cup-Tag: Dispatch all.
-  const t1 = Date.now();
-  const auftraege = teams.map((m, t) => ({ id: `cup-r1-t${t + 1}`, schluessel: 'TESTKEY1', mitglieder: m.map((epicId) => ({ epicId, name: '' })), leiter: m[0], titel: `Team #${t + 1}` }));
-  const a = await ruf('/auftraege', { auftraege });
-  assert.equal(a.angenommen.length, 25);
-  const fertig = await bis(async () => {
-    const j = await ruf('/auftraege');
-    const l = Object.values(j.auftraege);
-    return l.length === 25 && l.every((x) => !['wartet', 'freund', 'party', 'eingeladen', 'leiter'].includes(x.zustand)) && l;
-  }, 150_000, 'alle 25 Teams fertig');
-  const gesamtMs = Date.now() - t1;
-  const jeTeam = [];
-  for (const x of fertig) {
-    assert.equal(x.zustand, 'fertig', `${x.id}: ${x.grund}`);
-    assert.equal(x.grund, null);
-    assert.ok(!x.schritte.some((s) => s.z === 'freund'), `${x.id} brauchte keine Freundschaftsanfrage`);
-    assert.equal(x.bot, botVonTeam[Number(x.id.split('-t')[1]) - 1], `${x.id} lief ueber seinen befreundeten Bot`);
-    assert.ok(!JSON.stringify(x).includes('TESTKEY1'), 'der Schluessel geht nie nach aussen');
-    const start = x.schritte.find((s) => s.z === 'party').t;
-    jeTeam.push(x.schritte.find((s) => s.z === 'fertig').t - start);
+  // Cup-Tag: Dispatch all - erst Weg 'eigen', dann (neue Runde) Weg 'beitritt'.
+  const messung = {};
+  for (const [runde, modus, start] of [[1, 'eigen', 'party'], [2, 'beitritt', 'beitritt']]) {
+    const t1 = Date.now();
+    const auftraege = teams.map((m, t) => ({ id: `cup-r${runde}-t${t + 1}`, schluessel: 'TESTKEY1', modus, mitglieder: m.map((epicId) => ({ epicId, name: '' })), leiter: m[0], titel: `Team #${t + 1}` }));
+    const a = await ruf('/auftraege', { auftraege });
+    assert.equal(a.angenommen.length, 25);
+    const fertig = await bis(async () => {
+      const j = await ruf('/auftraege');
+      const l = Object.values(j.auftraege).filter((x) => x.id.startsWith(`cup-r${runde}-`));
+      return l.length === 25 && l.every((x) => ['fertig', 'fehler', 'zeit', 'abgelehnt', 'abgebrochen'].includes(x.zustand)) && l;
+    }, 150_000, `alle 25 Teams fertig (${modus})`);
+    const gesamtMs = Date.now() - t1;
+    const jeTeam = [];
+    for (const x of fertig) {
+      assert.equal(x.zustand, 'fertig', `${x.id}: ${x.grund}`);
+      assert.equal(x.grund, null);
+      assert.equal(x.modus, modus);
+      assert.ok(!x.schritte.some((s) => s.z === 'freund'), `${x.id} brauchte keine Freundschaftsanfrage`);
+      assert.equal(x.bot, botVonTeam[Number(x.id.split('-t')[1]) - 1], `${x.id} lief ueber seinen befreundeten Bot`);
+      assert.ok(!JSON.stringify(x).includes('TESTKEY1'), 'der Schluessel geht nie nach aussen');
+      if (modus === 'beitritt') assert.equal(x.schluesselNachRueckgabe, true);
+      const s0 = x.schritte.find((s) => s.z === start).t;
+      jeTeam.push(x.schritte.find((s) => s.z === 'fertig').t - s0);
+    }
+    jeTeam.sort((x, y) => x - y);
+    messung[modus] = { jeTeam, mittel: jeTeam.reduce((s, x) => s + x, 0) / jeTeam.length, gesamtMs };
   }
-  jeTeam.sort((x, y) => x - y);
-  const mittel = jeTeam.reduce((s, x) => s + x, 0) / jeTeam.length;
-  const zeile = `MESSUNG (Epic-Abruf ${LATENZ} ms, Einladung angenommen nach ${ANNAHME} ms, 10 Bots, 25 Squads): Vorab-Freundschaften 100 Spieler ${(vorMs / 1000).toFixed(1)} s (Test-Takt); `
-    + `Dispatch je Team ${(jeTeam[0] / 1000).toFixed(1)}-${(jeTeam.at(-1) / 1000).toFixed(1)} s (Mittel ${(mittel / 1000).toFixed(1)} s, davon ${(ANNAHME / 1000).toFixed(1)} s Annahme), alle 25 Teams ${(gesamtMs / 1000).toFixed(1)} s`;
+  const z = (m) => `je Team ${(messung[m].jeTeam[0] / 1000).toFixed(1)}-${(messung[m].jeTeam.at(-1) / 1000).toFixed(1)} s (Mittel ${(messung[m].mittel / 1000).toFixed(1)} s), alle 25 Teams ${(messung[m].gesamtMs / 1000).toFixed(1)} s`;
+  const zeile = `MESSUNG (Epic-Abruf ${LATENZ} ms, Spieler reagiert nach ${ANNAHME} ms, 10 Bots, 25 Squads): Vorab-Freundschaften 100 Spieler ${(vorMs / 1000).toFixed(1)} s (Test-Takt); `
+    + `Weg eigen: ${z('eigen')}; Weg beitritt (Anfrage annehmen + befoerdern + ${process.env.LOBBY_NACHKONTROLLE_MS ?? 4000} ms Nachkontrolle): ${z('beitritt')}`;
   console.log(zeile);
   t.diagnostic(zeile);
   // Ziel: ~10 s je Team, wenn vorab befreundet; 25 Teams auf 10 Bots = 3 Runden.
-  assert.ok(mittel < (REAL ? 12_000 : 6_000), `je Team ${mittel} ms`);
-  assert.ok(gesamtMs < (REAL ? 40_000 : 20_000), `gesamt ${gesamtMs} ms`);
+  assert.ok(messung.eigen.mittel < (REAL ? 12_000 : 6_000), `je Team ${messung.eigen.mittel} ms`);
+  assert.ok(messung.eigen.gesamtMs < (REAL ? 40_000 : 20_000), `gesamt ${messung.eigen.gesamtMs} ms`);
+  assert.ok(messung.beitritt.mittel < (REAL ? 20_000 : 10_000), `beitritt je Team ${messung.beitritt.mittel} ms`);
+  assert.ok(messung.beitritt.gesamtMs < (REAL ? 60_000 : 35_000), `beitritt gesamt ${messung.beitritt.gesamtMs} ms`);
 });

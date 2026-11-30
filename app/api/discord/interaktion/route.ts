@@ -615,6 +615,12 @@ export async function POST(request: NextRequest) {
       let konto = await nachDienst('discord', discordId);
       if (!konto) { const v = await verknuepfungVon(discordId); if (v?.epicId) konto = await nachEpicId(v.epicId); }
       if (!konto) return '✋ I could not find your CompHub account. Link Discord on https://www.thecomphub.com/cup (or use /link-account), then press again.';
+      // Ohne bestaetigtes Epic-Konto: zusaetzlich die rote "Verify first"-Nachricht mit Knopf (lib/lobbyNachrichten.mjs).
+      if (!konto.epicVerifiziert || !konto.epicId) {
+        const [{ nichtVerifiziertNachricht }, { cupEmbedNachricht }] = await Promise.all([import('@/lib/lobbyNachrichten.mjs'), import('@/lib/discord')]);
+        await cupEmbedNachricht(discordId, nichtVerifiziertNachricht()).catch(() => null);
+        return '✋ Your Epic account is not verified on CompHub yet - verify it on https://www.thecomphub.com/cup, then press again.';
+      }
       const r = await cupHand(konto.id, { quelle: 'discord' });
       return handAntwort(r, Boolean((await lobbyStatus())?.aktiv));
     });

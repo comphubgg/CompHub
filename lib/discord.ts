@@ -4375,3 +4375,20 @@ export async function cupNachricht(discordId: string, text: string): Promise<'dm
   if (chat.ok) return 'chat';
   return letzterStatus === 401 ? 'token' : null;
 }
+
+/**
+ * Wie cupNachricht, aber als Embed mit Knoepfen (lib/lobbyNachrichten.mjs: Lobby-Bot-Nachrichten mit farbigem Rand). DM, sonst in seinen Chat unter
+ * "Chats" (dort mit Erwaehnung, damit er es sieht). 'dm' | 'chat' | 'token' | null.
+ */
+export async function cupEmbedNachricht(discordId: string, inhalt: { embeds: unknown[]; components?: unknown[] }): Promise<'dm' | 'chat' | 'token' | null> {
+  if (!discordDa()) return null;
+  const nutzlast = { embeds: inhalt.embeds, components: inhalt.components ?? [], allowed_mentions: { parse: [] } };
+  if (await direktnachricht(discordId, nutzlast)) return 'dm';
+  if (letzterStatus === 401) return 'token';
+  const chat = await chatErstellen([discordId]).catch(() => ({ ok: false, kanal: undefined as string | undefined, text: '' }));
+  if (chat.ok && chat.kanal) {
+    const ok = Boolean(idAus(await ruf(`/channels/${chat.kanal}/messages`, 'POST', { ...nutzlast, content: `<@${discordId}>`, allowed_mentions: { users: [discordId] } })));
+    if (ok) return 'chat';
+  }
+  return letzterStatus === 401 ? 'token' : null;
+}

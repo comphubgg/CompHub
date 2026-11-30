@@ -1,7 +1,8 @@
 # Lobby-Bots einrichten (wie Yunite)
 
-Die Lobby-Bots bringen am Cup-Tag (und bei Creator-Customs) jedes Team in eine Fortnite-Party, in der der **Custom-Matchmaking-Schluessel**
-schon gesetzt ist. Die Spieler sehen den Schluessel nie. Gratis-Yunite schafft nur 15 Spieler - die Bots schaffen den ganzen Cup.
+Die Lobby-Bots setzen am Cup-Tag (und bei Creator-Customs) jedem Team den **Custom-Matchmaking-Schluessel** in die Party - wie Yunite:
+der Bot **kommt in die Party, in der das Team schon ist**, setzt den Schluessel und geht. Die Spieler tippen den Schluessel nie ein.
+Gratis-Yunite schafft nur 15 Spieler - die Bots schaffen den ganzen Cup.
 
 Du brauchst dafuer **10 eigene Epic-Konten nur fuer die Bots**: `CompHub1` bis `CompHub10`. Nie dein persoenliches Konto, nie "comphub.".
 
@@ -80,8 +81,8 @@ scp .\lobby-bots.env root@169.58.181.149:/root/lobby-bots.env
 
    Das Skript (festgelegter Stand, per Pruefsumme geprueft) sichert zuerst `web.env`, ersetzt darin die alten `LOBBY_BOT_`-Zeilen durch die
    neuen, loescht die kopierte Datei, startet **nur** den Lobby-Dienst neu (die Seite laeuft weiter), wartet auf die Anmeldung aller Bots und
-   macht die **Probe**: Bot 1 und Bot 2 werden Freunde, Bot 1 macht eine Party mit Test-Schluessel, laedt Bot 2 ein, macht ihn zum Leiter und
-   geht. Kein Spieler merkt davon etwas. Das dauert 1-2 Minuten.
+   macht die **Probe**: Bot 1 und Bot 2 werden Freunde, Bot 1 spielt das Team (eigene Party), Bot 2 kommt per Beitrittsanfrage hinein, probiert
+   den Schluessel ohne Befoerderung, wird befoerdert, setzt ihn, gibt den Leiter zurueck und geht. Kein Spieler merkt davon etwas. 1-2 Minuten.
 
 3. Zuerst muss `/root/lobby-bots-installieren.sh: OK` erscheinen, ganz unten dann:
 
@@ -111,15 +112,74 @@ Auf <https://www.thecomphub.com/cup> (als Admin) unter **4 · Lobby bots**: jede
   `#cup-information` (nach **Post cup channel texts**) und in der "You're in"-Nachricht.
 - Du siehst je Spieler unter **4 · Lobby bots**: `✓ friend`, `… request pending`, `request queued` oder `✗ no friend` (dann soll der
   Spieler den Bot selbst als Freund hinzufuegen - der Bot nimmt an).
-- Am Cup-Tag nimmt **Dispatch** zuerst den schon befreundeten Bot: keine Anfrage mehr, nur Party + Einladung - etwa **10 Sekunden je Team**.
+- Am Cup-Tag nimmt **Dispatch** zuerst den schon befreundeten Bot: keine Anfrage mehr, nur Beitritt + Schluessel - die Dauer haengt vor allem
+  daran, wie schnell der Spieler annimmt und befoerdert (Test mit 1 s Reaktion: ~8 s je Team, 25 Squads auf 10 Bots ~25 s).
+
+## Wer was bekommt (Nachrichten)
+
+Alles kommt als Discord-DM vom CompHub-Bot (farbiger Rand), sonst in seinen Chat unter "Chats", sonst per E-Mail - je Nachricht hoechstens einmal:
+
+- **Bot-Freundschaft:** sobald die Anfrage raus ist ("CompHub3 sent you a friend request - accept it before cup day"). Hat der Spieler
+  Anfragen abgeschaltet: "add CompHub3 yourself (Friends → Add friend → type CompHub3)" oder Anfragen einschalten und auf /cup **Send again**.
+  Kurz vor dem Cup: Knopf **Remind players who aren't friends yet**.
+- **Dispatch:** der Teamchef bekommt die Schritte mit dem Namen seines Bots und der Zeit je Schritt (Standard 30 s).
+- **Schluessel gesetzt:** gruen, "ready up now", darunter deine **Regeln** (unter "Lobby bot settings" eintragen) und welche Mitspieler noch
+  keine Freunde des Bots sind.
+- **Problem:** rot - Frist abgelaufen ("Timed out"), fremder/gesperrter Spieler in der Party ("Rejected") oder Fehler. Hand neu heben.
+- **Nach dem ersten Spiel / am Ende:** Knoepfe **Send "track your results"** und **Send "event finished"** (Leaderboard-Knopf).
+- **Nicht verifiziert:** wer in Discord die Hand hebt ohne bestaetigtes Epic-Konto, bekommt die rote Nachricht mit "Verify Epic".
 
 ## Am Cup-Tag
 
 1. Auf /cup als Admin: **Unlock cup-day sections**. In Discord: **Post cup channel texts**.
 2. Den **Custom-Matchmaking-Schluessel** unter "4 · Lobby bots" eintragen.
 3. **Dispatch all selected** (alle Teams) oder **Dispatch raised hands** (nur wer die Hand gehoben hat).
-4. Je Team siehst du live: Party mit Schluessel, Einladung raus, Leiter gewechselt, fertig - oder den Fehler.
-5. Neues Spiel, neuer Schluessel: eintragen und wieder **Dispatch**.
+4. Was der Spieler (Teamchef) tun muss - steht auch in seiner DM und auf /cup:
+   1. mit seinem Team in einer Party sitzen, **er als Partyleiter**;
+   2. die Benachrichtigung "**CompHub3 moechte deiner Party beitreten**" in Fortnite **annehmen** (das ist NICHT die Freundschaftsanfrage);
+   3. den Bot in der Lobby anwaehlen → **Promote to Party Leader** (Stand heute noetig, siehe unten);
+   4. sobald der Bot die Party **verlassen** hat: bereit machen.
+5. Je Team siehst du live: `join requested → in party → leader → key set → done` - oder "Timed out", "Rejected" (wer in der Party sass),
+   "Failed". Folgt Epic einer Befoerderung nicht, faellt der Bot von selbst auf seine **eigene Party** zurueck (Team nimmt dann seine Einladung an).
+6. Neues Spiel, neuer Schluessel: eintragen und wieder **Dispatch**.
+
+Der Bot schaut vor dem Schluessel nach, **wer in der Party sitzt** (Leiter wie Mitglieder): sitzt dort jemand, der nicht zum angemeldeten Team
+gehoert (oder auf der Sperrliste steht), setzt er **keinen** Schluessel, macht ein Facepalm-Emote und geht. Beim Schluessel tanzt er kurz
+(Emotes per `LOBBY_EMOTE_OK` / `LOBBY_EMOTE_NEIN` in web.env aenderbar, leer = aus).
+
+Unter **Lobby bot settings** (aufklappen): Weg (Party des Teams = Standard, oder eigene Party des Bots), Zeit je Schritt, ob befoerdert werden
+muss, Regeln fuer die "Key is set"-Nachricht.
+
+## Was Epic erlaubt - und was noch bewiesen werden muss
+
+| Frage | Stand |
+| --- | --- |
+| Bot kommt per Beitrittsanfrage in eine **private** Party | Ja, Schnittstelle vorhanden (`joinRequests`), der Spieler nimmt die Benachrichtigung an. Bei Party "Freunde/Oeffentlich" tritt der Bot direkt bei. |
+| Bot setzt den Schluessel als **einfaches Mitglied** (ohne Befoerderung, wie es Yunites DM verspricht) | Laut fnbr-Code: nein - nur der Leiter darf die Party-Meta schreiben (Epic antwortet `party_change_forbidden`). Der Bot versucht es trotzdem zuerst; die Probe zeigt jeden Versuch. |
+| Ein Mitglied macht sich selbst zum Leiter | Nein - nur der Leiter befoerdert. |
+| **Spieler koennen den Schluessel lesen?** | **Ja, technisch:** er steht in der Party-Meta, die Epic jedem Party-Mitglied schickt. Im normalen Fortnite steht er nicht offen da; wer aber ein Programm (z. B. fnbr) mit seinem Konto laufen laesst, liest ihn. Das gilt fuer jeden Weg, auch den alten. Yunite loest das mit einem "verschluesselten" Schluessel - das geht nur mit Epic zusammen. |
+| Bleibt der Schluessel, wenn der Leiter zurueckgeht / der Bot geht? | Zwischen zwei Bots: zeigt `--probe-zwei`. Mit einem **echten** Fortnite-Client: zeigt erst `--probe-spieler`. Im Betrieb prueft der Bot es nach jeder Rueckgabe und meldet "key was cleared". |
+
+### Die Proben (sobald CompHub1 und CompHub2 verbunden sind)
+
+Auf dem Server:
+
+```
+cd /opt/comphub && docker compose exec -T lobby node scripts/lobby-dienst.mjs --probe-zwei
+```
+
+Ganz unten steht eine Tabelle: jeder Versuch ohne Befoerderung mit Epics Antwort, ob ein Mitglied den Schluessel lesen kann, ob er nach
+Rueckgabe/Verlassen bleibt, ob Emotes ohne Besitz gehen. Steht dort `ERGEBNIS ohne Befoerderung | MOEGLICH`: unter "Lobby bot settings" das
+Haekchen "Party leader must promote the bot" entfernen - dann faellt der Schritt in DM und /cup weg.
+
+Mit dir als Spieler (dein eigenes Konto nur als Gegenueber, nie als Bot - vorher CompHub1 in Fortnite als Freund hinzufuegen, in Fortnite in
+einer Party sitzen):
+
+```
+cd /opt/comphub && docker compose exec -T lobby node scripts/lobby-dienst.mjs --probe-spieler <deine Epic-Id>
+```
+
+Das Programm sagt an, wann du was klickst (Beitrittsanfrage annehmen, "Promote to Party Leader"). Am Ende: Screenshot der Tabelle schicken.
 
 ## Wenn etwas nicht klappt
 

@@ -17,8 +17,18 @@ export interface LobbyMitglied { epicId: string; name: string; freund: 'ja' | 'a
 export interface LobbyAuftrag {
   id: string; titel: string; zustand: string; grund: string | null; bot: number | null; botName?: string | null; versuche: number;
   erstellt: number; geaendert: number; leiter: string; neuerLeiter?: string; mitglieder: LobbyMitglied[]; schritte: Array<{ t: number; z: string; g?: string }>;
+  /** Weg 'beitritt' (Bot in die Party des Teams) | 'eigen' (eigene Party des Bots); rueckfall: wann/warum auf 'eigen' gewechselt. */
+  modus?: 'beitritt' | 'eigen'; rueckfall?: { t: number; grund: string }; gastgeber?: string; beitrittWeg?: 'direkt' | 'anfrage' | null;
+  mitgliedSchreibt?: boolean; schluesselNachRueckgabe?: boolean | null;
+  /** Abgelehnt: wer in der Party sass, ohne zum Team zu gehoeren (oder gesperrt ist). */
+  fremde?: Array<{ epicId: string; name: string | null; warum: 'gesperrt' | 'fremd' }>;
+  /** Fuer die Admin-Tafel (lib/lobbyAuftraege.mjs beitrittSchritte). */
+  schritteBeitritt?: Array<{ schritt: string; text: string; stand: 'ok' | 'jetzt' | 'offen' | 'fehler' }>;
 }
-export interface LobbyAuftragNeu { id: string; schluessel: string; mitglieder: Array<{ epicId: string; name: string }>; leiter: string; titel: string }
+export interface LobbyAuftragNeu {
+  id: string; schluessel: string; mitglieder: Array<{ epicId: string; name: string }>; leiter: string; titel: string;
+  modus?: 'beitritt' | 'eigen'; fristen?: { freund?: number; beitritt?: number; leiter?: number }; gesperrt?: string[];
+}
 
 function basis(): string {
   const u = (process.env.LOBBY_DIENST_URL || '').trim();
@@ -72,4 +82,9 @@ export async function lobbyVorfreunde(ids: string[]): Promise<Record<string, Lob
   if (!ids.length) return {};
   const j = await ruf<{ spieler: Record<string, LobbyVorfreund> }>('/vorfreunde/abfrage', { method: 'POST', body: JSON.stringify({ ids }) });
   return j?.spieler ?? null;
+}
+
+/** "Send again": die Freundschaftsanfrage des zugeteilten Bots neu anstossen. null: Dienst nicht erreichbar. */
+export async function lobbyVorfreundErneut(epicId: string): Promise<{ ok: boolean; fehler?: string } | null> {
+  return ruf<{ ok: boolean; fehler?: string }>('/vorfreunde/erneut', { method: 'POST', body: JSON.stringify({ epicId }) });
 }
