@@ -49,7 +49,8 @@ export default function WaehlerListe({ awards, filter, setFilter }: { awards: Aw
     } catch { setFehler('Could not load the voters.'); }
     setLaedt(false);
   }, []);
-  useEffect(() => { void laden(); }, [laden]);
+  // Erst nach dem Zeichnen laden (kein setState direkt im Effekt).
+  useEffect(() => { const t = setTimeout(() => { void laden(); }, 0); return () => clearTimeout(t); }, [laden]);
 
   const nomName = useMemo(() => {
     const m = new Map<string, string>();
