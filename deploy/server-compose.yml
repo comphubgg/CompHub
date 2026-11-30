@@ -45,24 +45,23 @@ services:
     entrypoint: ["sh", "-c"]
     command: ["mkdir -p data; node scripts/daten-sync.mjs --herunterladen --nur epic-auth.json,epic-auth-bot.json 2>&1 | tail -2; for f in epic-auth.json epic-auth-bot.json; do [ -s data/$$f ] || cp /app/daten-hintergrund/$$f data/ 2>/dev/null; done; exec node scripts/xmpp-dienst.mjs"]
 
-  # Einmalige Probe des Lobby-Dienstes (scripts/lobby-dienst.mjs --probe, 30.11.2026): das Bot-Konto "comphub." (Zugang aus ./daten, nur lesend) meldet
-  # sich an, erstellt eine PRIVATE Party, setzt einen Test-Schluessel, liest ihn bei Epic zurueck und verlaesst die Party - kein Spieler wird beruehrt,
-  # keine andere Sitzung des Kontos beendet (der XMPP-Dienst bleibt verbunden). Das Ergebnis (ohne Token) geht als lobby-probe.json ins Archiv.
-  # Laeuft je LOBBY_PROBE_NR genau einmal (Marke in ./lobby), danach nie wieder.
-  lobby-probe:
+  # Der Lobby-Dienst (scripts/lobby-dienst.mjs, Dockerfile.lobby, 30.11.2026): CompHub-Bot-Konten bringen Cup-Teams wie bei Yunite in eine Party mit dem
+  # Custom-Matchmaking-Schluessel (Freundschaft, Party, Schluessel, Einladung, Teamchef wird Leiter, Bot geht). Eigener Dienst - der XMPP-Dienst
+  # (Match-ID-Finder) bleibt davon unberuehrt; sein Image :lobby aendert sich nur mit dem Dienst (.github/workflows/lobby-image.yml).
+  # AUS, bis Bot-Konten da sind: ohne LOBBY_BOT_1 ... in web.env wartet er leer ("kein Bot-Konto eingerichtet") und nimmt keine Auftraege an.
+  # Anleitung: tools/lobby-bots-einrichten.md. Nur im Compose-Netz (http://lobby:3220, die Seite fragt dort), kein Port nach aussen.
+  # Auftraege in ./lobby (ueberleben einen Neustart). Protokoll: docker compose logs -f lobby.
+  lobby:
     image: ghcr.io/comphubgg/comphub-web:lobby
-    restart: "no"
+    restart: always
     env_file: web.env
     environment:
+      LOBBY_DIENST_PORT: "3220"
       COMPHUB_DATEN: /app/data
-      LOBBY_PROBE_NR: "1"
       TZ: Europe/Berlin
-    mem_limit: 256m
+    mem_limit: 384m
     volumes:
-      - ./daten:/app/daten-hintergrund:ro
-      - ./lobby:/app/lobby-merk
-    entrypoint: ["sh", "-c"]
-    command: ["M=/app/lobby-merk/probe-$$LOBBY_PROBE_NR; if [ -f $$M ]; then echo schon gelaufen; exit 0; fi; touch $$M; mkdir -p data; cp /app/daten-hintergrund/epic-auth-bot.json /tmp/bot.json 2>/dev/null || echo kein Bot-Zugang in ./daten; node scripts/lobby-dienst.mjs --probe --zugang /tmp/bot.json --ergebnis data/lobby-probe.json; rm -f /tmp/bot.json; node scripts/daten-sync.mjs --nur lobby-probe.json 2>&1 | tail -2"]
+      - ./lobby:/app/data
 
   # Die Hintergrundlaeufe wie frueher auf dem PC (instrumentation.node.ts):
   # Live-Takt alle 5 Minuten, Replays stuendlich, Spieltage, Rangliste, Nachtlauf.
