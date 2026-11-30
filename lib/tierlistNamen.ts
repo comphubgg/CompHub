@@ -43,9 +43,12 @@ interface Tabellen {
 }
 
 const FRIST_MS = 10 * 60_000;
-let tabellen: Tabellen | null = null;
-let gebaut = 0;
-let laufend: Promise<Tabellen> | null = null;
+/*
+ * Der Stand liegt an globalThis (30.11.2026): Next buendelt jede Route und die Seite /tierlist getrennt, und jede haette sonst ihre
+ * eigenen Verzeichnisse gebaut (je Bau das 10-MB-Landverzeichnis) - siehe lib/tierlistStart.
+ */
+const st = ((globalThis as { __comphubTierlistNamen?: { tabellen: Tabellen | null; gebaut: number; laufend: Promise<Tabellen> | null } })
+  .__comphubTierlistNamen ??= { tabellen: null, gebaut: 0, laufend: null });
 
 /** Dieselbe Vereinfachung wie vorher in der Seite (klein, nur Buchstaben und Ziffern). */
 const einfach = (n: unknown) => String(n ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -81,14 +84,14 @@ async function bauen(): Promise<Tabellen> {
 }
 
 async function holeTabellen(frisch = false): Promise<Tabellen> {
-  const alt = Date.now() - gebaut > FRIST_MS;
-  if (tabellen && !frisch && !alt) return tabellen;
-  if (!laufend) {
-    laufend = bauen().then((t) => { tabellen = t; gebaut = Date.now(); return t; }).finally(() => { laufend = null; });
+  const alt = Date.now() - st.gebaut > FRIST_MS;
+  if (st.tabellen && !frisch && !alt) return st.tabellen;
+  if (!st.laufend) {
+    st.laufend = bauen().then((t) => { st.tabellen = t; st.gebaut = Date.now(); return t; }).finally(() => { st.laufend = null; });
   }
   // Veraltet, aber vorhanden: sofort den alten Stand, erneuert wird im Hintergrund.
-  if (tabellen && !frisch) return tabellen;
-  return laufend;
+  if (st.tabellen && !frisch) return st.tabellen;
+  return st.laufend;
 }
 
 function eins(t: Tabellen, name: string): NamensInfo {

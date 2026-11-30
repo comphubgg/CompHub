@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { namensInfo } from '@/lib/tierlistNamen';
+import { tierlistStartVergessen } from '@/lib/tierlistStart';
 
 /*
  * Land, Anzeigename, Konto und Foto fuer genau die Namen, die die Tierlist zeigt (30.11.2026) - statt der ganzen
@@ -19,6 +20,8 @@ export async function POST(request: Request) {
   const namen = Array.isArray(k.namen) ? k.namen.filter((n): n is string => typeof n === 'string') : [];
   if (!namen.length) return NextResponse.json({ info: {} });
   const info = await namensInfo(namen, k.frisch === true);
+  // Nach einer Aenderung durch den Admin (frisch) auch den Startstand der Tierlist neu rechnen (lib/tierlistStart).
+  if (k.frisch === true) tierlistStartVergessen();
   // Oeffentliche Daten, aber je Anfrage andere Namen - nichts fuer einen gemeinsamen Zwischenspeicher.
   return NextResponse.json({ info }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

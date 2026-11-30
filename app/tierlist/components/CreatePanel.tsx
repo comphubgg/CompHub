@@ -24,6 +24,19 @@ interface CreatePanelProps {
   disabled?: boolean;
 }
 
+/*
+ * Die Spielerliste fuer die Vorschlaege beim Anlegen - einmal je Seitenaufruf (30.11.2026). Vorher kam sie bei jedem
+ * Moduswechsel neu (/api/players, gemessen 2,3 bis 7,4 s je Abruf).
+ */
+let spielerAbruf: Promise<any> | null = null;
+function spielerListe(): Promise<any> {
+  spielerAbruf ??= fetch('/api/players')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => { if (!j) spielerAbruf = null; return j; })
+    .catch(() => { spielerAbruf = null; return null; });
+  return spielerAbruf;
+}
+
 /**
  * CreatePanel: Form for creating new players/duos
  */
@@ -152,14 +165,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
   }, [mode]);
 
   useEffect(() => {
+    // Ohne Anlegen (Gaeste, Vorschau) braucht es keine Vorschlaege - und damit auch nicht die langsame Spielerliste (30.11.2026: 7 s).
+    if (disabled) return;
     let mounted = true;
 
     const load = async () => {
       try {
-        const resp = await fetch('/api/players');
-        if (!resp.ok) return;
-        const json = await resp.json();
-        if (!mounted) return;
+        const json = await spielerListe();
+        if (!json || !mounted) return;
 
         const apiPlayers = json.players || {};
         const apiRegions = json.regions || {};
@@ -224,7 +237,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
     load();
     return () => { mounted = false; };
-  }, [mode]);
+  }, [mode, disabled]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

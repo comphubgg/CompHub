@@ -3,6 +3,7 @@ import fs from '@/lib/ablageFs';
 import path from 'path';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import { DATEN_ORT } from '@/lib/datenOrt';
+import { tierlistStartVergessen } from '@/lib/tierlistStart';
 
 /*
  * Wen der Betreiber aus der Tierlist genommen hat.
@@ -55,6 +56,8 @@ async function lies(): Promise<Eintrag[]> {
 async function schreibe(liste: Eintrag[]) {
   await fs.mkdir(path.dirname(DATEI), { recursive: true });
   await fs.writeFile(DATEI, JSON.stringify(liste, null, 1), 'utf8');
+  // Der Startstand der Tierlist (lib/tierlistStart) traegt die Liste mit - beim naechsten Abruf neu rechnen.
+  tierlistStartVergessen();
 }
 
 export async function GET() {
