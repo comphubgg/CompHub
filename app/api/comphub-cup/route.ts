@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { kontoAus, nachId } from '@/lib/konten';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
-import { cupAuskunft, cupAnmelden, cupAbstimmen, cupZurueckziehen, cupHand } from '@/lib/comphubCup';
+import { cupAuskunft, cupAnmelden, cupAbstimmen, cupZurueckziehen } from '@/lib/comphubCup';
 
 /*
  * COMPHUB CUP #1 (/cup) - lib/comphubCup.ts.
@@ -11,7 +11,6 @@ import { cupAuskunft, cupAnmelden, cupAbstimmen, cupZurueckziehen, cupHand } fro
  *   POST { was: 'anmelden', mitspieler, bedingungen } -> anmelden oder Mitspieler aendern (Konto + bestaetigtes Epic-Konto)
  *   POST { was: 'stimme', modus }               -> abstimmen / Stimme aendern
  *   POST { was: 'zurueckziehen' }               -> abmelden
- *   POST { was: 'hand', runter? }               -> Cup-Tag: Hand heben/senken (nur ausgewaehlte Spieler, lib/cupLobby.mjs)
  */
 
 export const dynamic = 'force-dynamic';
@@ -36,7 +35,6 @@ export async function POST(request: Request) {
   const r = was === 'anmelden' ? await cupAnmelden(k, { mitspieler: koerper.mitspieler, bedingungen: koerper.bedingungen })
     : was === 'stimme' ? await cupAbstimmen(k, String(koerper.modus ?? ''))
       : was === 'zurueckziehen' ? await cupZurueckziehen(k)
-        : was === 'hand' ? await cupHand(k.id, { runter: koerper.runter === true, quelle: 'seite' })
-          : { ok: false, fehler: 'Unknown action.' };
+        : { ok: false, fehler: 'Unknown action.' };
   return NextResponse.json({ ...r, stand: await cupAuskunft(k, await istAdminAnfrage()) }, { status: r.ok ? 200 : 400 });
 }

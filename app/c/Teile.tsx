@@ -58,15 +58,15 @@ export function Kopf({ c, twitch, rechts }: { c: CreatorKopf; twitch: Twitch | n
         )}
         <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-zinc-950 to-transparent" />
       </div>
-      <div className="relative z-10 mx-auto -mt-12 max-w-5xl px-4 sm:-mt-14">
+      <div className="mx-auto -mt-12 max-w-5xl px-4 sm:-mt-14">
         <div className="flex flex-wrap items-end gap-4">
           {avatar
             // eslint-disable-next-line @next/next/no-img-element
             ? <img src={avatar} alt={c.name} className="h-24 w-24 rounded-2xl border-4 border-zinc-950 bg-zinc-900 object-cover sm:h-28 sm:w-28" />
             : <span className="grid h-24 w-24 place-items-center rounded-2xl border-4 border-zinc-950 bg-zinc-800 text-3xl font-extrabold text-sky-300 sm:h-28 sm:w-28">{c.name.slice(0, 1).toUpperCase()}</span>}
-          <div className="min-w-[11rem] flex-1 pb-1">
+          <div className="min-w-0 flex-1 pb-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="schrift-anzeige break-words text-3xl font-extrabold sm:text-4xl">{c.name}</h1>
+              <h1 className="schrift-anzeige truncate text-3xl font-extrabold sm:text-4xl">{c.name}</h1>
               {twitch?.live && <span className="rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-white">● Live</span>}
               {c.demo && <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">Demo</span>}
             </div>

@@ -14,7 +14,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const { slug, session } = await params;
   const c = await creatorNach(slug).catch(() => null);
   const s = c ? (await sessionsVon(c.slug).catch(() => [])).find((x) => x.id === session) : null;
-  if (!c || !s) notFound();
+  if (!c || !s) return { title: 'Session', robots: { index: false, follow: false } };
   return {
     title: `${s.name} · ${c.name}`,
     description: `${s.name} - a Fortnite custom game session hosted by ${c.name} on CompHub. Sign up with your verified Epic account, claim your drop spot, follow the leaderboard.`,

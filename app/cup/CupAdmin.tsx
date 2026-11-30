@@ -3,7 +3,6 @@
 import { useMemo, useState } from 'react';
 import { teamsBilden, auszaehlen, MODI } from '@/lib/cupAnmeldung.mjs';
 import type { Auskunft } from './page';
-import LobbyTafel from './LobbyTafel';
 
 /*
  * Die Tafel des Admins auf /cup (nur wenn /api/comphub-cup admin mitliefert; jede Aktion prueft der Server noch einmal).
@@ -104,8 +103,6 @@ export default function CupAdmin({ stand, neu }: { stand: Auskunft; neu: () => P
       </div>
 
       {meldung && <pre className="mt-4 whitespace-pre-wrap rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-3 text-xs text-slate-200">{meldung}</pre>}
-
-      {geschlossen && <LobbyTafel stand={stand} neu={neu} tu={tu} laeuft={laeuft} />}
 
       <h3 className="mt-6 text-xs font-bold uppercase tracking-[0.16em] text-slate-400">
         {geschlossen ? `Teams (${MODI[ansicht].name}) - tick = selected` : `Preview: teams if it were ${MODI[ansicht].name} (sign-up order)`}

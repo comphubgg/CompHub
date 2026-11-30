@@ -89,9 +89,7 @@ test('Gruppen und Teams nach Modus', () => {
 
 test('Discord-Texte: jeder Kanal, innerhalb der Grenzen', () => {
   const ids = Object.fromEntries(CUP_KANAELE.map((n, i) => [n, String(1000 + i)]));
-  const texte = kanalTexte({ kanal: { ...ids, rules: '9' }, einladung: 'https://discord.gg/abc', handKnopf: true });
-  assert.equal(texte['cup-support'].components[0].components[0].custom_id, 'cup:hand');
-  assert.ok(!JSON.stringify(kanalTexte({ kanal: ids })).includes('cup:hand'));
+  const texte = kanalTexte({ kanal: { ...ids, rules: '9' }, einladung: 'https://discord.gg/abc' });
   assert.deepEqual(Object.keys(texte), CUP_KANAELE);
   for (const [name, n] of Object.entries(texte)) {
     assert.ok(n.embeds.length >= 1 && n.embeds.length <= 10, name);
@@ -104,10 +102,7 @@ test('Discord-Texte: jeder Kanal, innerhalb der Grenzen', () => {
     assert.ok(summe <= 6000, `${name}: ${summe} Zeichen`);
     for (const r of n.components) {
       assert.ok(r.components.length <= 5);
-      for (const k of r.components) {
-        assert.ok(k.label.length <= 80);
-        if (k.style === 5) assert.match(k.url, /^https:\/\//); else { assert.equal(k.custom_id, 'cup:hand'); assert.equal(k.url, undefined); }
-      }
+      for (const k of r.components) { assert.equal(k.style, 5); assert.match(k.url, /^https:\/\//); assert.ok(k.label.length <= 80); }
     }
     assert.ok(!/#cup-|#how-|#mode-|#drop-|#prizes-|#fair-/.test(n.embeds.map((e) => e.description).join('')), `${name}: Kanal ohne Id`);
   }

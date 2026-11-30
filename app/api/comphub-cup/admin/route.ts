@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import {
   cupSchliessen, cupWiederOeffnen, cupAuswahlSetzen, cupEntfernen, cupEinstellen, cupBenachrichtigen, cupKanaeleAushaengen,
-  cupLobbyDispatch, cupLobbyAbbrechen, cupHandRunter,
 } from '@/lib/comphubCup';
 
 /*
@@ -15,9 +14,6 @@ import {
  *   { was: 'einstellen', cupTag?, karte? } Cup-Tag-Bereiche freischalten, Link der Drop Map
  *   { was: 'benachrichtigen' }           alle: drin oder Warteliste (Discord-DM, sonst E-Mail)
  *   { was: 'kanaele' }                   die Aushaenge in die Kanaele der Kategorie COMPHUB CUP
- *   { was: 'lobby', schluessel?, nur }   "Dispatch": Teams an die Lobby-Bots (nur: 'haende' | 'alle' | [Team-Schluessel]) - lib/cupLobby.mjs
- *   { was: 'lobby-abbrechen', team }     einen laufenden Lobby-Auftrag abbrechen
- *   { was: 'hand-runter', id }           die Hand eines Spielers senken
  */
 
 export const dynamic = 'force-dynamic';
@@ -39,10 +35,7 @@ export async function POST(request: Request) {
             })
               : k.was === 'benachrichtigen' ? await cupBenachrichtigen()
                 : k.was === 'kanaele' ? await cupKanaeleAushaengen()
-                  : k.was === 'lobby' ? await cupLobbyDispatch({ schluessel: typeof k.schluessel === 'string' ? k.schluessel : undefined, nur: k.nur })
-                    : k.was === 'lobby-abbrechen' ? await cupLobbyAbbrechen(String(k.team ?? ''))
-                      : k.was === 'hand-runter' ? await cupHandRunter(String(k.id ?? ''))
-                        : { ok: false, text: 'Unknown action.' };
+                  : { ok: false, text: 'Unknown action.' };
     return NextResponse.json(r, { status: r.ok ? 200 : 207 });
   } catch (e) {
     return NextResponse.json({ ok: false, text: (e as Error).message }, { status: 500 });

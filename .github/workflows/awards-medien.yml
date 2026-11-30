@@ -4,6 +4,11 @@
 #                 schneiden -> awards-clip-<name>.mp4 und .jpg
 #   bilder:       Zeilen "name adresse" - Bilder (z. B. Twitch-Profilbilder) holen und als awards-bild-<name>.jpg ablegen;
 #                 "name x:<handle>" holt das X-Profilbild (FixTweet, 400x400)
+#   schnitt:      Zeilen "name adresse start dauer" - aus einem Twitch-/YouTube-VOD nur dieses Stueck holen (yt-dlp --download-sections), 720p H.264,
+#                 Vorschaubild -> awards-clip-<name>.mp4 und .jpg (start als Sekunden oder H:MM:SS, dauer in Sekunden, hoechstens 300)
+#   standbild:    Zeilen "name sekunde" - das Vorschaubild eines schon abgelegten awards-clip-<name>.mp4 neu aus dieser Stelle schneiden
+#   vorschau:     Zeilen "name adresse start dauer [schritt]" - nur zum Suchen: Standbilder alle <schritt> Sekunden (Vorgabe 5) als Kontaktbogen mit
+#                 VOD-Zeit, im Vorab-Release "awards-vorschau" (nicht in "medien"; nach dem Suchen loeschen)
 # Ausgeliefert ueber /media/<datei> (lib/hiwMedien medienTyp).
 name: Awards-Medien
 on:
@@ -21,6 +26,18 @@ on:
         description: 'Bilder: je Zeile "name https://..."'
         required: false
         default: ''
+      schnitt:
+        description: 'Ausschnitte: je Zeile "name https://twitch.tv/videos/... start dauer"'
+        required: false
+        default: ''
+      standbild:
+        description: 'Vorschaubilder neu: je Zeile "name sekunde"'
+        required: false
+        default: ''
+      vorschau:
+        description: 'Kontaktboegen: je Zeile "name adresse start dauer [schritt]"'
+        required: false
+        default: ''
 permissions:
   contents: write
 jobs:
@@ -29,12 +46,19 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null
+      - name: yt-dlp
+        if: inputs.schnitt != '' || inputs.vorschau != ''
+        run: pip install -q -U yt-dlp && yt-dlp --version
       - name: Holen und umwandeln
         env:
           DRIVE: ${{ inputs.drive }}
           NAME: ${{ inputs.name }}
           BILDER: ${{ inputs.bilder }}
+          SCHNITT: ${{ inputs.schnitt }}
+          VORSCHAU: ${{ inputs.vorschau }}
+          STANDBILD: ${{ inputs.standbild }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/aus && cd /tmp/aus
@@ -63,7 +87,68 @@ jobs:
               rm -f "roh-$bname"
             done
           fi
+          # "H:MM:SS" oder Sekunden -> Sekunden
+          sek() { python3 -c "import sys; t=sys.argv[1].split(':'); print(int(sum(float(x)*60**i for i,x in enumerate(reversed(t)))))" "$1"; }
+          if [ -n "$SCHNITT" ]; then
+            printf '%s\n' "$SCHNITT" | while read -r sname adresse start dauer; do
+              sname=$(printf '%s' "$sname" | tr -cd 'a-z0-9-' | cut -c1-60)
+              case "$adresse" in https://*) ;; *) continue ;; esac
+              [ -n "$sname" ] && [ -n "$start" ] && [ -n "$dauer" ] || continue
+              von=$(sek "$start"); dauer=$(python3 -c "print(min(300, max(1, int(float('$dauer')))))"); bis=$((von + dauer))
+              rm -f "roh-$sname".*
+              ok=0
+              for versuch in 1 2 3; do
+                yt-dlp -q --no-warnings -S "res:720,fps" --download-sections "*$von-$bis" --force-keyframes-at-cuts -o "roh-$sname.%(ext)s" "$adresse" && ok=1 && break
+                sleep $((versuch * 20))
+              done
+              [ "$ok" = 1 ] || { echo "::warning::$sname: Download fehlgeschlagen"; continue; }
+              roh=$(ls "roh-$sname".* | head -1)
+              ffmpeg -hide_banner -loglevel error -nostdin -y -i "$roh" -vf "scale=-2:'min(720,ih)'" -c:v libx264 -preset medium -b:v 5M -maxrate 6M -bufsize 10M -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart "awards-clip-$sname.mp4"
+              rm -f "$roh"
+              d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "awards-clip-$sname.mp4")
+              ffmpeg -hide_banner -loglevel error -y -ss "$(python3 -c "print(max(0.0, float('$d') * 0.6))")" -i "awards-clip-$sname.mp4" -frames:v 1 -q:v 3 "awards-clip-$sname.jpg"
+              echo "$sname: $d s von $adresse ab $von"
+            done
+          fi
+          if [ -n "$STANDBILD" ]; then
+            printf '%s\n' "$STANDBILD" | while read -r bname sekunde; do
+              bname=$(printf '%s' "$bname" | tr -cd 'a-z0-9-' | cut -c1-60)
+              [ -n "$bname" ] && [ -n "$sekunde" ] || continue
+              gh release download medien -R "$GITHUB_REPOSITORY" -p "awards-clip-$bname.mp4" -D /tmp/standbild --clobber || { echo "::warning::$bname: kein Clip"; continue; }
+              ffmpeg -hide_banner -loglevel error -y -ss "$sekunde" -i "/tmp/standbild/awards-clip-$bname.mp4" -frames:v 1 -q:v 3 "awards-clip-$bname.jpg"
+              rm -f "/tmp/standbild/awards-clip-$bname.mp4"
+            done
+          fi
+          if [ -n "$VORSCHAU" ]; then
+            mkdir -p /tmp/vorschau
+            printf '%s\n' "$VORSCHAU" | while read -r vname adresse start dauer schritt; do
+              vname=$(printf '%s' "$vname" | tr -cd 'a-z0-9-' | cut -c1-60)
+              case "$adresse" in https://*) ;; *) continue ;; esac
+              [ -n "$vname" ] && [ -n "$start" ] && [ -n "$dauer" ] || continue
+              von=$(sek "$start"); dauer=$(python3 -c "print(min(900, max(1, int(float('$dauer')))))"); bis=$((von + dauer)); schritt=${schritt:-5}
+              rm -f "vs-$vname".*
+              for versuch in 1 2 3; do
+                yt-dlp -q --no-warnings -S "res:360" --download-sections "*$von-$bis" -o "vs-$vname.%(ext)s" "$adresse" && break
+                sleep $((versuch * 20))
+              done
+              roh=$(ls "vs-$vname".* 2>/dev/null | head -1) || true
+              [ -n "$roh" ] || { echo "::warning::$vname: kein Video"; continue; }
+              # Kontaktbogen: je Bild die VOD-Zeit (Start + Abstand im Ausschnitt), 4x4 Bilder je Bogen
+              ffmpeg -hide_banner -loglevel error -nostdin -y -i "$roh" -vf "fps=1/$schritt,scale=480:-2,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:text='%{pts\\:hms\\:$von}':x=6:y=6:fontsize=22:fontcolor=yellow:box=1:boxcolor=black@0.7,tile=4x4" "/tmp/vorschau/$vname-%02d.jpg"
+              rm -f "$roh"
+            done
+            ls -la /tmp/vorschau
+          fi
           ls -la
+      - name: Kontaktboegen
+        if: inputs.vorschau != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Eigenes Vorab-Release nur zum Suchen (Artefakte sind von manchen Rechnern aus nicht lesbar) - nach dem Schneiden wieder loeschen
+          ls /tmp/vorschau/*.jpg >/dev/null 2>&1 || exit 0
+          gh release view awards-vorschau -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create awards-vorschau -R "$GITHUB_REPOSITORY" --title "Awards-Vorschau" --notes "Kontaktboegen zum Suchen der Clips - wird wieder geloescht" --prerelease
+          gh release upload awards-vorschau -R "$GITHUB_REPOSITORY" /tmp/vorschau/*.jpg --clobber
       - name: Ablegen
         env:
           GH_TOKEN: ${{ github.token }}

@@ -603,24 +603,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ type: 5, data: { flags: 64 } });
   }
 
-  /* ------------------------------------------------------- COMPHUB CUP: "✋ Raise hand" (#cup-support, lib/cupLobby.mjs) */
-  if (id === 'cup:hand') {
-    if (!nutzer?.id) return nurFuerIhn('I could not tell who pressed that.');
-    const discordId = nutzer.id;
-    danach(async () => {
-      const [{ nachDienst, nachEpicId }, { cupHand }, { handAntwort }, { lobbyStatus }] = await Promise.all([
-        import('@/lib/konten'), import('@/lib/comphubCup'), import('@/lib/cupLobby.mjs'), import('@/lib/lobbyDienst'),
-      ]);
-      // Das CompHub-Konto: Discord am Konto verknuepft, sonst ueber das per /link-account bei Epic bestaetigte Epic-Konto.
-      let konto = await nachDienst('discord', discordId);
-      if (!konto) { const v = await verknuepfungVon(discordId); if (v?.epicId) konto = await nachEpicId(v.epicId); }
-      if (!konto) return '✋ I could not find your CompHub account. Link Discord on https://www.thecomphub.com/cup (or use /link-account), then press again.';
-      const r = await cupHand(konto.id, { quelle: 'discord' });
-      return handAntwort(r, Boolean((await lobbyStatus())?.aktiv));
-    });
-    return NextResponse.json({ type: 5, data: { flags: 64 } });
-  }
-
   /* ------------------------------------------------------- Tickets */
   if (id === 'ticket:auf' || id.startsWith('ticket:art')) {
     if (!nutzer?.id) return nurFuerIhn('I could not tell who pressed that.');
