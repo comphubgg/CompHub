@@ -2,14 +2,13 @@
 
 /*
  * Bausteine der Creator-Seiten (lib/creator): Kopf mit Banner, Avatar, Bio und Socials, Twitch-Einbettung, wenn der Creator live ist,
- * das Abzeichen "Hosted on CompHub", das Leaderboard, die Drop Map (derselbe Kartenbaustein wie jede Turnierkarte, app/globals-solos/Bausteine)
- * mit Auswahl des eigenen Drops und die Endkarte eines Spiels. Stil der Live-Seite: zinc-950, Karten zinc-900, Akzent sky.
+ * das Abzeichen "Hosted on CompHub", das Leaderboard, die Drop Map (app/components/drop/DropKarte) und die Endkarte eines Spiels. Stil der Live-Seite: zinc-950, Karten zinc-900, Akzent sky.
  */
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Karte } from '@/app/globals-solos/Bausteine';
-import type { SolosFenster } from '@/lib/globalsSolos';
+import DropKarte from '@/app/components/drop/DropKarte';
+import type { DropKartenDaten } from '@/lib/dropFlaechen';
 
 export const karte = 'rounded-2xl border border-zinc-800 bg-zinc-900/80 p-5 sm:p-6';
 export const knopf = 'inline-flex items-center justify-center gap-2 rounded-full bg-sky-500 px-5 py-2.5 text-sm font-bold text-zinc-950 transition hover:bg-sky-400 disabled:opacity-50';
@@ -164,68 +163,25 @@ export function Bestenliste({ zeilen, spieleZahl, solo }: { zeilen: Zeile[]; spi
 
 /* ------------------------------------------------------------ Drop Map */
 
-export interface Drop {
-  bild: string | null;
-  formen: SolosFenster['formen'];
-  teams: Array<{ name: string | null; spieler: string[]; form: number | null; umkaempft: boolean }>;
-}
+/*
+ * Die Drop Map der Session ist der gemeinsame Baustein aller Veranstaltungen (app/components/drop/DropKarte): die Standard-Formen der Insel
+ * ("wie bei Noble") oder die des Creators, die Namen in den Formen, ein Team = dunkel, zwei oder mehr = rot. Hier nur die Huelle fuer die
+ * Session-Seite: Spieler beanspruchen eine Form (setzen({ form }) - der Server nimmt sie unter "punkt" an), Besucher sehen die Karte.
+ * Bearbeiten (Formen, Teams, Schloss) tut der Creator unter /c/<slug>/manage.
+ */
+export type Drop = DropKartenDaten;
 
-export function DropMap({ drop, titel, solo, eigener, setzen }: {
-  drop: Drop; titel: string; solo: boolean;
-  /** Der eigene Drop (Prozent), wenn man bestaetigt angemeldet ist - sonst undefined (dann keine Auswahl). */
-  eigener?: { x: number; y: number } | null;
-  setzen?: (p: { x: number; y: number } | null) => Promise<boolean>;
+export function DropMap({ drop, solo, eigener, setzen }: {
+  drop: Drop; titel?: string; solo: boolean;
+  /** Ist der Betrachter bestaetigt angemeldet (dann darf er waehlen)? undefined: nein. Der Wert selbst wird nicht mehr gebraucht. */
+  eigener?: unknown;
+  setzen?: (wahl: { form: string } | null) => Promise<boolean>;
 }) {
-  const [waehlen, setWaehlen] = useState(false);
-  const [punkt, setPunkt] = useState<{ x: number; y: number } | null>(null);
-  const [laeuft, setLaeuft] = useState(false);
-  const fenster = useMemo<SolosFenster>(() => ({ windowId: `creator:${titel}`, name: titel, art: 'finale', start: null, end: null, spieler: [], formen: drop.formen }), [drop.formen, titel]);
-  const ohne = drop.teams.filter((t) => t.form === null);
-  if (!drop.bild) return <p className="text-sm text-slate-400">No map picked for this session yet.</p>;
+  const darf = eigener !== undefined && Boolean(drop.eigenes) && Boolean(setzen);
   return (
-    <div>
-      {setzen && eigener !== undefined && (
-        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3">
-          <p className="min-w-0 flex-1 text-sm text-sky-100">{eigener ? `Your ${solo ? '' : 'team’s '}drop spot is set. Others see it on the map.` : `Claim your ${solo ? '' : 'team’s '}drop spot - one ${solo ? 'player' : 'team'} = dark, two or more = red (contested).`}</p>
-          <button type="button" className={knopf} onClick={() => { setWaehlen(!waehlen); setPunkt(null); }}>{waehlen ? 'Cancel' : eigener ? 'Change drop spot' : 'Claim drop spot'}</button>
-          {eigener && !waehlen && <button type="button" disabled={laeuft} className="text-xs font-semibold text-slate-400 hover:text-rose-400" onClick={async () => { setLaeuft(true); await setzen(null); setLaeuft(false); }}>Remove</button>}
-        </div>
-      )}
-      {waehlen && setzen ? (
-        <div>
-          <p className="mb-2 text-xs text-slate-400">Click on the map where you land{punkt ? ', then confirm' : ''}.</p>
-          <div className="relative mx-auto aspect-square w-full max-w-[760px] cursor-crosshair overflow-hidden rounded-2xl border border-zinc-800 bg-[#0b3a66]"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setPunkt({ x: Math.round(((e.clientX - r.left) / r.width) * 10000) / 100, y: Math.round(((e.clientY - r.top) / r.height) * 10000) / 100 });
-            }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={drop.bild} alt="" draggable={false} className="absolute inset-0 h-full w-full select-none object-cover" />
-            <svg viewBox="0 0 100 100" className="pointer-events-none absolute inset-0 h-full w-full">
-              {drop.formen.map((f, i) => (
-                <polygon key={i} points={f.punkte.map((q) => `${q.x},${q.y}`).join(' ')} fill={(f.teams ?? 1) > 1 ? 'rgba(220,38,38,.45)' : 'rgba(9,9,11,.55)'} stroke="rgba(255,255,255,.5)" strokeWidth=".15" />
-              ))}
-              {punkt && <><circle cx={punkt.x} cy={punkt.y} r="1.6" fill="#38bdf8" stroke="#fff" strokeWidth=".35" /><circle cx={punkt.x} cy={punkt.y} r="3.5" fill="none" stroke="#38bdf8" strokeWidth=".3" /></>}
-            </svg>
-          </div>
-          <div className="mt-3 flex flex-wrap gap-3">
-            <button type="button" disabled={!punkt || laeuft} className={knopf} onClick={async () => {
-              if (!punkt) return;
-              setLaeuft(true);
-              if (await setzen(punkt)) { setWaehlen(false); setPunkt(null); }
-              setLaeuft(false);
-            }}>Confirm drop spot</button>
-          </div>
-        </div>
-      ) : (
-        <div className="overflow-hidden rounded-2xl">
-          <Karte f={fenster} bild={drop.bild} rotAb={2} verteilen />
-        </div>
-      )}
-      {ohne.length > 0 && (
-        <p className="mt-3 text-xs text-slate-500">No drop spot yet: {ohne.map((t) => t.name ?? t.spieler.join(' + ')).join(' · ')}</p>
-      )}
-    </div>
+    <DropKarte daten={drop} solo={solo} ansicht="spieler" eigenes={darf ? drop.eigenes : null}
+      beanspruchen={darf ? (form) => setzen!(form ? { form } : null) : undefined}
+      ohneRecht={<>🔐 <b>Sign up with a verified Epic account to claim your spot.</b> Confirmed players claim their {solo ? '' : 'team’s '}drop spot here - until then the map is read-only.</>} />
   );
 }
 

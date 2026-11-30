@@ -3,32 +3,12 @@
  * lib/cupVorschau) und spaeter fuer den echten Cup-Tag auf /cup. Die Bausteine in diesem Ordner kennen nur diese Form, nicht die Herkunft.
  */
 
-export interface P { x: number; y: number }
+import type { DropKartenDaten } from '@/lib/dropFlaechen';
 
 /** Ein Spiel: je Team Platz und Spieler (wie lib/creator Spiel.teams - so rechnet lib/creatorWertung bestenliste direkt damit). */
 export interface CupTagSpiel {
   nr: number;
   teams: Array<{ platz: number | null; spieler: Array<{ epicId: string | null; name: string; elims: number; schaden?: number }> }>;
-}
-
-export interface CupTagDropTeam {
-  /** Wie die Zeile im Leaderboard (lib/creatorWertung bestenliste schluessel). */
-  schluessel: string;
-  spieler: string[];
-  /** Die Stelle in Prozent des Kartenbilds - null: keine. */
-  punkt: P | null;
-  /** landung: aus den Landungen der Replays; ort: keine Landung, freier Ort aus der Ortsliste; verschoben: vom Admin gesetzt (bzw. vom Spieler). */
-  quelle: 'landung' | 'ort' | 'verschoben' | null;
-  original: P | null;
-  landungen: number;
-  form: number | null;
-  umkaempft: boolean;
-}
-
-export interface CupTagDrop {
-  bild: string | null;
-  formen: Array<{ punkte: P[]; spieler: string[]; teams: number; gruppen: string[][] }>;
-  teams: CupTagDropTeam[];
 }
 
 export interface CupTagDaten {
@@ -40,6 +20,6 @@ export interface CupTagDaten {
   spiele: CupTagSpiel[];
   /** Erlittener Schaden je Epic-Konto (nur wo alle Spiele ausgewertet sind). */
   erlitten: Record<string, number>;
-  gesperrt: boolean;
-  drop: CupTagDrop;
+  /** Die Drop Map (Formen, Teams, Schloss) - app/components/drop/DropKarte. */
+  drop: DropKartenDaten;
 }

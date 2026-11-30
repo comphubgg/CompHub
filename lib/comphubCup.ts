@@ -1,4 +1,7 @@
 import { aendereJson, liesJson } from '@/lib/ablage';
+import { flaechenPruefen, type DropFlaeche, type DropKartenDaten } from '@/lib/dropFlaechen';
+import { standardFlaechen } from '@/lib/dropStandard';
+import { kartenWahl } from '@/lib/creator';
 import { nachId, type Konto } from '@/lib/konten';
 import { sendeMail, versandDa } from '@/lib/mail';
 import {
@@ -38,6 +41,11 @@ export interface CupStand {
   cupTag?: boolean;
   /** Link zur Drop Map des Cups (vom Admin eingetragen, sobald sie steht). */
   karte?: string;
+  /**
+   * Die eigene Drop Map des Cups (app/components/drop/DropKarte, Betreiber 30.11.2026): Formen (fehlt: der Standard der Insel, lib/dropStandard;
+   * beim ersten Setzen festgehalten), Schloss, je ausgewaehltem Team (Schluessel wie auswahl) die Form.
+   */
+  drop?: { formen?: DropFlaeche[]; gesperrt?: boolean; teams?: Record<string, { form: string; zeit: number; vonHost?: boolean }> };
   anmeldungen: Record<string, CupEintrag>;
   /** Die Schluessel der ausgewaehlten Teams (sortierte Konto-Ids mit "+"). */
   auswahl: string[];
@@ -148,6 +156,8 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
     modus: s.modus ?? null,
     cupTag: Boolean(s.cupTag),
     karte: s.cupTag ? (s.karte ?? null) : null,
+    // Die Drop Map am Cup-Tag fuer alle, vorher nur fuer den Admin (zum Einrichten).
+    drop: s.cupTag || admin ? await cupDrop(s, konto) : null,
     ziel: CUP_ZIEL,
     follower: await cupFollower(),
     stimmen: { zahl: stimmen.zahl, gesamt: stimmen.gesamt },
@@ -554,6 +564,92 @@ export async function cupHandRunter(id: string): Promise<{ ok: boolean; text: st
 export async function cupEntfernen(id: string): Promise<{ ok: boolean; text: string }> {
   await aendereCup((s) => { delete s.anmeldungen[id]; });
   return { ok: true, text: 'Registration removed.' };
+}
+
+/* ------------------------------------------------------------ Drop Map des Cups */
+
+/** Das Kartenbild des Cups: die Battle-Royale-Karte der laufenden Saison (wie die Creator-Sessions, lib/creator kartenWahl). */
+async function cupKarte() {
+  return (await kartenWahl()).find((k) => k.art === 'br') ?? null;
+}
+
+/** Die ausgewaehlten Teams (wie auf der Admin-Tafel: teamsBilden, Schluessel aus auswahl). */
+function cupDropTeams(s: CupStand) {
+  if (!s.modus) return [];
+  const drin = new Set(s.auswahl);
+  return teamsBilden(s.anmeldungen, s.modus).filter((t: { schluessel: string }) => drin.has(t.schluessel)) as Array<{ schluessel: string; spieler: CupEintrag[] }>;
+}
+
+/** Die Drop Map fuer /cup: Formen, die ausgewaehlten Teams mit ihrer Form, Schloss, und das eigene Team (nur mit bestaetigtem Epic-Konto). */
+export async function cupDrop(s: CupStand, konto: Konto | null): Promise<DropKartenDaten> {
+  const karte = await cupKarte();
+  const formen = s.drop?.formen ?? (karte ? await standardFlaechen(karte.id) : []);
+  const da = new Set(formen.map((f) => f.id));
+  const teams = cupDropTeams(s);
+  const verifiziert = Boolean(konto?.epicVerifiziert && konto.epicId);
+  return {
+    bild: karte?.bild ?? null,
+    formen,
+    gesperrt: Boolean(s.drop?.gesperrt),
+    standard: !s.drop?.formen,
+    eigenes: konto && verifiziert ? (teams.find((t) => t.spieler.some((x) => x.id === konto.id))?.schluessel ?? null) : null,
+    teams: teams.map((t) => {
+      const d = s.drop?.teams?.[t.schluessel];
+      const form = d && da.has(d.form) ? d.form : null;
+      return { schluessel: t.schluessel, spieler: t.spieler.map((x) => x.epic), form, quelle: form ? (d?.vonHost ? 'host' as const : 'claim' as const) : null };
+    }),
+  };
+}
+
+/** Ein Spieler waehlt die Form seines Teams (null: frei geben). Nur am Cup-Tag, nur ausgewaehlt und mit bestaetigtem Epic-Konto, nur offen. */
+export async function cupDropSetzen(konto: Konto, form: string | null): Promise<{ ok: boolean; fehler?: string }> {
+  if (!konto.epicVerifiziert || !konto.epicId) return { ok: false, fehler: 'Verify your Epic account to claim your spot.' };
+  const karte = await cupKarte();
+  const standard = karte ? await standardFlaechen(karte.id) : [];
+  let r: { ok: boolean; fehler?: string } = { ok: false };
+  await aendereCup((s) => {
+    if (!s.cupTag) { r = { ok: false, fehler: 'The drop map opens on cup day.' }; return; }
+    if (s.drop?.gesperrt) { r = { ok: false, fehler: 'The admin locked the drop map.' }; return; }
+    const team = cupDropTeams(s).find((t) => t.spieler.some((x) => x.id === konto.id));
+    if (!team) { r = { ok: false, fehler: 'Only selected teams can claim a drop spot.' }; return; }
+    s.drop ??= {};
+    s.drop.teams ??= {};
+    if (!form) { delete s.drop.teams[team.schluessel]; r = { ok: true }; return; }
+    s.drop.formen ??= standard;
+    if (!s.drop.formen.some((f) => f.id === form)) { r = { ok: false, fehler: 'Pick one of the drop spots on the map.' }; return; }
+    s.drop.teams[team.schluessel] = { form, zeit: Date.now() };
+    r = { ok: true };
+  });
+  return r;
+}
+
+/** Der Admin an der Drop Map: { art: 'formen', formen } | 'standard' | { art: 'sperren', gesperrt } | { art: 'team', team, form } | 'leeren'. */
+export async function cupDropVerwalten(e: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
+  const art = String(e.art ?? '');
+  const geprueft = art === 'formen' ? flaechenPruefen(e.formen) : null;
+  if (geprueft?.fehler) return { ok: false, text: geprueft.fehler };
+  const karte = await cupKarte();
+  const standard = art === 'team' && karte ? await standardFlaechen(karte.id) : [];
+  let r = { ok: false, text: 'Unknown drop map action.' };
+  await aendereCup((s) => {
+    s.drop ??= {};
+    if (art === 'formen') { s.drop.formen = geprueft!.formen; r = { ok: true, text: 'Shapes saved.' }; }
+    else if (art === 'standard') { delete s.drop.formen; r = { ok: true, text: 'Shapes back to the standard set.' }; }
+    else if (art === 'sperren') { s.drop.gesperrt = e.gesperrt === true; r = { ok: true, text: s.drop.gesperrt ? 'Drop map locked.' : 'Drop map unlocked.' }; }
+    else if (art === 'leeren') { s.drop.teams = {}; r = { ok: true, text: 'Every team taken off the map.' }; }
+    else if (art === 'team') {
+      const team = cupDropTeams(s).find((t) => t.schluessel === String(e.team ?? ''));
+      if (!team) { r = { ok: false, text: 'Unknown team.' }; return; }
+      s.drop.teams ??= {};
+      const form = e.form === null || e.form === undefined || e.form === '' ? null : String(e.form);
+      if (!form) { delete s.drop.teams[team.schluessel]; r = { ok: true, text: 'Team taken off the map.' }; return; }
+      s.drop.formen ??= standard;
+      if (!s.drop.formen.some((f) => f.id === form)) { r = { ok: false, text: 'Unknown drop spot.' }; return; }
+      s.drop.teams[team.schluessel] = { form, zeit: Date.now(), vonHost: true };
+      r = { ok: true, text: 'Team placed.' };
+    }
+  });
+  return r;
 }
 
 export async function cupEinstellen(e: { cupTag?: boolean; karte?: string }): Promise<{ ok: boolean; text: string }> {

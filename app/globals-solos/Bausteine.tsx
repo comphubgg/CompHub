@@ -108,7 +108,7 @@ function begrenze(z: number, m: Punkt): Punkt {
  * Dieselben Bausteine wie /maps und /globals/map (app/lib/kartenStil, lib/prognoseKarte, globals.css);
  * nur die Formen und wer darauf steht kommen von Noble.
  */
-export function Karte({ f, bild, rotAb = 2, verteilen = false, markiert }: {
+export function Karte({ f, bild, rotAb = 2, verteilen = false, markiert, leerDunkel = false }: {
   f: SolosFenster;
   /** Das Kartenbild (die Wahl des Admins hat Vorrang vor dem der Spielversion); sonst Epics aktuelle Karte. */
   bild?: string | null;
@@ -121,6 +121,8 @@ export function Karte({ f, bild, rotAb = 2, verteilen = false, markiert }: {
   verteilen?: boolean;
   /** Namen, deren Stellen dauerhaft hervorgehoben sind (wie ein Suchtreffer) - z. B. das eigene Team in der Spieleransicht des Cup-Tags. */
   markiert?: string[];
+  /** Leere Stellen dunkel wie belegte (Drop Map einer Veranstaltung: die Standard-Formen stehen leer und dunkel da, Betreiber 30.11.2026). */
+  leerDunkel?: boolean;
 }) {
   const t = useT();
   const flaeche = useRef<HTMLDivElement | null>(null);
@@ -459,7 +461,7 @@ export function Karte({ f, bild, rotAb = 2, verteilen = false, markiert }: {
     const familie = kartenSchrift.style.fontFamily;
     try { await document.fonts.load(`600 40px ${familie}`); } catch { /* Ersatzschrift */ }
     for (const sp of spots) {
-      const farbe = formFarbe(sp.teams >= rotAb ? 2 : sp.spieler.length ? 1 : 0);
+      const farbe = formFarbe(sp.teams >= rotAb ? 2 : sp.spieler.length || leerDunkel ? 1 : 0);
       g.beginPath();
       sp.punkte.forEach((q, i) => { if (i) g.lineTo(bx(q.x), by(q.y)); else g.moveTo(bx(q.x), by(q.y)); });
       g.closePath(); g.fillStyle = farbe.fuellung; g.fill(); g.strokeStyle = farbe.rand; g.lineWidth = 2; g.stroke();
@@ -580,7 +582,7 @@ export function Karte({ f, bild, rotAb = 2, verteilen = false, markiert }: {
               className="pointer-events-none absolute inset-0 h-full w-full">
               {spots.map((sp) => {
                 // Eine Stelle wird erst rot, wenn genug Teams darauf stehen - sonst waere bei einem Finale alles rot.
-                const c = formFarbe(sp.teams >= rotAb ? 2 : sp.spieler.length ? 1 : 0);
+                const c = formFarbe(sp.teams >= rotAb ? 2 : sp.spieler.length || leerDunkel ? 1 : 0);
                 return (
                   <polygon key={sp.id} data-form={sp.id}
                     className={`karten-form${c.rot ? ' ist-rot' : ''}${kennzeichen(sp)}`}

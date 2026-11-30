@@ -4,7 +4,7 @@ import { kontoAus, nachId } from '@/lib/konten';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import {
   creatorAuskunft, sessionAuskunft, darfCreator, creatorNach, kartenWahl, creatorAendern, sessionAnlegen, sessionAendern, sessionLoeschen,
-  qualiSetzen, anmelden, abmelden, dropSetzen, entscheiden, spielManuell, spielLoeschen, sessionsVon, creatorSperrliste, creatorSperre, creatorEntsperren,
+  qualiSetzen, anmelden, abmelden, dropSetzen, dropVerwalten, entscheiden, spielManuell, spielLoeschen, sessionsVon, creatorSperrliste, creatorSperre, creatorEntsperren,
 } from '@/lib/creator';
 import { epicNamenSuche } from '@/lib/konten';
 import { STANDARD_PLATZ, STANDARD_ELIM, MODI } from '@/lib/creatorWertung.mjs';
@@ -15,7 +15,7 @@ import { STANDARD_PLATZ, STANDARD_ELIM, MODI } from '@/lib/creatorWertung.mjs';
  *   GET ?slug=                       -> Profil (mit Twitch-Live-Stand) und Sessions
  *   GET ?slug=&session=              -> eine Session: Teams, Drop Map, Leaderboard, Spiele mit Endkarte, eigene Anmeldung (Creator: alles)
  *   GET ?slug=&verwalten=1           -> fuer /c/<slug>/manage: Karten zur Wahl, Vorgaben, alle Sessions (nur Creator/Admin)
- *   POST { slug, session, was, ... } -> Spieler: anmelden, abmelden, drop. Creator: profil, session-neu, session-aendern, session-loeschen,
+ *   POST { slug, session, was, ... } -> Spieler: anmelden, abmelden, drop ({ form }). Creator: drop-karte ({ art: formen|standard|sperren|team|leeren }), profil, session-neu, session-aendern, session-loeschen,
  *                                       anmeldung, quali, manuell, spiel-loeschen, sperre { epicId, name, grund }, entsperren { epicId },
  *                                       epic-suche { q } (Sperrliste NUR dieses Creators).
  */
@@ -82,7 +82,8 @@ export async function POST(request: Request) {
     if (!k) return NextResponse.json({ ok: false, fehler: 'Please sign in to your CompHub account first.' }, { status: 401, headers: nie });
     const r = was === 'anmelden' ? await anmelden(slug, session, k, { team: e.team })
       : was === 'abmelden' ? await abmelden(slug, session, k)
-        : await dropSetzen(slug, session, k, e.punkt === null ? null : (e.punkt as { x?: unknown; y?: unknown }) ?? null);
+        // Die Form der Drop Map ({ form }), alte Aufrufe mit { x, y } bekommen die Form unter dem Punkt; null gibt die Stelle frei.
+        : await dropSetzen(slug, session, k, e.punkt === null || e.form === null ? null : typeof e.form === 'string' ? { form: e.form } : (e.punkt as { form?: unknown; x?: unknown; y?: unknown }) ?? null);
     return NextResponse.json(r, { status: r.ok ? 200 : 400, headers: nie });
   }
 
@@ -102,6 +103,7 @@ export async function POST(request: Request) {
                   : was === 'sperre' ? await creatorSperre(slug, { epicId: e.epicId, name: e.name, grund: e.grund }, k?.name ?? 'creator')
                     : was === 'entsperren' ? await creatorEntsperren(slug, String(e.epicId ?? ''))
                       : was === 'epic-suche' ? { ok: true, treffer: await epicNamenSuche(String(e.q ?? '')) }
+                        : was === 'drop-karte' ? await dropVerwalten(slug, session, e)
                   : { ok: false, fehler: 'Unknown action.' };
   return NextResponse.json(r, { status: r.ok ? 200 : 400, headers: nie });
 }

@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { teamsBilden, auszaehlen, MODI } from '@/lib/cupAnmeldung.mjs';
 import type { Auskunft } from './page';
 import LobbyTafel from './LobbyTafel';
+import DropKarte from '@/app/components/drop/DropKarte';
 import SperrlisteTafel from '@/app/components/SperrlisteTafel';
 
 /*
@@ -108,6 +109,21 @@ export default function CupAdmin({ stand, neu }: { stand: Auskunft; neu: () => P
       {meldung && <pre className="mt-4 whitespace-pre-wrap rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-3 text-xs text-slate-200">{meldung}</pre>}
 
       {geschlossen && <LobbyTafel stand={stand} neu={neu} tu={tu} laeuft={laeuft} />}
+      {/* Drop Map des Cups einrichten (auch vor dem Cup-Tag): Formen, Teams setzen, Schloss - derselbe Baustein wie Vorschau und Creator-Sessions. */}
+      {stand.drop && (
+        <div className="mt-6 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+          <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Drop map {stand.cupTag ? '' : '(players see it once cup day is unlocked)'}</h3>
+          <div className="mt-3">
+            <DropKarte daten={stand.drop} solo={stand.modus === 'solo'} ansicht="host" laeuft={!!laeuft} host={{
+              speichern: async (formen) => { const r = await fetch('/api/comphub-cup/admin', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ was: 'drop-karte', art: 'formen', formen }) }); const j = await r.json().catch(() => null); await neu(); return Boolean(j?.ok); },
+              standard: () => tu('drop-karte', { art: 'standard' }),
+              sperren: (zu) => tu('drop-karte', { art: 'sperren', gesperrt: zu }),
+              teamSetzen: async (team, form) => { await tu('drop-karte', { art: 'team', team, form }); return true; },
+              leeren: () => tu('drop-karte', { art: 'leeren' }),
+            }} />
+          </div>
+        </div>
+      )}
       <div className="mt-6 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 text-sm">
         <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-sky-300">Discord · Connect account</h3>
         <p className="mt-1 text-[11px] text-slate-500">Epic verification (role &quot;Verified&quot;), CompHub account, Twitch and stats now live in the general Discord category CONNECT ACCOUNT (#comphub-account, #epic-games, #twitch, #my-account, #stats). Build it, check permissions and sync roles in the general admin.</p>

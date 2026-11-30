@@ -9,7 +9,9 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import CupTagBereiche from '@/app/cup/tag/CupTagBereiche';
-import type { CupTagDaten, P } from '@/app/cup/tag/typen';
+import type { CupTagDaten } from '@/app/cup/tag/typen';
+import type { DropHost } from '@/app/components/drop/DropKarte';
+import type { DropFlaeche } from '@/lib/dropFlaechen';
 import { teamName } from '@/app/cup/tag/stil';
 
 const API = '/api/admin/cup-vorschau';
@@ -17,6 +19,7 @@ const API = '/api/admin/cup-vorschau';
 export default function Vorschau({ start }: { start: CupTagDaten }) {
   const [daten, setDaten] = useState(start);
   const [ansicht, setAnsicht] = useState<'admin' | 'spieler'>('admin');
+  // Spieleransicht: wer man ist - ein angemeldeter, bestaetigter Spieler der Lobby oder ("-") ein Besucher ohne bestaetigtes Epic-Konto.
   const [ich, setIch] = useState<string>(start.drop.teams[0]?.schluessel ?? '');
   const [laeuft, setLaeuft] = useState(false);
   const [meldung, setMeldung] = useState('');
@@ -35,15 +38,14 @@ export default function Vorschau({ start }: { start: CupTagDaten }) {
     } finally { setLaeuft(false); }
   };
 
-  const aktionen = {
+  const host: DropHost = {
+    speichern: (formen: DropFlaeche[]) => schicke({ was: 'formen', formen }),
+    standard: async () => { await schicke({ was: 'standard' }); },
     sperren: async (zu: boolean) => { await schicke({ was: 'sperren', gesperrt: zu }); },
-    setzen: (schluessel: string, p: P) => {
-      // Sofort zeigen, der Server rechnet Formen und "umkaempft" nach.
-      setDaten((d) => ({ ...d, drop: { ...d.drop, teams: d.drop.teams.map((t) => (t.schluessel === schluessel ? { ...t, punkt: p, quelle: 'verschoben' as const } : t)) } }));
-      return schicke({ was: 'setzen', schluessel, ...p });
-    },
-    zuruecksetzen: async (schluessel?: string) => { await schicke({ was: 'zuruecksetzen', ...(schluessel ? { schluessel } : {}) }); },
+    teamSetzen: (schluessel: string, form: string | null) => schicke({ was: 'team', schluessel, form }),
+    leeren: async () => { await schicke({ was: 'leeren' }); },
   };
+  const unbestaetigt = ich === '-';
 
   const q = daten.quelle;
   const hinweis = (
@@ -84,19 +86,34 @@ export default function Vorschau({ start }: { start: CupTagDaten }) {
               </button>
             ))}
           </div>
-          <span className="text-xs text-slate-500">{ansicht === 'admin' ? 'Lock the map and move teams.' : 'Exactly what a registered player sees.'}</span>
+          <span className="text-xs text-slate-500">{ansicht === 'admin' ? 'Edit shapes, put players on spots, lock the map.' : 'Exactly what a player sees.'}</span>
           {meldung && <span className="text-xs text-slate-300">{meldung}</span>}
         </div>
 
         <div className="mt-5">
-          <CupTagBereiche daten={daten} ansicht={ansicht} eigenes={ich} aktionen={aktionen} laeuft={laeuft} hinweis={hinweis}
+          {ansicht === 'admin' && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+              <span>Example map:</span>
+              <button type="button" disabled={laeuft} className="rounded-full border border-zinc-700 px-3 py-1 font-bold text-slate-200 hover:border-sky-400 hover:text-sky-300 disabled:opacity-40"
+                onClick={() => void schicke({ was: 'leeren' })}>Empty map (default)</button>
+              <button type="button" disabled={laeuft} className="rounded-full border border-zinc-700 px-3 py-1 font-bold text-slate-200 hover:border-sky-400 hover:text-sky-300 disabled:opacity-40"
+                onClick={() => { if (window.confirm('Reset the preview? Standard shapes, every player on the shape of their replay landing, map unlocked.')) void schicke({ was: 'zuruecksetzen' }); }}>
+                Fill from replay landings
+              </button>
+            </div>
+          )}
+          <CupTagBereiche daten={daten} ansicht={ansicht === 'admin' ? 'host' : 'spieler'} eigenes={unbestaetigt ? null : ich} host={host}
+            beanspruchen={unbestaetigt ? undefined : (form) => schicke({ was: 'team', schluessel: ich, form })}
+            ohneRecht={<>🔐 <b>Verify with Epic to claim your spot.</b> Only registered players with a verified Epic account can claim a drop spot - until then the map is read-only. <a href="/api/auth/epic/authorize?zurueck=/cup" className="font-semibold underline">Verify with Epic</a></>}
+            laeuft={laeuft} hinweis={hinweis}
             wertungNotiz="The CompHub Cup has no points model yet (its prizes go by Victory Royales, top 10 and MVP) - this uses the default of CompHub creator sessions."
             dropKopf={(
               <label className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-sky-500/40 px-3 py-2 text-xs text-sky-200">
                 <span className="font-bold uppercase tracking-[0.14em]">Preview: you are</span>
                 <select value={ich} onChange={(e) => setIch(e.target.value)}
                   className="min-w-0 max-w-full flex-1 rounded-full border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-slate-100 sm:flex-none">
-                  {teams.map((t) => <option key={t.schluessel} value={t.schluessel}>{teamName(t.spieler)}{t.umkaempft ? ' (contested)' : ''}</option>)}
+                  <option value="-">A visitor without verified Epic account</option>
+                  {teams.map((t) => <option key={t.schluessel} value={t.schluessel}>{teamName(t.spieler)} (verified, registered)</option>)}
                 </select>
               </label>
             )} />

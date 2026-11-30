@@ -7,6 +7,7 @@ import { useDiscordEinladung } from '@/app/components/DiscordKnopf';
 import { sichtbarerTakt } from '@/app/lib/takt';
 import type { cupAuskunft } from '@/lib/comphubCup';
 import CupAdmin from './CupAdmin';
+import DropKarte from '@/app/components/drop/DropKarte';
 
 /*
  * COMPHUB CUP #1 (Betreiber, 30.11.2026): die Seite ist die Mitte. Fuer alle sichtbar; Anmelden mit CompHub-Konto und
@@ -397,6 +398,19 @@ export default function CupSeite() {
           {stand?.cupTag ? (
             <div className="mt-4 space-y-4">
               {stand.karte && <a href={stand.karte} className={goldKnopf}>Open the drop map</a>}
+              {stand.drop && (
+                <div className={karte}>
+                  <h3 className="schrift-anzeige mb-4 text-lg font-bold">Drop map</h3>
+                  {/* Der gemeinsame Baustein (app/components/drop/DropKarte): ausgewaehlte Spieler mit bestaetigtem Epic-Konto waehlen ihre Form. */}
+                  <DropKarte daten={stand.drop} solo={stand.modus === 'solo'} ansicht="spieler" eigenes={stand.drop.eigenes ?? null}
+                    beanspruchen={stand.drop.eigenes ? (form) => schicke({ was: 'drop', form }) : undefined} laeuft={laeuft}
+                    ohneRecht={!ich
+                      ? <>🔐 <Link href="/sign-in?weiter=/cup" prefetch={false} className="font-semibold underline">Sign in</Link> and verify with Epic to claim your spot.</>
+                      : !ich.epicVerifiziert
+                        ? <>🔐 <b>Verify with Epic to claim your spot.</b> <a href="/api/auth/epic/authorize?zurueck=/cup" className="font-semibold underline">Connect Epic Games</a></>
+                        : <>Only selected teams claim a drop spot - the map is read-only for you.</>} />
+                </div>
+              )}
               <div className={karte}>
                 <h3 className="schrift-anzeige text-lg font-bold">Streams - watch party</h3>
                 {stand.streams.length ? (

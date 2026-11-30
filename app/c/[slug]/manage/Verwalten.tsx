@@ -15,6 +15,8 @@ import Link from 'next/link';
 import { teamsAusAnmeldungen, platzPunkteLesen, wertungText } from '@/lib/creatorWertung.mjs';
 import { karte, knopf, randKnopf, eingabe, datum } from '../../Teile';
 import SperrlisteTafel, { type SperrEintragSicht } from '@/app/components/SperrlisteTafel';
+import DropKarte from '@/app/components/drop/DropKarte';
+import type { DropKartenDaten } from '@/lib/dropFlaechen';
 
 interface Karte { id: string; titel: string; art: 'br' | 'reload'; rahmen: unknown }
 interface VAnmeldung { kontoId: string; epicId: string; epic: string; team: string; status: 'drin' | 'wartet' | 'abgelehnt'; zeit: number; drop: boolean }
@@ -25,6 +27,7 @@ interface VSession {
     qualiQuelle: { session: string; topN: number; name: string | null } | null; qualifiziertZahl: number;
   };
   spiele: Array<{ nr: number; quelle: 'replay' | 'manuell'; menschen: number; teams: Array<{ platz: number | null; spieler: Array<{ name: string; elims: number }> }> }>;
+  drop: DropKartenDaten;
   verwalter: {
     anmeldungen: VAnmeldung[]; qualifiziert: string[]; uploads: Array<{ name: string; nr: number; zeit: number; groesse: number }>;
     andereSessions: Array<{ id: string; name: string }>; zugang: string; plaetze: number; karte: string; beendet: boolean;
@@ -128,6 +131,7 @@ function Manuell({ v, nr, senden, fertig }: { v: VSession; nr: number; senden: (
 function SessionVerwalten({ slug, v, d, senden, neu }: { slug: string; v: VSession; d: Daten; senden: (k: Record<string, unknown>) => Promise<boolean>; neu: () => Promise<void> }) {
   const s = v.session;
   const [bearbeiten, setBearbeiten] = useState(false);
+  const [dropOffen, setDropOffen] = useState(false);
   const [manuell, setManuell] = useState<number | null>(null);
   const [ids, setIds] = useState('');
   const [vonSession, setVonSession] = useState(v.verwalter.andereSessions[0]?.id ?? '');
@@ -230,6 +234,24 @@ function SessionVerwalten({ slug, v, d, senden, neu }: { slug: string; v: VSessi
             ))}
           </ul>
         ) : <p className="mt-1 text-xs text-slate-500">Nobody yet. Share the invite link - it only leads to the sign-up; every spot is bound to a verified Epic account.</p>}
+      </div>
+
+      {/* Die Drop Map der Session: Formen (Standard der Insel oder eigene), Teams setzen, Schloss - app/components/drop/DropKarte. */}
+      <div className="mt-5">
+        <button type="button" className="text-sm font-bold text-slate-200 hover:text-sky-300" onClick={() => setDropOffen(!dropOffen)} aria-expanded={dropOffen}>
+          {dropOffen ? '▾' : '▸'} Drop map ({v.drop.teams.filter((t) => t.form).length}/{v.drop.teams.length} placed{v.drop.gesperrt ? ' · locked' : ''})
+        </button>
+        {dropOffen && (
+          <div className="mt-3">
+            <DropKarte daten={v.drop} solo={s.modus === 'solo'} ansicht="host" host={{
+              speichern: (formen) => senden({ was: 'drop-karte', session: s.id, art: 'formen', formen }),
+              standard: async () => { await senden({ was: 'drop-karte', session: s.id, art: 'standard' }); },
+              sperren: async (zu) => { await senden({ was: 'drop-karte', session: s.id, art: 'sperren', gesperrt: zu }); },
+              teamSetzen: (team, form) => senden({ was: 'drop-karte', session: s.id, art: 'team', team, form }),
+              leeren: async () => { await senden({ was: 'drop-karte', session: s.id, art: 'leeren' }); },
+            }} />
+          </div>
+        )}
       </div>
 
       <div className="mt-5">

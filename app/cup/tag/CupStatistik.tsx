@@ -1,14 +1,17 @@
 'use client';
 
 /*
- * Die Statistik des Cup-Tags (Admin-Vorschau und spaeter /cup): je Spieler Elims, Schaden, erlittener Schaden, Durchschnittsplatz, Siege - der MVP
- * (Cup-Regel: "most damage / best stats", +6 Monate VIP) nach Schaden hervorgehoben, dazu je Spiel der Spieler mit den meisten Elims.
- * Nur Zahlen aus den Daten: fehlt ein Wert (z. B. erlittener Schaden nicht ausgewertet), steht "–".
+ * Die Statistik des Cup-Tags (Admin-Vorschau und spaeter /cup). Betreiber, 30.11.2026: "wie Osirions Event-Stats - Kacheln wie unsere Statistikseite":
+ * je Kennzahl eine Kachel mit den Besten (app/components/StatKacheln im Aufbau nach Osirion, dieselbe Kachel wie die Player Stats der Cup-Seiten),
+ * dazu der MVP (Cup-Regel: "most damage / best stats", +6 Monate VIP) und je Spiel die meisten Elims. Die ganze Tabelle steht unter "Player stats"
+ * (CupSpielerStats). Nur Zahlen aus den Daten: fehlt ein Wert (z. B. erlittener Schaden nicht ausgewertet), steht "–" bzw. keine Zeile.
+ * Assists und Knocks fuehren die Beispieldaten nicht - dafuer gibt es keine Kachel.
  */
 
 import { useMemo, useState } from 'react';
 import type { CupTagSpiel } from './typen';
 import { karte } from './stil';
+import StatKacheln, { type KachelListe, type KachelSpieler } from '@/app/components/StatKacheln';
 
 interface Spieler {
   schluessel: string; name: string; team: string[];
@@ -43,32 +46,33 @@ export function spielerStats(spiele: CupTagSpiel[], erlitten: Record<string, num
   return [...je.values()];
 }
 
-export default function CupStatistik({ spiele, erlitten, solo }: { spiele: CupTagSpiel[]; erlitten: Record<string, number>; solo: boolean }) {
+/** Die Kacheln - Titel auf Englisch (die Seite ist englisch; T laesst unbekannte Texte stehen). */
+const KACHELN: KachelListe[] = [
+  { feld: 'elims', titel: 'Most Eliminations' },
+  { feld: 'schaden', titel: 'Most Damage' },
+  { feld: 'erlitten', titel: 'Most Damage Taken' },
+  { feld: 'quote', titel: 'Best Damage Ratio', nachkomma: 2 },
+  { feld: 'schnitt', titel: 'Best Avg Placement', nachkomma: 1, kleinBesser: true },
+  { feld: 'siege', titel: 'Most Wins' },
+];
+
+const mvpVon = (alle: Spieler[]) => [...alle].filter((s) => s.schaden !== null).sort((a, b) => (b.schaden! - a.schaden!) || b.elims - a.elims);
+
+export default function CupStatistik({ spiele, erlitten }: { spiele: CupTagSpiel[]; erlitten: Record<string, number> }) {
   const alle = useMemo(() => spielerStats(spiele, erlitten), [spiele, erlitten]);
-  const [nach, setNach] = useState<Spalte>('schaden');
-  const [mehr, setMehr] = useState(false);
-  const sortiert = useMemo(() => [...alle].sort((a, b) => {
-    const d = nach === 'schnitt' ? wert(a, nach) - wert(b, nach) : wert(b, nach) - wert(a, nach);
-    return (Number.isNaN(d) ? 0 : d) || b.elims - a.elims;
-  }), [alle, nach]);
   // MVP: der meiste Schaden ueber den Cup (Gleichstand: mehr Elims).
-  const mvp = useMemo(() => [...alle].filter((s) => s.schaden !== null).sort((a, b) => (b.schaden! - a.schaden!) || b.elims - a.elims).slice(0, 3), [alle]);
+  const mvp = useMemo(() => mvpVon(alle).slice(0, 3), [alle]);
+  const kacheln = useMemo<KachelSpieler[]>(() => alle.map((s) => ({
+    epicId: s.schluessel, name: s.name,
+    elims: s.elims, schaden: s.schaden ?? 0, erlitten: s.erlitten ?? 0, quote: quote(s) ?? 0, schnitt: schnitt(s) ?? 0, siege: s.siege,
+  })), [alle]);
   // Je Spiel der Spieler mit den meisten Elims (bei Gleichstand der bessere Platz).
   const jeSpiel = useMemo(() => [...spiele].sort((a, b) => a.nr - b.nr).map((sp) => {
     const kandidaten = sp.teams.flatMap((t) => t.spieler.map((x) => ({ name: x.name, elims: x.elims, platz: t.platz ?? 999 })));
     const best = kandidaten.sort((a, b) => b.elims - a.elims || a.platz - b.platz)[0] ?? null;
     return { nr: sp.nr, best };
   }), [spiele]);
-  const summe = {
-    elims: alle.reduce((a, s) => a + s.elims, 0),
-    schaden: alle.reduce((a, s) => a + (s.schaden ?? 0), 0),
-  };
-  const zeigen = mehr ? sortiert : sortiert.slice(0, 20);
-  const kopf = (sp: Spalte, titel: string, extra = '') => (
-    <th className={`px-2 py-2 text-right sm:px-3 ${extra}`}>
-      <button type="button" onClick={() => setNach(sp)} className={`uppercase tracking-[0.12em] ${nach === sp ? 'text-amber-300' : 'hover:text-slate-300'}`}>{titel}{nach === sp ? ' ↓' : ''}</button>
-    </th>
-  );
+  const summe = { elims: alle.reduce((a, s) => a + s.elims, 0), schaden: alle.reduce((a, s) => a + (s.schaden ?? 0), 0) };
 
   if (!alle.length) return <p className="text-sm text-slate-400">No games yet - statistics fill after game 1.</p>;
   return (
@@ -107,6 +111,8 @@ export default function CupStatistik({ spiele, erlitten, solo }: { spiele: CupTa
         </div>
       )}
 
+      <StatKacheln spieler={kacheln} listen={KACHELN} anzahl={5} vorbild leereZeigen leerText={() => 'Not in the data of this event'} />
+
       <div>
         <h4 className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Most elims per game</h4>
         <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
@@ -119,7 +125,29 @@ export default function CupStatistik({ spiele, erlitten, solo }: { spiele: CupTa
           ))}
         </div>
       </div>
+      <p className="text-xs text-slate-500">Damage and damage taken from the replays; the full table is under “Player stats”.</p>
+    </div>
+  );
+}
 
+/** Die ganze Tabelle je Spieler, sortierbar (Reiter "Player stats"). */
+export function CupSpielerStats({ spiele, erlitten, solo }: { spiele: CupTagSpiel[]; erlitten: Record<string, number>; solo: boolean }) {
+  const alle = useMemo(() => spielerStats(spiele, erlitten), [spiele, erlitten]);
+  const [nach, setNach] = useState<Spalte>('schaden');
+  const [mehr, setMehr] = useState(false);
+  const sortiert = useMemo(() => [...alle].sort((a, b) => {
+    const d = nach === 'schnitt' ? wert(a, nach) - wert(b, nach) : wert(b, nach) - wert(a, nach);
+    return (Number.isNaN(d) ? 0 : d) || b.elims - a.elims;
+  }), [alle, nach]);
+  const mvp = useMemo(() => mvpVon(alle).slice(0, 1), [alle]);
+  const zeigen = mehr ? sortiert : sortiert.slice(0, 20);
+  const kopf = (sp: Spalte, titel: string, extra = '') => (
+    <th className={`px-2 py-2 text-right sm:px-3 ${extra}`}>
+      <button type="button" onClick={() => setNach(sp)} className={`uppercase tracking-[0.12em] ${nach === sp ? 'text-amber-300' : 'hover:text-slate-300'}`}>{titel}{nach === sp ? ' ↓' : ''}</button>
+    </th>
+  );
+  if (!alle.length) return <p className="text-sm text-slate-400">No games yet - player stats fill after game 1.</p>;
+  return (
       <div>
         <div className="overflow-x-auto rounded-xl border border-zinc-800">
           <table className="w-full text-sm">
@@ -162,6 +190,5 @@ export default function CupStatistik({ spiele, erlitten, solo }: { spiele: CupTa
           {sortiert.length > 20 && <button type="button" onClick={() => setMehr(!mehr)} className="ml-2 font-semibold text-amber-300 hover:underline">{mehr ? 'Show top 20' : `Show all ${sortiert.length}`}</button>}
         </p>
       </div>
-    </div>
   );
 }

@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import { aendereJson, liesJson } from '@/lib/ablage';
 import type { Konto } from '@/lib/konten';
-import { orteAus, type P } from '@/lib/dropFormen';
-import { formenAusStellen } from '@/lib/dropKarte';
+import { flaechenPruefen, flaecheZu, type DropFlaeche, type DropKartenDaten } from '@/lib/dropFlaechen';
+import { standardFlaechen } from '@/lib/dropStandard';
 import { BR_RAHMEN, type Rahmen } from '@/lib/zonenKarte';
 import { RELOAD_INSELN } from '@/app/replays/inselKarten';
 import {
@@ -48,7 +48,8 @@ export interface Anmeldung {
   team: string;
   zeit: number;
   status: 'drin' | 'wartet' | 'abgelehnt';
-  drop?: { x: number; y: number; zeit: number };
+  /** Die beanspruchte Form der Drop Map (lib/dropFlaechen); x/y nur bei alten Eintraegen (freier Punkt, vor dem 30.11.2026). */
+  drop?: { form?: string; x?: number; y?: number; zeit: number; vonHost?: boolean };
 }
 
 export interface SpielTeam { platz: number | null; spieler: Array<{ epicId: string | null; name: string; elims: number; schaden?: number }> }
@@ -86,6 +87,10 @@ export interface CreatorSession {
   beendet?: boolean;
   /** Ausstehende Replay-Uploads: Name im Eingang -> Spielnummer. */
   uploads?: Record<string, { nr: number; zeit: number; datei: string; groesse: number }>;
+  /** Eigener Satz Formen der Drop Map - fehlt: der Standard der Insel (lib/dropStandard). Beim ersten Beanspruchen wird der Standard hier festgehalten. */
+  formen?: DropFlaeche[];
+  /** Drop Map gesperrt: Spieler koennen ihre Stelle nicht mehr waehlen. */
+  dropGesperrt?: boolean;
   demo?: boolean;
   angelegt: number;
 }
@@ -435,21 +440,80 @@ export async function entscheiden(slug: string, id: string, kontoId: string, sta
   return r;
 }
 
-/** Ein Spieler setzt den Drop seines Teams (Prozent des Kartenbildes); null nimmt ihn zurueck. */
-export async function dropSetzen(slug: string, id: string, k: Konto, punkt: { x?: unknown; y?: unknown } | null): Promise<{ ok: boolean; fehler?: string }> {
+/** Die Formen der Session: der eigene Satz, sonst der Standard der Insel. */
+async function sessionFormen(s: CreatorSession): Promise<DropFlaeche[]> {
+  return s.formen ?? standardFlaechen(s.karte);
+}
+
+/** Die Form eines Drops: die gespeicherte, bei alten Eintraegen (freier Punkt) die Form unter dem Punkt. */
+function formVonDrop(d: Anmeldung['drop'] | undefined, formen: DropFlaeche[]): string | null {
+  if (!d) return null;
+  if (d.form) return formen.some((f) => f.id === d.form) ? d.form : null;
+  if (Number.isFinite(d.x) && Number.isFinite(d.y)) return flaecheZu({ x: d.x!, y: d.y! }, formen)?.id ?? null;
+  return null;
+}
+
+/**
+ * Ein Spieler beansprucht eine Form der Drop Map fuer sein Team (form: Id; null gibt die Stelle frei). Nur bestaetigte Spieler (angemeldet mit
+ * bestaetigtem Epic-Konto, Status "drin"), nur solange die Karte offen ist. Alte Aufrufe mit { x, y } bekommen die Form unter dem Punkt.
+ */
+export async function dropSetzen(slug: string, id: string, k: Konto, wahl: { form?: unknown; x?: unknown; y?: unknown } | null): Promise<{ ok: boolean; fehler?: string }> {
+  const vorher = (await sessionsVon(slug)).find((x) => x.id === id);
+  const standard = vorher && !vorher.formen ? await standardFlaechen(vorher.karte) : null;
   return aendereSessions(slug, (liste) => {
     const s = liste.find((x) => x.id === id);
     const a = s?.anmeldungen[k.id];
-    if (!s || !a || a.status !== 'drin') return { ok: false, fehler: 'Only confirmed players can claim a drop spot.' };
+    if (!s || !a || a.status !== 'drin') return { ok: false, fehler: 'Only confirmed players with a verified Epic account can claim a drop spot.' };
     if (sessionPhase(s) === 'vorbei') return { ok: false, fehler: 'This session is over.' };
-    if (!punkt) { delete a.drop; return { ok: true }; }
-    const x = Number(punkt.x); const y = Number(punkt.y);
-    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) return { ok: false, fehler: 'That spot is outside the map.' };
+    if (s.dropGesperrt) return { ok: false, fehler: 'The host locked the drop map.' };
     // Ein Team hat einen Drop: wer im selben Team steht, wird mitgesetzt.
     const team = teamsAusAnmeldungen(s.anmeldungen, s.modus).find((t) => t.mitglieder.some((m: Anmeldung) => m.kontoId === k.id));
+    const mitglieder = (team?.mitglieder ?? [a]) as Anmeldung[];
+    if (!wahl) { for (const m of mitglieder) delete s.anmeldungen[m.kontoId].drop; return { ok: true }; }
+    // Der Satz, auf den sich die Ids beziehen, wird beim ersten Beanspruchen festgehalten - aendert sich spaeter der Standard, bleibt die Session stehen.
+    if (!s.formen && standard) s.formen = standard;
+    const formen = s.formen ?? [];
+    const form = typeof wahl.form === 'string' ? formen.find((f) => f.id === wahl.form)
+      : Number.isFinite(Number(wahl.x)) && Number.isFinite(Number(wahl.y)) ? flaecheZu({ x: Number(wahl.x), y: Number(wahl.y) }, formen, 0) : null;
+    if (!form) return { ok: false, fehler: 'Pick one of the drop spots on the map.' };
     const zeit = Date.now();
-    for (const m of (team?.mitglieder ?? [a]) as Anmeldung[]) s.anmeldungen[m.kontoId].drop = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, zeit };
+    for (const m of mitglieder) s.anmeldungen[m.kontoId].drop = { form: form.id, zeit };
     return { ok: true };
+  });
+}
+
+/**
+ * Der Creator an der Drop Map: Formen speichern, zum Standard zurueck, sperren, ein Team auf eine Form setzen (oder herunternehmen), alle herunter.
+ *   { art: 'formen', formen } | { art: 'standard' } | { art: 'sperren', gesperrt } | { art: 'team', team, form } | { art: 'leeren' }
+ */
+export async function dropVerwalten(slug: string, id: string, e: Record<string, unknown>): Promise<{ ok: boolean; fehler?: string }> {
+  const art = String(e.art ?? '');
+  const vorher = (await sessionsVon(slug)).find((x) => x.id === id);
+  if (!vorher) return { ok: false, fehler: 'Unknown session.' };
+  const geprueft = art === 'formen' ? flaechenPruefen(e.formen) : null;
+  if (geprueft?.fehler) return { ok: false, fehler: geprueft.fehler };
+  const standard = !vorher.formen && art === 'team' ? await standardFlaechen(vorher.karte) : null;
+  return aendereSessions(slug, (liste) => {
+    const s = liste.find((x) => x.id === id);
+    if (!s) return { ok: false, fehler: 'Unknown session.' };
+    if (art === 'formen') { s.formen = geprueft!.formen; return { ok: true }; }
+    if (art === 'standard') { delete s.formen; return { ok: true }; }
+    if (art === 'sperren') { s.dropGesperrt = e.gesperrt === true; return { ok: true }; }
+    if (art === 'leeren') { for (const a of Object.values(s.anmeldungen)) delete a.drop; return { ok: true }; }
+    if (art === 'team') {
+      const team = teamsAusAnmeldungen(s.anmeldungen, s.modus).find((t) => t.schluessel === String(e.team ?? ''));
+      if (!team) return { ok: false, fehler: 'Unknown team.' };
+      if (!s.formen && standard) s.formen = standard;
+      const formId = e.form === null || e.form === undefined || e.form === '' ? null : String(e.form);
+      if (formId && !(s.formen ?? []).some((f) => f.id === formId)) return { ok: false, fehler: 'Unknown drop spot.' };
+      const zeit = Date.now();
+      for (const m of team.mitglieder as Anmeldung[]) {
+        if (formId) s.anmeldungen[m.kontoId].drop = { form: formId, zeit, vonHost: true };
+        else delete s.anmeldungen[m.kontoId].drop;
+      }
+      return { ok: true };
+    }
+    return { ok: false, fehler: 'Unknown drop map action.' };
   });
 }
 
@@ -495,30 +559,23 @@ export async function uploadMerken(slug: string, id: string, name: string, eintr
 const inProzent = (r: Rahmen, x: number, y: number) => ({ x: Math.round(((x - r.x0) / r.spanne) * 10000) / 100, y: Math.round(((y - r.y0) / r.spanne) * 10000) / 100 });
 const imBild = (p: { x: number; y: number }) => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100;
 
-/** Die Orte einer Insel aus den Turnierkarten mit demselben Kartenbild (wie lib/dropKarte orteDerInsel). */
-export async function orteVon(bildId: string) {
-  const karten = await liesJson<Array<{ bildId?: string; spots?: Array<{ punkte?: P[] }> }>>('turnier-karten.json', []).catch(() => []);
-  return orteAus(karten.filter((k) => k.bildId === bildId).flatMap((k) => (k.spots ?? []).map((sp) => sp.punkte ?? [])));
-}
-
-/** Die Drop Map: je Team mit gesetztem Drop eine Form (lib/dropFormen ueber lib/dropKarte formenAusStellen - dieselben Formen wie die eigene Drop-Karte). */
-async function dropMap(s: CreatorSession, karte: KartenWahl | null) {
+/** Die Drop Map der Session (app/components/drop/DropKarte): Formen (eigene oder Standard), je Team seine Form, Schloss. */
+async function dropMap(s: CreatorSession, karte: KartenWahl | null, kontoId?: string | null): Promise<DropKartenDaten> {
+  const formen = await sessionFormen(s);
   const teams = teamsAusAnmeldungen(s.anmeldungen, s.modus);
-  const mitDrop = teams.map((t) => {
-    const d = (t.mitglieder as Anmeldung[]).map((m) => m.drop).filter(Boolean).sort((a, b) => b!.zeit - a!.zeit)[0];
-    return { t, d };
-  });
-  const spanne = karte?.rahmen?.spanne ?? (karte?.art === 'reload' ? 174_000 : 301_500);
-  const orte = karte ? await orteVon(karte.id) : [];
-  const namen = (i: number) => (mitDrop[i].t.mitglieder as Anmeldung[]).map((m) => m.epic);
-  const { formen, formVon } = formenAusStellen(mitDrop.map((x) => (x.d ? { p: { x: x.d.x, y: x.d.y } } : null)), namen, { x0: 0, y0: 0, spanne }, orte);
   return {
     bild: karte?.bild ?? null,
     formen,
-    teams: mitDrop.map((x, i) => ({
-      name: x.t.name, spieler: (x.t.mitglieder as Anmeldung[]).map((m) => m.epic), form: formVon.get(i) ?? null,
-      umkaempft: formVon.has(i) ? formen[formVon.get(i)!].teams > 1 : false,
-    })),
+    gesperrt: Boolean(s.dropGesperrt),
+    standard: !s.formen,
+    // Das eigene Team: nur bestaetigt angemeldet ("drin" heisst: Epic-Konto bestaetigt und vom Creator zugelassen).
+    eigenes: kontoId ? (teams.find((t) => (t.mitglieder as Anmeldung[]).some((m) => m.kontoId === kontoId && m.status === 'drin'))?.schluessel ?? null) : null,
+    teams: teams.map((t) => {
+      const m = t.mitglieder as Anmeldung[];
+      const d = m.map((x) => x.drop).filter(Boolean).sort((a, b) => b!.zeit - a!.zeit)[0];
+      const form = formVonDrop(d, formen);
+      return { schluessel: t.schluessel, name: t.name, spieler: m.map((x) => x.epic), form, quelle: form ? (d?.vonHost ? 'host' as const : 'claim' as const) : null };
+    }),
   };
 }
 
@@ -581,7 +638,7 @@ export async function sessionAuskunft(slug: string, id: string, k: Konto | null,
     },
     teams: teams.map((t) => ({ name: t.name, spieler: (t.mitglieder as Anmeldung[]).map((m) => m.epic) })),
     warteZahl: Object.values(s.anmeldungen).filter((a) => a.status === 'wartet').length,
-    drop: await dropMap(s, karte),
+    drop: await dropMap(s, karte, k?.id ?? null),
     bestenliste: liste.map((z) => ({ ...z, spieler: z.spieler.map((x) => ({ name: x.name, elims: x.elims, schaden: x.schaden || null })), schluessel: undefined })),
     spiele: s.spiele.map((sp) => ({
       nr: sp.nr, quelle: sp.quelle, zeit: sp.zeit, herkunft: sp.herkunft ?? null, menschen: sp.menschen ?? sp.teams.reduce((a, t) => a + t.spieler.length, 0),

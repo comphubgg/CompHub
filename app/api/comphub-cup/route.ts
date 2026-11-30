@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { kontoAus, nachId } from '@/lib/konten';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
-import { cupAuskunft, cupAnmelden, cupAbstimmen, cupZurueckziehen, cupHand, cupFreundErneut } from '@/lib/comphubCup';
+import { cupAuskunft, cupAnmelden, cupAbstimmen, cupZurueckziehen, cupHand, cupFreundErneut, cupDropSetzen } from '@/lib/comphubCup';
 
 /*
  * COMPHUB CUP #1 (/cup) - lib/comphubCup.ts.
@@ -12,6 +12,7 @@ import { cupAuskunft, cupAnmelden, cupAbstimmen, cupZurueckziehen, cupHand, cupF
  *   POST { was: 'stimme', modus }               -> abstimmen / Stimme aendern
  *   POST { was: 'zurueckziehen' }               -> abmelden
  *   POST { was: 'hand', runter? }               -> Cup-Tag: Hand heben/senken (nur ausgewaehlte Spieler, lib/cupLobby.mjs)
+ *   POST { was: 'drop', form }                 -> Cup-Tag: die Stelle des eigenen Teams auf der Drop Map (null: frei geben)
  *   POST { was: 'freund-erneut' }               -> "Send again": der zugeteilte Lobby-Bot schickt die Freundschaftsanfrage neu
  */
 
@@ -39,6 +40,7 @@ export async function POST(request: Request) {
       : was === 'zurueckziehen' ? await cupZurueckziehen(k)
         : was === 'hand' ? await cupHand(k.id, { runter: koerper.runter === true, quelle: 'seite' })
           : was === 'freund-erneut' ? await cupFreundErneut(k)
+            : was === 'drop' ? await cupDropSetzen(k, typeof koerper.form === 'string' && koerper.form ? koerper.form : null)
           : { ok: false, fehler: 'Unknown action.' };
   return NextResponse.json({ ...r, stand: await cupAuskunft(k, await istAdminAnfrage()) }, { status: r.ok ? 200 : 400 });
 }

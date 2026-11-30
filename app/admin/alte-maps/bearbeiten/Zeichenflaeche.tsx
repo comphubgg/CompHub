@@ -48,7 +48,7 @@ const klemme = (p: Punkt): Punkt => ({ x: rund(p.x), y: rund(p.y) });
 /** Die vier Ecken eines Rechtecks aus zwei gegenueberliegenden - in der Reihenfolge, in der der Editor sie zeichnet. */
 const rechteckEcken = (a: Punkt, b: Punkt): Punkt[] => [{ x: a.x, y: a.y }, { x: b.x, y: a.y }, { x: b.x, y: b.y }, { x: a.x, y: b.y }];
 
-export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNeueForm, onFormAendern, onLoeschen, onModus, rotAb = 2 }: {
+export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNeueForm, onFormAendern, onLoeschen, onModus, rotAb = 2, bearbeitbar = true, leerDunkel = false }: {
   bild: string | null;
   formen: ZForm[];
   wahl: string | null;
@@ -61,6 +61,10 @@ export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNe
   onModus: (m: ZModus) => void;
   /** Ab wie vielen Teams auf einer Form sie rot wird. */
   rotAb?: number;
+  /** false: nur waehlen (z. B. ein Spieler beansprucht eine Stelle der Drop Map) - keine Ziehpunkte, die Form wandert nicht. */
+  bearbeitbar?: boolean;
+  /** Leere Formen dunkel wie belegte (Drop Map einer Veranstaltung). */
+  leerDunkel?: boolean;
 }) {
   const t = useT();
   const flaeche = useRef<HTMLDivElement | null>(null);
@@ -183,7 +187,7 @@ export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNe
   }, [polygonFertig, setzeEcken]);
 
   // Wechsel der Werkzeuge verwirft eine angefangene Form.
-  useEffect(() => { setzeEcken([]); setzeZieht(null); hebeFormHervor(flaeche.current, hoverRef.current, null); hoverRef.current = null; }, [modus, setzeEcken, setzeZieht]);
+  useEffect(() => { void Promise.resolve().then(() => { setzeEcken([]); setzeZieht(null); hebeFormHervor(flaeche.current, hoverRef.current, null); hoverRef.current = null; }); }, [modus, setzeEcken, setzeZieht]);
 
   // Tasten: Esc bricht ab, Enter schliesst die Form, Rueckschritt nimmt den letzten Punkt, Entf loescht die gewaehlte Form, Leertaste verschiebt.
   useEffect(() => {
@@ -327,7 +331,7 @@ export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNe
     if (modus === 'polygon') { polygonPunkt(klemme(p)); return; }
     // Liegt der Zeiger auf der gewaehlten Form, kann aus dem Klick ein Verschieben der Form werden (nach ein paar Pixeln Weg).
     const unter = formBei(e);
-    geste.current = { art: 'klick', ...start, ...(unter && unter.id === wahl ? { formId: unter.id, start: unter.punkte.map((q) => ({ ...q })) } : {}) };
+    geste.current = { art: 'klick', ...start, ...(bearbeitbar && unter && unter.id === wahl ? { formId: unter.id, start: unter.punkte.map((q) => ({ ...q })) } : {}) };
   };
 
   const bewegtDrueber = (e: React.PointerEvent) => {
@@ -389,7 +393,7 @@ export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNe
 
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
           {spots.map((sp) => {
-            const c = formFarbe(sp.teams >= rotAb ? 2 : sp.teams ? 1 : 0);
+            const c = formFarbe(sp.teams >= rotAb ? 2 : sp.teams || leerDunkel ? 1 : 0);
             return (
               <polygon key={sp.id} data-form={sp.id}
                 className={`karten-form${c.rot ? ' ist-rot' : ''}${sp.id === wahl ? ' ist-gewaehlt' : ''}`}
@@ -416,7 +420,7 @@ export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNe
           * niedriger ziehen laesst (beim Rechteck bleibt die gegenueberliegende Ecke stehen). Ziehen in der Form selbst verschiebt sie.
           * Der Griff ist groesser als der sichtbare Punkt und bleibt beim Zoomen gleich gross (karten-fest).
           */}
-        {modus === 'waehlen' && gewaehlteForm && gewaehlteForm.punkte.map((q, i) => {
+        {bearbeitbar && modus === 'waehlen' && gewaehlteForm && gewaehlteForm.punkte.map((q, i) => {
           const rechteck = gewaehlteForm.punkte.length === 4
             && new Set(gewaehlteForm.punkte.map((x) => x.x)).size === 2 && new Set(gewaehlteForm.punkte.map((x) => x.y)).size === 2;
           return (
