@@ -93,6 +93,18 @@ export function Menue() {
                 </Link>
               </motion.div>
             ))}
+            {/* Online (V2 unter /v2): zurueck zur gewohnten Seite. Kein Router-Link - Main ist nicht Teil des Hubs. */}
+            {import.meta.env.BASE_URL !== '/' && (
+              <a href="/" className="group flex items-center gap-3 rounded-xl px-3 py-2.5 transition hover:bg-white/[0.06]">
+                <span className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 bg-white/[0.03] text-white/70">
+                  <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 6l-6 6 6 6M4 12h16" /></svg>
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-white group-hover:text-sky-300">Back to Main</span>
+                  <span className="block truncate text-xs text-white/45">The current thecomphub.com</span>
+                </span>
+              </a>
+            )}
             <div className="my-1 h-px bg-white/5" />
             <button type="button" disabled={geht}
               onClick={async () => { setGeht(true); await abmelden(); setGeht(false); setOffen(false); neu(); weiter('/'); }}

@@ -36,6 +36,8 @@ const STATISCH = ['/_next/', '/fonts/', '/webfonts/', '/icons/', '/assets/', '/d
   '/icon', '/manifest', '/spielerbild-platzhalter.svg', '/comphub-maskottchen-portrait.webp'];
 
 export default defineConfig({
+  // Online liegt der Hub als V2 unter thecomphub.com/v2 (Web-Image von main, app/v2 dort): HUB_BASIS=/v2/ beim Bauen. Lokal bleibt alles unter /.
+  base: process.env.HUB_BASIS || '/',
   plugins: [react(), hubQuellen()],
   server: {
     proxy: {

@@ -7,7 +7,8 @@ import './index.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
+    {/* Online unter /v2 (vite.config.ts base) - der Router rechnet dann alle Pfade ab /v2. */}
+    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || undefined}>
       <AnmeldungRahmen>
         <App />
       </AnmeldungRahmen>

@@ -76,7 +76,8 @@ const MUNITION: Record<string, string> = {
 };
 /** Liegt die 3D-Ansicht im Hub-Ordner? Vite liefert fuer fehlende Dateien die Hub-Seite selbst (erkennbar an /src/main.tsx) - das zaehlt nicht. */
 const DREI_D = '/hub-daten/3d/index.html';
-const HINWEIS_3D = "The 3D island isn't installed on this PC yet.";
+// Online (V2 unter /v2) gibt es die 3D-Insel nie - sie besteht aus Spieldateien, die nicht veroeffentlicht werden.
+const HINWEIS_3D = import.meta.env.BASE_URL !== '/' ? 'Local preview only – the 3D island is not published online.' : "The 3D island isn't installed on this PC yet.";
 const ANSICHTEN: Array<{ k: '2d' | '3d'; titel: React.ReactNode }> = [
   { k: '2d', titel: <span className="flex items-center gap-2"><svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14" /></svg>2D map</span> },
   { k: '3d', titel: <span className="flex items-center gap-2"><svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg>3D island</span> },

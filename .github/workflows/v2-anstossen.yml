@@ -1,0 +1,62 @@
+# V2 nachziehen: ein Push auf hub-vorschau baut das Web-Image von main neu (dort .github/workflows/web-image.yml, Stufe v2bau in
+# Dockerfile.web) - so ist www.thecomphub.com/v2 kurz danach auf dem neuen Stand des Hubs.
+#
+# Zwei Bremsen, damit die Seite nicht bei jedem kleinen Push neu startet und nie zur falschen Zeit:
+#   - 10 Minuten Sammeln: kommt in der Zeit ein weiterer Push, faellt dieser Lauf weg und der neue zaehlt (concurrency).
+#   - Sendepause nach Cups: endete in EU oder NAC vor weniger als einer Stunde ein Cup (Cup-Daten der Seite, /api/cup-events),
+#     wartet der Lauf bis eine Stunde nach dem Ende. Laeuft ein Cup noch, wird gebaut - die Pause gilt nur nach dem Ende.
+
+name: V2 nachziehen
+
+on:
+  push:
+    branches: [hub-vorschau]
+    paths-ignore:
+      - '**/*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: v2-anstossen
+  cancel-in-progress: true
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  anstossen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Weitere Pushes abwarten
+        if: github.event_name == 'push'
+        run: sleep 600
+
+      - name: Sendepause nach Cups
+        run: |
+          node - <<'JS'
+          const PAUSE = 60 * 60_000;
+          async function letztesEnde() {
+            let spaetestens = 0;
+            for (const region of ['EU', 'NAC']) {
+              try {
+                const r = await fetch(`https://www.thecomphub.com/api/cup-events?region=${region}`, { signal: AbortSignal.timeout(30_000) });
+                const j = await r.json();
+                for (const w of j.windows ?? []) if (w.end <= Date.now() && w.end > spaetestens) spaetestens = w.end;
+              } catch (e) { console.log(`Cup-Daten ${region} nicht lesbar: ${e.message}`); }
+            }
+            return spaetestens;
+          }
+          for (;;) {
+            const ende = await letztesEnde();
+            const rest = ende + PAUSE - Date.now();
+            if (rest <= 0) { console.log('Keine Sendepause.'); break; }
+            console.log(`Cup endete ${new Date(ende).toISOString()} - warte ${Math.ceil(rest / 60_000)} Minuten.`);
+            await new Promise((f) => setTimeout(f, Math.min(rest + 30_000, 15 * 60_000)));
+          }
+          JS
+
+      - name: Web-Image von main bauen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run web-image.yml --repo "$GITHUB_REPOSITORY" --ref main
