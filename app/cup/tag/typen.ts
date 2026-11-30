@@ -20,6 +20,8 @@ export interface CupTagDaten {
   spiele: CupTagSpiel[];
   /** Erlittener Schaden je Epic-Konto (nur wo alle Spiele ausgewertet sind). */
   erlitten: Record<string, number>;
+  /** Die Abfrage der Player Stats wie auf der Cup-Statistik (/api/cup-spieler?window=...&event=...) - alle Kennzahlen aus den Replays, mit Flaggen. */
+  statQuelle?: string | null;
   /** Die Drop Map (Formen, Teams, Schloss) - app/components/drop/DropKarte. */
   drop: DropKartenDaten;
 }

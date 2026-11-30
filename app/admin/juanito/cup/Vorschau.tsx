@@ -106,7 +106,7 @@ export default function Vorschau({ start }: { start: CupTagDaten }) {
             beanspruchen={unbestaetigt ? undefined : (form) => schicke({ was: 'team', schluessel: ich, form })}
             ohneRecht={<>🔐 <b>Verify with Epic to claim your spot.</b> Only registered players with a verified Epic account can claim a drop spot - until then the map is read-only. <a href="/api/auth/epic/authorize?zurueck=/cup" className="font-semibold underline">Verify with Epic</a></>}
             laeuft={laeuft} hinweis={hinweis}
-            wertungNotiz="The CompHub Cup has no points model yet (its prizes go by Victory Royales, top 10 and MVP) - this uses the default of CompHub creator sessions."
+            wertungNotiz="Scoring: Epic standard (65 per Victory Royale with the standard placement table, 1 per elim) - the shared default of CompHub events; the CompHub Cup has no own points model yet (its prizes go by Victory Royales, top 10 and MVP)."
             dropKopf={(
               <label className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-sky-500/40 px-3 py-2 text-xs text-sky-200">
                 <span className="font-bold uppercase tracking-[0.14em]">Preview: you are</span>

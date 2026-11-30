@@ -11,7 +11,7 @@ import CupReiter, { useCupReiter, type CupReiterEintrag } from './CupReiter';
 import { CupHintergrund, CupKopf, Pokal } from './CupBuehne';
 import DropKarte from '@/app/components/drop/DropKarte';
 import CupLeaderboard from './tag/CupLeaderboard';
-import CupStatistik, { CupSpielerStats } from './tag/CupStatistik';
+import CupStatistik from './tag/CupStatistik';
 import type { CupTagDaten } from './tag/typen';
 
 /*
@@ -591,7 +591,7 @@ export default function CupSeite() {
           {tag
             ? (aktiv === 'leaderboard'
               ? <CupLeaderboard spiele={tag.spiele} wertung={tag.wertung} solo={tag.modus === 'solo'} />
-              : <div className="space-y-6"><CupStatistik spiele={tag.spiele} erlitten={tag.erlitten} /><CupSpielerStats spiele={tag.spiele} erlitten={tag.erlitten} solo={tag.modus === 'solo'} /></div>)
+              : <CupStatistik spiele={tag.spiele} erlitten={tag.erlitten} quelle={tag.statQuelle ?? null} solo={tag.modus === 'solo'} />)
             : <p className={`${innen} px-4 py-10 text-center text-sm text-slate-400`}>Appears here once the first game is in.</p>}
         </section>
       );

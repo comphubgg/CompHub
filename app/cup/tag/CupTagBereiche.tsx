@@ -1,7 +1,7 @@
 'use client';
 
 /*
- * Die Bereiche des Cup-Tags als Reiter: Drop Map, Leaderboard, Statistik (Kacheln), Player Stats (die ganze Tabelle) - Betreiber, 30.11.2026.
+ * Die Bereiche des Cup-Tags als Reiter: Drop Map, Leaderboard, Statistik (Kacheln wie die Cup-Statistik, die ganze Tabelle hinter "Full table").
  * Heute in der Admin-Vorschau (/admin/juanito/cup); am Cup-Tag kann /cup denselben Baustein mit den echten Daten zeigen (app/cup/tag/typen.ts).
  * Die Drop Map ist der gemeinsame Baustein aller Veranstaltungen (app/components/drop/DropKarte).
  */
@@ -9,16 +9,15 @@
 import { useState, type ReactNode } from 'react';
 import DropKarte, { type DropHost } from '@/app/components/drop/DropKarte';
 import CupLeaderboard from './CupLeaderboard';
-import CupStatistik, { CupSpielerStats } from './CupStatistik';
+import CupStatistik from './CupStatistik';
 import type { CupTagDaten } from './typen';
 import { karte } from './stil';
 
-type Reiter = 'drop' | 'leaderboard' | 'stats' | 'spieler';
+type Reiter = 'drop' | 'leaderboard' | 'stats';
 const REITER: Array<{ id: Reiter; titel: string; icon: string }> = [
   { id: 'drop', titel: 'Drop map', icon: '🗺️' },
   { id: 'leaderboard', titel: 'Leaderboard', icon: '🏅' },
   { id: 'stats', titel: 'Statistics', icon: '📊' },
-  { id: 'spieler', titel: 'Player stats', icon: '👤' },
 ];
 
 export default function CupTagBereiche({ daten, ansicht, eigenes, host, beanspruchen, ohneRecht, laeuft, hinweis, dropKopf, wertungNotiz, start = 'drop' }: {
@@ -62,8 +61,7 @@ export default function CupTagBereiche({ daten, ansicht, eigenes, host, beanspru
             ohneRecht={ohneRecht} laeuft={laeuft} kopf={dropKopf} />
         )}
         {reiter === 'leaderboard' && <CupLeaderboard spiele={daten.spiele} wertung={daten.wertung} solo={solo} notiz={wertungNotiz} />}
-        {reiter === 'stats' && <CupStatistik spiele={daten.spiele} erlitten={daten.erlitten} />}
-        {reiter === 'spieler' && <CupSpielerStats spiele={daten.spiele} erlitten={daten.erlitten} solo={solo} />}
+        {reiter === 'stats' && <CupStatistik spiele={daten.spiele} erlitten={daten.erlitten} quelle={daten.statQuelle ?? null} solo={solo} />}
       </div>
     </section>
   );

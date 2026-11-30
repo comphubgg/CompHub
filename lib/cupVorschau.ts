@@ -29,6 +29,7 @@ export const VORSCHAU = {
   slug: 'demo-creator',
   session: 'pscupeu',
   fenster: 'S43_PlayStationCup_Final_EU',
+  event: 'epicgames_S43_PlayStationCup_EU',
   titel: 'PlayStation Cup Final EU',
   datum: '25 Nov 2026',
   replay: '/replays/S43_PlayStationCup_Final_EU',
@@ -131,6 +132,7 @@ export async function cupVorschauDaten(): Promise<CupTagDaten | null> {
     wertung: { platz: [...STANDARD_PLATZ], elim: STANDARD_ELIM },
     spiele: g.spiele,
     erlitten: g.erlitten,
+    statQuelle: `/api/cup-spieler?window=${encodeURIComponent(VORSCHAU.fenster)}&event=${encodeURIComponent(VORSCHAU.event)}`,
     drop: await dropBauen(g, st),
   };
 }
