@@ -2,7 +2,8 @@
 # (app/api/awards/video) oder von Hand.
 #   drive + name: ein Video aus einem oeffentlichen Google-Drive-Link holen, auf 720p H.264 (~5 Mbit/s, +faststart) umwandeln, Vorschaubild
 #                 schneiden -> awards-clip-<name>.mp4 und .jpg
-#   bilder:       Zeilen "name adresse" - Bilder (z. B. Twitch-Profilbilder) holen und als awards-bild-<name>.jpg ablegen
+#   bilder:       Zeilen "name adresse" - Bilder (z. B. Twitch-Profilbilder) holen und als awards-bild-<name>.jpg ablegen;
+#                 "name x:<handle>" holt das X-Profilbild (FixTweet, 400x400)
 # Ausgeliefert ueber /media/<datei> (lib/hiwMedien medienTyp).
 name: Awards-Medien
 on:
@@ -51,7 +52,12 @@ jobs:
             printf '%s\n' "$BILDER" | while read -r bname adresse; do
               bname=$(printf '%s' "$bname" | tr -cd 'a-z0-9-' | cut -c1-60)
               [ -n "$bname" ] && [ -n "$adresse" ] || continue
-              case "$adresse" in https://*) ;; *) continue ;; esac
+              # "x:<handle>": das X-Profilbild ueber FixTweet (dieselbe Quelle wie die Follower-Leiste des Cups), in 400x400
+              case "$adresse" in
+                x:*) adresse=$(curl -sSL --max-time 30 "https://api.fxtwitter.com/${adresse#x:}" | python3 -c "import json,sys; print(json.load(sys.stdin)['user']['avatar_url'].replace('_normal.', '_400x400.'))") || continue ;;
+                https://*) ;;
+                *) continue ;;
+              esac
               curl -sSL --max-time 60 -o "roh-$bname" "$adresse"
               ffmpeg -hide_banner -loglevel error -y -i "roh-$bname" -vf "scale='min(600,iw)':-2" -q:v 3 "awards-bild-$bname.jpg"
               rm -f "roh-$bname"
