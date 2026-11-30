@@ -514,6 +514,8 @@ export async function dropSetzen(slug: string, id: string, k: Konto, wahl: { for
     // Ein Team hat einen Drop: wer im selben Team steht, wird mitgesetzt.
     const team = teamsAusAnmeldungen(s.anmeldungen, s.modus).find((t) => t.mitglieder.some((m: Anmeldung) => m.kontoId === k.id));
     const mitglieder = (team?.mitglieder ?? [a]) as Anmeldung[];
+    // Nur wer das Team angemeldet hat, setzt die Stelle (Betreiber, 30.11.2026) - serverseitig, nicht nur in der Oberflaeche.
+    if (mitglieder.length > 1 && mitglieder[0].kontoId !== k.id) return { ok: false, fehler: `Only ${mitglieder[0].epic} (who registered your team) can set your team's drop spot.` };
     if (!wahl) { for (const m of mitglieder) delete s.anmeldungen[m.kontoId].drop; return { ok: true }; }
     // Der Satz, auf den sich die Ids beziehen, wird beim ersten Beanspruchen festgehalten - aendert sich spaeter der Standard, bleibt die Session stehen.
     if (!s.formen && standard) s.formen = standard;
@@ -615,11 +617,16 @@ async function dropMap(s: CreatorSession, karte: KartenWahl | null, kontoId?: st
     standard: !s.formen,
     // Das eigene Team: nur bestaetigt angemeldet ("drin" heisst: Epic-Konto bestaetigt und vom Creator zugelassen).
     eigenes: kontoId ? (teams.find((t) => (t.mitglieder as Anmeldung[]).some((m) => m.kontoId === kontoId && m.status === 'drin'))?.schluessel ?? null) : null,
+    // Teams: nur wer das Team angemeldet hat (die erste Anmeldung mit diesem Teamnamen - teamsAusAnmeldungen sortiert nach Zeit) setzt die Stelle.
+    eigenesDarf: kontoId ? teams.some((t) => (t.mitglieder as Anmeldung[])[0]?.kontoId === kontoId) : false,
     teams: teams.map((t) => {
       const m = t.mitglieder as Anmeldung[];
       const d = m.map((x) => x.drop).filter(Boolean).sort((a, b) => b!.zeit - a!.zeit)[0];
       const form = formVonDrop(d, formen);
-      return { schluessel: t.schluessel, name: t.name, spieler: m.map((x) => x.epic), form, quelle: form ? (d?.vonHost ? 'host' as const : 'claim' as const) : null };
+      return {
+        schluessel: t.schluessel, name: t.name, spieler: m.map((x) => x.epic), ...(MODI[s.modus].groesse > 1 ? { kapitaen: m[0]?.epic ?? null } : {}),
+        form, quelle: form ? (d?.vonHost ? 'host' as const : 'claim' as const) : null,
+      };
     }),
   };
 }

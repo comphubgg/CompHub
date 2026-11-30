@@ -23,6 +23,11 @@ export interface DropKartenTeam {
   /** Teamname, wenn es einen gibt. */
   name?: string | null;
   spieler: string[];
+  /**
+   * Teams (Duos/Trios/Squads): wer das Team angemeldet hat - nur er setzt die Stelle, und auf der Karte steht nur sein Name (Betreiber, 30.11.2026).
+   * Fehlt bei Solos (jeder ist sein eigenes Team).
+   */
+  kapitaen?: string | null;
   /** Id der beanspruchten Form - null: noch keine. */
   form: string | null;
   /** Woher die Stelle kommt: claim (Spieler), host (Veranstalter), landung (Landung aus dem Replay, auf die Form gelegt). */
@@ -37,8 +42,10 @@ export interface DropKartenDaten {
   gesperrt: boolean;
   /** Ist der Satz noch der Standard der Insel (nicht vom Veranstalter geaendert)? */
   standard: boolean;
-  /** Das Team dessen, der die Karte ansieht (schluessel in teams) - nur wenn er eine Stelle waehlen darf. */
+  /** Das Team dessen, der die Karte ansieht (schluessel in teams) - nur bestaetigt angemeldet. */
   eigenes?: string | null;
+  /** Darf der Betrachter die Stelle seines Teams setzen? Nur der Kapitaen (bei Solos immer). */
+  eigenesDarf?: boolean;
 }
 
 /** Ist die Form schon ein achsenparalleles Rechteck (4 Ecken, 2 x-Werte, 2 y-Werte)? */

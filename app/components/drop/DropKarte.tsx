@@ -39,6 +39,8 @@ const klein = 'rounded-full border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-
 const steuer = 'flex h-8 min-w-8 items-center justify-center rounded-md bg-black/75 px-2 text-xs font-bold text-slate-100 transition hover:bg-black/90';
 
 export const teamText = (t: { name?: string | null; spieler: string[] }) => t.name || t.spieler.join(' · ');
+/** Der Name eines Teams auf der Karte: bei Teams nur der Kapitaen (wer angemeldet hat), bei Solos der Spieler. */
+const kartenText = (t: { kapitaen?: string | null; spieler: string[] }) => t.kapitaen || t.spieler.join(' ');
 const formName = (f: DropFlaeche | null | undefined, i?: number) => f?.name || (i !== undefined && i >= 0 ? `Spot ${i + 1}` : 'this spot');
 
 interface Sicht { x: number; y: number; s: number }
@@ -178,11 +180,12 @@ function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, be
   // Die Zeilen je Form: ein Team allein - jeder Spieler eine Zeile; mehrere Teams - je Team eine Zeile (die Spieler nebeneinander), wie jede Karte.
   const zeilenJe = useMemo(() => Object.fromEntries(daten.formen.map((f) => {
     const auf = je.get(f.id) ?? [];
-    const zeilen = auf.length === 1
-      ? auf[0].spieler.map((n) => ({ team: auf[0].schluessel, text: kartenName(n) }))
-      : auf.map((t) => ({ team: t.schluessel, text: t.spieler.map((n) => kartenName(n)).join(' ') }));
+    // Teams stehen nur mit dem Namen ihres Kapitaens auf der Karte (Betreiber, 30.11.2026); Solos mit dem Spieler.
+    const zeilen = auf.length === 1 && !auf[0].kapitaen
+      ? auf[0].spieler.map((n) => ({ team: auf[0].schluessel, text: kartenName(n), alle: auf[0].spieler }))
+      : auf.map((t) => ({ team: t.schluessel, text: t.kapitaen ? kartenName(t.kapitaen) : t.spieler.map((n) => kartenName(n)).join(' '), alle: t.spieler }));
     return [f.id, zeilen];
-  })) as Record<string, Array<{ team: string; text: string }>>, [daten.formen, je]);
+  })) as Record<string, Array<{ team: string; text: string; alle: string[] }>>, [daten.formen, je]);
   const groesse = useMemo(() => einheitsGroesse(daten.formen.map((f) => ({ id: f.id, form: 'rechteck', punkte: f.punkte })),
     Object.fromEntries(Object.entries(zeilenJe).map(([id, zs]) => [id, zs.map((x) => x.text)])), (k) => [k]), [daten.formen, zeilenJe]);
   // Auf dem Handy nie kleiner als 8 px - die Rechnung laeuft mit derselben Groesse wie die Schrift.
@@ -198,7 +201,7 @@ function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, be
     const fertig = beschriftungen.map((b) => ({ ...b, verteilt: verteilt.has(b.id) }));
     const vers = versatzBei(fertig, schrift, 1.45, z);
     return fertig.flatMap((b) => zeilenMitten(b, schrift, z).map((m, i) => ({
-      form: b.id, i, team: zeilenJe[b.id][i].team, text: zeilenJe[b.id][i].text,
+      form: b.id, i, team: zeilenJe[b.id][i].team, text: zeilenJe[b.id][i].text, alle: zeilenJe[b.id][i].alle,
       x: m.x - z * v.x + (vers[b.id]?.x ?? 0), y: m.y - z * v.y + (vers[b.id]?.y ?? 0),
     })));
   }, [daten.formen, zeilenJe, je, schrift, z, v.x, v.y]);
@@ -256,7 +259,7 @@ function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, be
         {zeilenLage.map((zl) => {
           const darf = ziehbar(zl.team);
           return (
-            <span key={`${zl.form}-${zl.team}-${zl.i}`} data-name={zl.team}
+            <span key={`${zl.form}-${zl.team}-${zl.i}`} data-name={zl.team} title={zl.alle.join(' · ')}
               onPointerDown={darf ? (e) => beimGreifen(zl.team, e) : undefined}
               className={`karten-name pointer-events-auto absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded px-0.5 ${darf ? 'cursor-grab touch-none hover:bg-white/15' : ''} ${zl.team === eigenes ? 'text-sky-300' : ''}`}
               style={{ left: `${zl.x}%`, top: `${zl.y}%`, fontSize: `${schrift}cqw` }}>
@@ -315,8 +318,17 @@ function Liste({ daten, teams, solo, eigenes, ziehbar, gewaehlt, beimGreifen, li
               {darf && <span className="text-slate-600" aria-hidden>⠿</span>}
               <span className={`min-w-0 flex-1 ${f ? 'text-slate-500' : 'font-semibold text-slate-100'}`}>
                 {ich && <span className="mr-1 rounded bg-sky-500 px-1 text-[10px] font-bold uppercase text-zinc-950">You</span>}
-                {t.name ? <span className="block truncate">{t.name}</span> : null}
-                {(t.name ? t.spieler : [teamText(t)]).map((n) => <span key={n} className={`block truncate ${t.name ? 'text-xs' : ''}`}>{n}</span>)}
+                {t.kapitaen ? (
+                  <>
+                    <span className="block truncate">{t.kapitaen}{t.name ? <span className="font-normal text-slate-500"> · {t.name}</span> : null}</span>
+                    <span className="block truncate text-[11px] font-normal text-slate-500">with {t.spieler.filter((n) => n !== t.kapitaen).join(', ')}</span>
+                  </>
+                ) : (
+                  <>
+                    {t.name ? <span className="block truncate">{t.name}</span> : null}
+                    {(t.name ? t.spieler : [teamText(t)]).map((n) => <span key={n} className={`block truncate ${t.name ? 'text-xs' : ''}`}>{n}</span>)}
+                  </>
+                )}
               </span>
               {f && (
                 <span className={`flex shrink-0 items-center gap-1 text-[10px] font-bold uppercase ${rot ? 'text-rose-300' : 'text-slate-500'}`}>
@@ -439,7 +451,8 @@ export default function DropKarte({ daten, solo, ansicht, eigenes = null, beansp
   ohneRecht?: ReactNode;
 }) {
   const istHost = ansicht === 'host' && Boolean(host);
-  const darfSelbst = ansicht === 'spieler' && Boolean(eigenes && beanspruchen) && !daten.gesperrt;
+  // Bei Teams nur der Kapitaen (daten.eigenesDarf); bei Solos jeder fuer sich.
+  const darfSelbst = ansicht === 'spieler' && Boolean(eigenes && beanspruchen) && !daten.gesperrt && daten.eigenesDarf !== false;
   // Gesetzt, aber vom Server noch nicht bestaetigt - so springt nach dem Loslassen nichts zurueck.
   /*
    * Optimistisch (Betreiber, 30.11.2026: "nach dem ersten Namen blockiert es"): ein gesetzter Name steht sofort da, gespeichert wird im Hintergrund
@@ -577,6 +590,7 @@ export default function DropKarte({ daten, solo, ansicht, eigenes = null, beansp
         <p className="text-sm text-slate-300">
           {meineForm ? <>{solo ? 'Your' : 'Your team’s'} spot: <b className="text-slate-100">{formName(meineForm, daten.formen.indexOf(meineForm))}</b>{(belegung(teams).get(meineForm.id)?.length ?? 0) > 1 && <span className="text-rose-300"> - contested</span>}. </> : null}
           {darfSelbst ? 'Drag your name from the list onto a spot (or tap a spot).' : null}
+          {mein.kapitaen && daten.eigenesDarf === false && <span className="text-slate-400">Your team · {meineForm ? `claimed by ${mein.kapitaen}` : 'no spot yet'}. Only <b className="text-slate-200">{mein.kapitaen}</b> (who registered your team) can move your team&apos;s spot.</span>}
         </p>
       )}
       {fehler && <p className="text-sm text-rose-300">{fehler}</p>}
@@ -617,7 +631,7 @@ export default function DropKarte({ daten, solo, ansicht, eigenes = null, beansp
         <>
           <div className="pointer-events-none fixed z-[90] -translate-x-1/2 -translate-y-1/2 rounded-md bg-zinc-950/90 px-2 py-1 text-xs font-bold text-white shadow-lg ring-1 ring-sky-400"
             style={{ left: zug!.cx, top: zug!.cy }}>
-            {teamText(gezogen)}{zug!.ziel ? ` → ${formName(daten.formen.find((f) => f.id === zug!.ziel), daten.formen.findIndex((f) => f.id === zug!.ziel))}` : ''}
+            {kartenText(gezogen)}{zug!.ziel ? ` → ${formName(daten.formen.find((f) => f.id === zug!.ziel), daten.formen.findIndex((f) => f.id === zug!.ziel))}` : ''}
           </div>
           {gezogen.form && (
             <div ref={wegRef} className={`fixed bottom-4 left-1/2 z-[80] -translate-x-1/2 rounded-full border-2 border-dashed px-6 py-3 text-sm font-bold shadow-xl ${zug!.weg ? 'border-rose-400 bg-rose-500/30 text-rose-100' : 'border-rose-500/60 bg-zinc-950/90 text-rose-200'}`}>

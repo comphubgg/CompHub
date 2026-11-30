@@ -587,6 +587,15 @@ function cupDropTeams(s: CupStand) {
   return teamsBilden(s.anmeldungen, s.modus).filter((t: { schluessel: string }) => drin.has(t.schluessel)) as Array<{ schluessel: string; spieler: CupEintrag[] }>;
 }
 
+/**
+ * Der Kapitaen eines Teams: wer die Mitspieler in seiner Anmeldung genannt hat (die frueheste solche Anmeldung); ohne das - zusammengewuerfelte
+ * Teams - die erste Anmeldung des Teams.
+ */
+function cupKapitaen(t: { spieler: CupEintrag[] }): CupEintrag | null {
+  const nachZeit = [...t.spieler].sort((a, b) => a.zeit - b.zeit);
+  return nachZeit.find((x) => (x.mitspieler ?? []).length > 0) ?? nachZeit[0] ?? null;
+}
+
 /** Die Drop Map fuer /cup: Formen, die ausgewaehlten Teams mit ihrer Form, Schloss, und das eigene Team (nur mit bestaetigtem Epic-Konto). */
 export async function cupDrop(s: CupStand, konto: Konto | null): Promise<DropKartenDaten> {
   const karte = await cupKarte();
@@ -600,10 +609,14 @@ export async function cupDrop(s: CupStand, konto: Konto | null): Promise<DropKar
     gesperrt: Boolean(s.drop?.gesperrt),
     standard: !s.drop?.formen,
     eigenes: konto && verifiziert ? (teams.find((t) => t.spieler.some((x) => x.id === konto.id))?.schluessel ?? null) : null,
+    eigenesDarf: Boolean(konto && verifiziert && teams.some((t) => t.spieler.some((x) => x.id === konto.id) && (t.spieler.length < 2 || cupKapitaen(t)?.id === konto.id))),
     teams: teams.map((t) => {
       const d = s.drop?.teams?.[t.schluessel];
       const form = d && da.has(d.form) ? d.form : null;
-      return { schluessel: t.schluessel, spieler: t.spieler.map((x) => x.epic), form, quelle: form ? (d?.vonHost ? 'host' as const : 'claim' as const) : null };
+      return {
+        schluessel: t.schluessel, spieler: t.spieler.map((x) => x.epic), ...(t.spieler.length > 1 ? { kapitaen: cupKapitaen(t)?.epic ?? null } : {}),
+        form, quelle: form ? (d?.vonHost ? 'host' as const : 'claim' as const) : null,
+      };
     }),
   };
 }
@@ -619,6 +632,8 @@ export async function cupDropSetzen(konto: Konto, form: string | null): Promise<
     if (s.drop?.gesperrt) { r = { ok: false, fehler: 'The admin locked the drop map.' }; return; }
     const team = cupDropTeams(s).find((t) => t.spieler.some((x) => x.id === konto.id));
     if (!team) { r = { ok: false, fehler: 'Only selected teams can claim a drop spot.' }; return; }
+    const kapitaen = team.spieler.length > 1 ? cupKapitaen(team) : null;
+    if (kapitaen && kapitaen.id !== konto.id) { r = { ok: false, fehler: `Only ${kapitaen.epic} (who registered your team) can set your team's drop spot.` }; return; }
     s.drop ??= {};
     s.drop.teams ??= {};
     if (!form) { delete s.drop.teams[team.schluessel]; r = { ok: true }; return; }
