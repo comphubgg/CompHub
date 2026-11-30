@@ -1,7 +1,7 @@
 import { aendereJson, liesJson } from '@/lib/ablage';
 import { sessionsVon, kartenWahl } from '@/lib/creator';
 import { haeufung } from '@/lib/dropKarte';
-import { flaechenPruefen, flaecheZu, type DropFlaeche, type DP, type DropKartenDaten } from '@/lib/dropFlaechen';
+import { flaechenPruefen, flaecheZu, rechteckig, type DropFlaeche, type DP, type DropKartenDaten } from '@/lib/dropFlaechen';
 import { standardFlaechen } from '@/lib/dropStandard';
 import { BR_RAHMEN } from '@/lib/zonenKarte';
 import { liesClutch } from '@/lib/clutchLive';
@@ -102,7 +102,7 @@ async function grundLaden(): Promise<Grund | null> {
 
 /** Die Drop Map aus Grund und Stand: Formen (eigene oder Standard), je Team seine Form (Admin > Landung im Replay, auf die Form gelegt). */
 async function dropBauen(g: Grund, st: Stand): Promise<DropKartenDaten> {
-  const formen = st.formen ?? await standardFlaechen(g.bildId);
+  const formen = rechteckig(st.formen ?? await standardFlaechen(g.bildId));
   const da = new Set(formen.map((f) => f.id));
   return {
     bild: g.bild,

@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { aendereJson, liesJson } from '@/lib/ablage';
 import type { Konto } from '@/lib/konten';
-import { flaechenPruefen, flaecheZu, type DropFlaeche, type DropKartenDaten } from '@/lib/dropFlaechen';
+import { flaechenPruefen, flaecheZu, rechteckig, type DropFlaeche, type DropKartenDaten } from '@/lib/dropFlaechen';
 import { standardFlaechen } from '@/lib/dropStandard';
 import { BR_RAHMEN, type Rahmen } from '@/lib/zonenKarte';
 import { RELOAD_INSELN } from '@/app/replays/inselKarten';
@@ -442,7 +442,8 @@ export async function entscheiden(slug: string, id: string, kontoId: string, sta
 
 /** Die Formen der Session: der eigene Satz, sonst der Standard der Insel. */
 async function sessionFormen(s: CreatorSession): Promise<DropFlaeche[]> {
-  return s.formen ?? standardFlaechen(s.karte);
+  // Gespeicherte Saetze mit alten Polygonen werden beim Lesen Rechtecke (ohne die Ablage umzuschreiben).
+  return rechteckig(s.formen ?? await standardFlaechen(s.karte));
 }
 
 /** Die Form eines Drops: die gespeicherte, bei alten Eintraegen (freier Punkt) die Form unter dem Punkt. */

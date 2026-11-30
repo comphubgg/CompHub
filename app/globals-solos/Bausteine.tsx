@@ -108,7 +108,7 @@ function begrenze(z: number, m: Punkt): Punkt {
  * Dieselben Bausteine wie /maps und /globals/map (app/lib/kartenStil, lib/prognoseKarte, globals.css);
  * nur die Formen und wer darauf steht kommen von Noble.
  */
-export function Karte({ f, bild, rotAb = 2, verteilen = false, markiert, leerDunkel = false }: {
+export function Karte({ f, bild, rotAb = 2, verteilen = false, markiert, leerDunkel = false, ausschnitt }: {
   f: SolosFenster;
   /** Das Kartenbild (die Wahl des Admins hat Vorrang vor dem der Spielversion); sonst Epics aktuelle Karte. */
   bild?: string | null;
@@ -123,6 +123,11 @@ export function Karte({ f, bild, rotAb = 2, verteilen = false, markiert, leerDun
   markiert?: string[];
   /** Leere Stellen dunkel wie belegte (Drop Map einer Veranstaltung: die Standard-Formen stehen leer und dunkel da, Betreiber 30.11.2026). */
   leerDunkel?: boolean;
+  /**
+   * Der Ausschnitt beim Oeffnen (Prozent des Bildes) statt der aus dem Bild gesuchten Insel - die Drop Map einer Veranstaltung oeffnet auf den
+   * Kasten um ihre Formen (Betreiber, 30.11.2026: die Insel fuellte nur ein Drittel, die Namen waren winzig). Herauszoomen geht weiter bis zum ganzen Bild.
+   */
+  ausschnitt?: { x0: number; y0: number; x1: number; y1: number } | null;
 }) {
   const t = useT();
   const flaeche = useRef<HTMLDivElement | null>(null);
@@ -300,9 +305,10 @@ export function Karte({ f, bild, rotAb = 2, verteilen = false, markiert, leerDun
   const inselPassen = (img: HTMLImageElement) => {
     if (eingepasst.current || !img.naturalWidth) return;
     eingepasst.current = true;
-    const ri = inselRahmen(img);
+    const ri = ausschnitt ?? inselRahmen(img);
     if (!ri) return;
-    const z = Math.min(2.4, 90 / Math.max(ri.x1 - ri.x0, ri.y1 - ri.y0));
+    // Ein vorgegebener Ausschnitt fuellt die Flaeche (100 statt 90, und naeher als 2,4 - die Formen sind kleiner als die ganze Insel).
+    const z = ausschnitt ? Math.min(ZOOM_MAX, 100 / Math.max(ri.x1 - ri.x0, ri.y1 - ri.y0, 1)) : Math.min(2.4, 90 / Math.max(ri.x1 - ri.x0, ri.y1 - ri.y0));
     if (z < 1.15) return;
     gleite(z, { x: (ri.x0 + ri.x1) / 2, y: (ri.y0 + ri.y1) / 2 });
   };

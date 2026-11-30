@@ -6,8 +6,13 @@
  * kann Formen loeschen, umformen, umbenennen, verschieben und neue zeichnen; "Reset to standard" holt den Standard zurueck.
  * Spieler beanspruchen eine Form (keinen freien Punkt): ein Team = dunkel, zwei oder mehr = rot (umkaempft).
  *
- * Hier nur das, was ohne Ablage geht (auch im Browser): pruefen, Form unter einem Punkt, naechste Form. Alles in Prozent des Kartenbildes.
+ * Nur Rechtecke (Betreiber, 30.11.2026: "immer nur Rechtecke/Quadrate - keine Sonderformen"): jeder Satz geht durch rechteckig() - der Standard,
+ * gespeicherte Saetze mit alten Polygonen (beim Lesen, ohne die Ablage umzuschreiben) und alles, was der Veranstalter speichert.
+ *
+ * Hier nur das, was ohne Ablage geht (auch im Browser): pruefen, Rechtecke, Form unter einem Punkt, naechste Form. Alles in Prozent des Kartenbildes.
  */
+
+import { entzerre, type Form } from '@/lib/dropFormen';
 
 export interface DP { x: number; y: number }
 export interface DropFlaeche { id: string; name?: string; punkte: DP[] }
@@ -36,6 +41,31 @@ export interface DropKartenDaten {
   eigenes?: string | null;
 }
 
+/** Ist die Form schon ein achsenparalleles Rechteck (4 Ecken, 2 x-Werte, 2 y-Werte)? */
+export function istRechteck(f: { punkte: DP[] }): boolean {
+  return f.punkte.length === 4 && new Set(f.punkte.map((q) => q.x)).size === 2 && new Set(f.punkte.map((q) => q.y)).size === 2;
+}
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+/** Ein Kasten als vier Ecken im Uhrzeigersinn - so erkennen Karte und Zeichenflaeche ihn als Rechteck. */
+export const rechteckEcken = (k: { x0: number; y0: number; x1: number; y1: number }): DP[] =>
+  [{ x: r2(k.x0), y: r2(k.y0) }, { x: r2(k.x1), y: r2(k.y0) }, { x: r2(k.x1), y: r2(k.y1) }, { x: r2(k.x0), y: r2(k.y1) }];
+
+/**
+ * Jeder Satz als Rechtecke: eine Form, die kein Rechteck ist, wird ihr umschliessendes Rechteck. Gab es solche Formen, werden danach Ueberdeckungen
+ * aufgeloest (lib/dropFormen entzerre - die Linie in der Mitte der Ueberdeckung, jede Form behaelt ihre Mindestgroesse), damit ein Kasten nicht die
+ * Nachbarstelle schluckt. Ein reiner Rechteck-Satz bleibt, wie er ist (der Veranstalter darf bewusst ueberlappen lassen).
+ */
+export function rechteckig(formen: DropFlaeche[]): DropFlaeche[] {
+  if (formen.every(istRechteck)) return formen;
+  const fs: Form[] = formen.map((f) => {
+    const xs = f.punkte.map((q) => q.x), ys = f.punkte.map((q) => q.y);
+    return { kasten: { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }, ecke: null };
+  });
+  entzerre(fs);
+  return formen.map((f, i) => ({ ...f, punkte: rechteckEcken(fs[i].kasten) }));
+}
+
 const MAX_FORMEN = 120;
 const MAX_ECKEN = 64;
 
@@ -58,7 +88,7 @@ export function flaechenPruefen(roh: unknown): { formen?: DropFlaeche[]; fehler?
     const name = String(f?.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 32);
     formen.push({ id, ...(name ? { name } : {}), punkte: p.map((q) => ({ x: rund(q.x), y: rund(q.y) })) });
   }
-  return { formen };
+  return { formen: rechteckig(formen) };
 }
 
 /** Liegt der Punkt in der Flaeche? Strahlenverfahren. */

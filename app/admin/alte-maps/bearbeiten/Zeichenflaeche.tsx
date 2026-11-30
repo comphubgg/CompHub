@@ -48,7 +48,7 @@ const klemme = (p: Punkt): Punkt => ({ x: rund(p.x), y: rund(p.y) });
 /** Die vier Ecken eines Rechtecks aus zwei gegenueberliegenden - in der Reihenfolge, in der der Editor sie zeichnet. */
 const rechteckEcken = (a: Punkt, b: Punkt): Punkt[] => [{ x: a.x, y: a.y }, { x: b.x, y: a.y }, { x: b.x, y: b.y }, { x: a.x, y: b.y }];
 
-export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNeueForm, onFormAendern, onLoeschen, onModus, rotAb = 2, bearbeitbar = true, leerDunkel = false }: {
+export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNeueForm, onFormAendern, onLoeschen, onModus, rotAb = 2, bearbeitbar = true, leerDunkel = false, ausschnitt }: {
   bild: string | null;
   formen: ZForm[];
   wahl: string | null;
@@ -65,6 +65,8 @@ export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNe
   bearbeitbar?: boolean;
   /** Leere Formen dunkel wie belegte (Drop Map einer Veranstaltung). */
   leerDunkel?: boolean;
+  /** Der Ausschnitt beim Oeffnen (Prozent des Bildes), z. B. der Kasten um alle Formen einer Drop Map; "Ganze Karte" und Minus zoomen heraus. */
+  ausschnitt?: { x0: number; y0: number; x1: number; y1: number } | null;
 }) {
   const t = useT();
   const flaeche = useRef<HTMLDivElement | null>(null);
@@ -302,6 +304,17 @@ export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNe
       window.removeEventListener('pointercancel', los);
     };
   }, [male, punktBei, formBei, setzeZieht]);
+
+  // Einmal beim Oeffnen auf den vorgegebenen Ausschnitt (ohne Gleiten - die Flaeche steht sofort richtig).
+  const eingepasst = useRef(false);
+  useEffect(() => {
+    if (eingepasst.current || !ausschnitt) return;
+    eingepasst.current = true;
+    const z = Math.max(1, Math.min(ZOOM_MAX, 100 / Math.max(ausschnitt.x1 - ausschnitt.x0, ausschnitt.y1 - ausschnitt.y0, 1)));
+    zoomRef.current = z;
+    mitteRef.current = begrenze(z, { x: (ausschnitt.x0 + ausschnitt.x1) / 2, y: (ausschnitt.y0 + ausschnitt.y1) / 2 });
+    male();
+  }, [ausschnitt, male]);
 
   useEffect(() => () => {
     if (malUhr.current !== null) cancelAnimationFrame(malUhr.current);

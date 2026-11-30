@@ -1,5 +1,5 @@
 import { aendereJson, liesJson } from '@/lib/ablage';
-import { flaechenPruefen, type DropFlaeche, type DropKartenDaten } from '@/lib/dropFlaechen';
+import { flaechenPruefen, rechteckig, type DropFlaeche, type DropKartenDaten } from '@/lib/dropFlaechen';
 import { standardFlaechen } from '@/lib/dropStandard';
 import { kartenWahl } from '@/lib/creator';
 import { nachId, type Konto } from '@/lib/konten';
@@ -590,7 +590,7 @@ function cupDropTeams(s: CupStand) {
 /** Die Drop Map fuer /cup: Formen, die ausgewaehlten Teams mit ihrer Form, Schloss, und das eigene Team (nur mit bestaetigtem Epic-Konto). */
 export async function cupDrop(s: CupStand, konto: Konto | null): Promise<DropKartenDaten> {
   const karte = await cupKarte();
-  const formen = s.drop?.formen ?? (karte ? await standardFlaechen(karte.id) : []);
+  const formen = rechteckig(s.drop?.formen ?? (karte ? await standardFlaechen(karte.id) : []));
   const da = new Set(formen.map((f) => f.id));
   const teams = cupDropTeams(s);
   const verifiziert = Boolean(konto?.epicVerifiziert && konto.epicId);

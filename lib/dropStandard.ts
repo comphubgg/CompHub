@@ -1,5 +1,5 @@
 import { liesJson } from '@/lib/ablage';
-import type { DropFlaeche, DP } from '@/lib/dropFlaechen';
+import { rechteckig, type DropFlaeche, type DP } from '@/lib/dropFlaechen';
 
 /*
  * Der Standard-Satz Formen einer Insel (Betreiber, 30.11.2026: "die Standard-Formen wie bei Noble - dieselben wie unsere Trios-Drop-Maps").
@@ -28,7 +28,7 @@ const gueltig = (s: Spot): s is Spot & { punkte: DP[] } => Array.isArray(s.punkt
 export async function standardFlaechen(bildId: string): Promise<DropFlaeche[]> {
   const vorlagen = await liesJson<Record<string, { spots?: Spot[] }>>('karten-vorlagen.json', {}).catch(() => ({} as Record<string, { spots?: Spot[] }>));
   const vorlage = (vorlagen[bildId]?.spots ?? []).filter(gueltig);
-  if (vorlage.length) return vorlage.map((s, i) => ({ id: `s${i + 1}`, ...(s.name ? { name: String(s.name).slice(0, 32) } : {}), punkte: s.punkte.map((q) => ({ x: q.x, y: q.y })) }));
+  if (vorlage.length) return rechteckig(vorlage.map((s, i) => ({ id: `s${i + 1}`, ...(s.name ? { name: String(s.name).slice(0, 32) } : {}), punkte: s.punkte.map((q) => ({ x: q.x, y: q.y })) })));
 
   const karten = await liesJson<Array<{ bildId?: string; oeffentlich?: boolean; geaendert?: number; spots?: Spot[] }>>('turnier-karten.json', []).catch(() => []);
   const gleich = karten.filter((k) => k.bildId === bildId && (k.spots ?? []).length);
@@ -42,5 +42,6 @@ export async function standardFlaechen(bildId: string): Promise<DropFlaeche[]> {
   }
   // Von oben links nach unten rechts - feste Reihenfolge, damit die Ids von Aufruf zu Aufruf gleich bleiben.
   raus.sort((a, b) => a.k.y0 - b.k.y0 || a.k.x0 - b.k.x0);
-  return raus.map((r, i) => ({ ...r.f, id: `s${i + 1}` }));
+  // Nur Rechtecke (Betreiber, 30.11.2026): Nobles Polygone werden Rechtecke, Ueberdeckungen aufgeloest.
+  return rechteckig(raus.map((r, i) => ({ ...r.f, id: `s${i + 1}` })));
 }

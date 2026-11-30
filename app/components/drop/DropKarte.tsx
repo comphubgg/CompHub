@@ -4,21 +4,25 @@
  * DIE Drop Map fuer Veranstaltungen (Betreiber, 30.11.2026) - ein Baustein fuer die Creator-Sessions (/c/<slug>/<session> und /c/<slug>/manage),
  * den Cup-Tag des CompHub Cups (/cup) und die Admin-Vorschau (/admin/juanito/cup).
  *
- *   Formen:   der Standard-Satz der Insel ("wie bei Noble", lib/dropStandard) oder der eigene Satz der Veranstaltung. Gezeichnet mit denselben
- *             Bausteinen wie jede Turnierkarte: Ansicht = app/globals-solos/Bausteine Karte, Bearbeiten/Waehlen = die Zeichenflaeche des Karten-Editors
- *             (app/admin/alte-maps/bearbeiten/Zeichenflaeche). Ein Team = dunkel, zwei oder mehr = rot (umkaempft).
- *   Veranstalter (host): Formen waehlen, verschieben, an den Ecken umformen, umbenennen, loeschen, neue zeichnen (Rechteck/Polygon),
- *             "Reset to standard", Karte sperren/entsperren, ein Team auf eine Form setzen oder von ihr nehmen. Speichert von selbst.
- *   Spieler:  sieht, ob die Karte offen oder gesperrt ist, sein Team hervorgehoben, und beansprucht eine Form ("Claim a spot" / "Move my team");
- *             gesperrt geht das nicht.
- *   Zuschauer: nur die Karte.
+ * "Wirklich wie Noble: einfach eine Karte und daneben eine Spielerliste - Namen greifen und hineinziehen, kein Auswaehlen":
+ *   - Karte + eine schlichte Liste daneben (auf dem Handy darunter). Die Karte oeffnet auf den Kasten um alle Formen (sonst fuellte die Insel nur ein
+ *     Drittel und die Namen waren winzig); +/−, "Whole map" und Vollbild zoomen weiter.
+ *   - Ziehen ist der Weg (Pointer-Ereignisse: Maus und Touch): Name aus der Liste auf eine Form -> der Name steht in der Form; Name auf der Karte auf
+ *     eine andere Form -> umgezogen; Name zurueck auf die Liste oder auf "Remove" (erscheint nur beim Ziehen) -> von der Karte. Die Form unter dem
+ *     Zeiger leuchtet. Auf dem Handy zusaetzlich: Name antippen, dann Form antippen.
+ *   - Formen sind nur Rechtecke/Quadrate (lib/dropFlaechen rechteckig). Ein Team = dunkel, zwei oder mehr = rot (umkaempft); leere Formen dunkel.
+ *   - Formen bearbeiten ist ein eigener, versteckter Modus ("Edit shapes"): Rechteck ziehen (Square: Quadrat), verschieben, an den Ecken
+ *     groesser/kleiner, umbenennen, loeschen, "Reset to standard" - mit der Zeichenflaeche des Karten-Editors (app/admin/alte-maps/bearbeiten).
+ *   - Spieler (bestaetigt, angemeldet, Karte offen): der eigene Name steht oben in der Liste ("You") und wird genauso gezogen (oder: Form antippen ->
+ *     "Land here"). Andere bewegen kann er nicht. Gesperrt: niemand ausser dem Veranstalter.
  */
 
-import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { Karte } from '@/app/globals-solos/Bausteine';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Zeichenflaeche, { type ZForm, type ZModus } from '@/app/admin/alte-maps/bearbeiten/Zeichenflaeche';
-import type { SolosFenster } from '@/lib/globalsSolos';
-import { neueFlaechenId, type DropFlaeche, type DP, type DropKartenTeam, type DropKartenDaten } from '@/lib/dropFlaechen';
+import KartenWasserzeichen from '@/app/components/KartenWasserzeichen';
+import { kartenQuelle } from '@/app/globals-solos/Bausteine';
+import { kartenSchrift, kartenName } from '@/app/lib/kartenStil';
+import { imPolygon, neueFlaechenId, rechteckEcken, type DropFlaeche, type DP, type DropKartenTeam, type DropKartenDaten } from '@/lib/dropFlaechen';
 
 export type { DropKartenTeam, DropKartenDaten };
 export interface DropHost {
@@ -30,75 +34,247 @@ export interface DropHost {
   leeren?: () => Promise<void>;
 }
 
-const gold = 'inline-flex items-center justify-center gap-2 rounded-full bg-amber-400 px-5 py-2.5 text-sm font-bold text-zinc-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40';
-const rand = 'inline-flex items-center justify-center gap-2 rounded-full border border-zinc-700 bg-zinc-900/80 px-4 py-2 text-sm font-bold text-slate-200 transition hover:border-amber-400/70 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40';
+const gold = 'inline-flex items-center justify-center gap-2 rounded-full bg-amber-400 px-4 py-2 text-sm font-bold text-zinc-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40';
 const klein = 'rounded-full border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-bold text-slate-200 transition hover:border-amber-400 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40';
+const steuer = 'flex h-8 min-w-8 items-center justify-center rounded-md bg-black/75 px-2 text-xs font-bold text-slate-100 transition hover:bg-black/90';
 
 export const teamText = (t: { name?: string | null; spieler: string[] }) => t.name || t.spieler.join(' · ');
-const formName = (f: DropFlaeche | null | undefined, i?: number) => f?.name || (i !== undefined ? `Spot ${i + 1}` : 'this spot');
+const formName = (f: DropFlaeche | null | undefined, i?: number) => f?.name || (i !== undefined && i >= 0 ? `Spot ${i + 1}` : 'this spot');
 
-/** Wie viele Teams je Form. */
+interface Sicht { x: number; y: number; s: number }
+
+/**
+ * Der Ausschnitt beim Oeffnen: der Kasten um alle Formen mit etwas Rand, quadratisch, im Bild gehalten. Ohne Formen: das ganze Bild.
+ */
+export function formenAusschnitt(formen: DropFlaeche[], rand = 2.5): Sicht {
+  const p = formen.flatMap((f) => f.punkte);
+  if (!p.length) return { x: 0, y: 0, s: 100 };
+  const x0 = Math.min(...p.map((q) => q.x)) - rand, x1 = Math.max(...p.map((q) => q.x)) + rand;
+  const y0 = Math.min(...p.map((q) => q.y)) - rand, y1 = Math.max(...p.map((q) => q.y)) + rand;
+  const s = Math.min(100, Math.max(x1 - x0, y1 - y0, 15));
+  return { x: Math.min(Math.max(0, (x0 + x1) / 2 - s / 2), 100 - s), y: Math.min(Math.max(0, (y0 + y1) / 2 - s / 2), 100 - s), s };
+}
+
+/** Teams je Form. */
 function belegung(teams: DropKartenTeam[]) {
   const je = new Map<string, DropKartenTeam[]>();
   for (const t of teams) if (t.form) (je.get(t.form) ?? je.set(t.form, []).get(t.form)!).push(t);
   return je;
 }
 
+const kasten = (f: DropFlaeche) => {
+  const xs = f.punkte.map((q) => q.x), ys = f.punkte.map((q) => q.y);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+};
+
 /** Der Hinweis ueber der Karte - so sieht ihn jeder Spieler. */
 export function SperrHinweis({ gesperrt, solo }: { gesperrt: boolean; solo: boolean }) {
   return gesperrt ? (
-    <div className="flex items-start gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+    <div className="flex items-start gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-100">
       <span className="text-lg leading-none" aria-hidden>🔒</span>
       <p><b>Drop map locked.</b> Drop spots are final - land on your marked spot.</p>
     </div>
   ) : (
-    <div className="flex items-start gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
+    <div className="flex items-start gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-100">
       <span className="text-lg leading-none" aria-hidden>🔓</span>
-      <p><b>Drop map open.</b> Claim a spot for {solo ? 'yourself' : 'your team'} until the host locks the map. One {solo ? 'player' : 'team'} = dark, two or more = red (contested).</p>
+      <p><b>Drop map open.</b> Drag {solo ? 'your name' : 'your team'} onto a spot until the host locks the map. One {solo ? 'player' : 'team'} = dark, two or more = red (contested).</p>
     </div>
   );
 }
 
-/** Die Karte zum Anschauen (wie jede Turnierkarte), das eigene Team hervorgehoben. */
-function Ansicht({ daten, markiert }: { daten: DropKartenDaten; markiert?: string[] }) {
-  const fenster = useMemo<SolosFenster>(() => {
-    const je = belegung(daten.teams);
-    return {
-      windowId: 'drop-karte', name: 'Drop map', art: 'finale', start: null, end: null, spieler: [],
-      formen: daten.formen.map((f) => {
-        const auf = je.get(f.id) ?? [];
-        return { punkte: f.punkte, spieler: auf.flatMap((t) => t.spieler), teams: auf.length, gruppen: auf.map((t) => t.spieler) };
-      }),
-    };
-  }, [daten.formen, daten.teams]);
+/* ------------------------------------------------------------ Die Karte zum Platzieren */
+
+interface FlaecheGriff {
+  /** Die Form unter einem Bildschirmpunkt (null: keine / nicht ueber der Karte). */
+  formBei: (cx: number, cy: number) => string | null;
+  ueberKarte: (cx: number, cy: number) => boolean;
+}
+
+function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, beimTippen, griffRef, kopfRechts }: {
+  daten: DropKartenDaten;
+  teams: DropKartenTeam[];
+  /** Form, die leuchtet (Ziel beim Ziehen). */
+  hervor: string | null;
+  /** Form, die als gewaehlt markiert ist (Antippen auf dem Handy). */
+  ziel: string | null;
+  eigenes: string | null;
+  ziehbar: (schluessel: string) => boolean;
+  beimGreifen: (schluessel: string, e: React.PointerEvent) => void;
+  beimTippen: (form: string) => void;
+  griffRef: React.MutableRefObject<FlaecheGriff | null>;
+  kopfRechts?: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement | null>(null);
+  const huelle = useRef<HTMLDivElement | null>(null);
+  const start = useMemo(() => formenAusschnitt(daten.formen), [daten.formen]);
+  const [sicht, setSicht] = useState<Sicht | null>(null);
+  const v = sicht ?? start;
+  const pan = useRef<{ sx: number; sy: number; v: Sicht; bewegt: boolean } | null>(null);
+  const je = useMemo(() => belegung(teams), [teams]);
+
+  const punktBei = useCallback((cx: number, cy: number): DP | null => {
+    const r = box.current?.getBoundingClientRect();
+    if (!r || !r.width || cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) return null;
+    return { x: v.x + ((cx - r.left) / r.width) * v.s, y: v.y + ((cy - r.top) / r.height) * v.s };
+  }, [v]);
+  const formBei = useCallback((cx: number, cy: number) => {
+    const p = punktBei(cx, cy);
+    return p ? ([...daten.formen].reverse().find((f) => imPolygon(p, f.punkte))?.id ?? null) : null;
+  }, [punktBei, daten.formen]);
+  useEffect(() => { griffRef.current = { formBei, ueberKarte: (cx, cy) => punktBei(cx, cy) !== null }; }, [griffRef, formBei, punktBei]);
+
+  const zoom = (f: number) => setSicht(() => {
+    const s = Math.min(100, Math.max(6, v.s * f));
+    const mx = v.x + v.s / 2, my = v.y + v.s / 2;
+    return { s, x: Math.min(Math.max(0, mx - s / 2), 100 - s), y: Math.min(Math.max(0, my - s / 2), 100 - s) };
+  });
+  const bild = (x: number) => `${((x - v.x) / v.s) * 100}%`;
+  const masz = (l: number) => `${(l / v.s) * 100}%`;
+
   return (
-    <div className="overflow-hidden rounded-2xl">
-      <Karte f={fenster} bild={daten.bild} rotAb={2} verteilen markiert={markiert} leerDunkel />
+    <div ref={huelle} className="relative">
+      <div ref={box}
+        className={`${kartenSchrift.variable} relative aspect-square w-full select-none overflow-hidden rounded-2xl border border-zinc-800 bg-[#0b3a66]`}
+        style={{ containerType: 'inline-size', touchAction: 'pan-y' }}
+        onPointerDown={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return; // ein greifbarer Name haelt das Ereignis selbst an
+          pan.current = { sx: e.clientX, sy: e.clientY, v, bewegt: false };
+          (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const p = pan.current;
+          if (!p) return;
+          const r = box.current!.getBoundingClientRect();
+          const dx = ((e.clientX - p.sx) / r.width) * p.v.s, dy = ((e.clientY - p.sy) / r.height) * p.v.s;
+          if (!p.bewegt && Math.hypot(e.clientX - p.sx, e.clientY - p.sy) < 6) return;
+          p.bewegt = true;
+          if (p.v.s >= 100) return;
+          setSicht({ s: p.v.s, x: Math.min(Math.max(0, p.v.x - dx), 100 - p.v.s), y: Math.min(Math.max(0, p.v.y - dy), 100 - p.v.s) });
+        }}
+        onPointerUp={(e) => {
+          const p = pan.current;
+          pan.current = null;
+          if (p && !p.bewegt) { const f = formBei(e.clientX, e.clientY); if (f) beimTippen(f); }
+        }}
+        onPointerCancel={() => { pan.current = null; }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={kartenQuelle(daten.bild)} alt="Map" draggable={false} className="pointer-events-none absolute max-w-none"
+          style={{ left: bild(0), top: bild(0), width: masz(100), height: masz(100) }} />
+        <KartenWasserzeichen />
+        <svg viewBox={`${v.x} ${v.y} ${v.s} ${v.s}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+          {daten.formen.map((f) => {
+            const n = je.get(f.id)?.length ?? 0;
+            const rot = n >= 2;
+            const leuchtet = f.id === hervor || f.id === ziel;
+            return (
+              <polygon key={f.id} points={f.punkte.map((q) => `${q.x},${q.y}`).join(' ')}
+                fill={leuchtet ? 'rgba(56,189,248,0.38)' : rot ? 'rgba(255,0,0,0.42)' : n ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.38)'}
+                stroke={leuchtet ? '#38bdf8' : rot ? '#d32f2f' : '#000'} strokeWidth={leuchtet ? 2.5 : 1.25} vectorEffect="non-scaling-stroke" />
+            );
+          })}
+        </svg>
+        {/* Die Namen in den Formen - eine Zeile je Team, Alata mit schwarzer Kontur wie auf jeder Karte. */}
+        {daten.formen.map((f) => {
+          const auf = je.get(f.id) ?? [];
+          if (!auf.length) return null;
+          const k = kasten(f);
+          return (
+            <div key={f.id} className="pointer-events-none absolute z-10 flex flex-col items-center justify-center gap-px overflow-visible text-center"
+              style={{ left: bild(k.x0), top: bild(k.y0), width: masz(k.x1 - k.x0), height: masz(k.y1 - k.y0) }}>
+              {auf.map((t) => {
+                const darf = ziehbar(t.schluessel);
+                return (
+                  <span key={t.schluessel} data-name={t.schluessel}
+                    onPointerDown={darf ? (e) => beimGreifen(t.schluessel, e) : undefined}
+                    className={`karten-name pointer-events-auto rounded px-0.5 ${darf ? 'cursor-grab touch-none hover:bg-white/15' : ''} ${t.schluessel === eigenes ? 'text-sky-300' : ''}`}
+                    style={{ fontSize: 'clamp(8px, 1.35cqw, 15px)' }}>
+                    {t.spieler.map((n) => kartenName(n)).join(' ')}
+                  </span>
+                );
+              })}
+            </div>
+          );
+        })}
+        <div className="absolute bottom-2 right-2 z-20 flex flex-col gap-1">
+          <button type="button" className={steuer} onClick={() => zoom(1 / 1.5)} aria-label="Zoom in" title="Zoom in">+</button>
+          <button type="button" className={steuer} onClick={() => zoom(1.5)} aria-label="Zoom out" title="Zoom out">−</button>
+          <button type="button" className={steuer} aria-label="Full screen" title="Full screen"
+            onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void huelle.current?.requestFullscreen?.(); }}>⛶</button>
+        </div>
+        <div className="absolute bottom-2 left-2 z-20 flex gap-1">
+          {v.s < 100 && <button type="button" className={steuer} onClick={() => setSicht({ x: 0, y: 0, s: 100 })}>Whole map</button>}
+          {(v.s !== start.s || v.x !== start.x || v.y !== start.y) && <button type="button" className={steuer} onClick={() => setSicht(null)}>Fit island</button>}
+        </div>
+        {kopfRechts && <div className="absolute right-2 top-2 z-20">{kopfRechts}</div>}
+      </div>
     </div>
   );
 }
 
-/** Zeichenflaeche mit den Teams als Namen auf den Formen. */
-function zFormen(formen: DropFlaeche[], teams: DropKartenTeam[]): ZForm[] {
-  const je = belegung(teams);
-  return formen.map((f) => ({ id: f.id, punkte: f.punkte, teams: (je.get(f.id) ?? []).map((t) => t.spieler) }));
+/* ------------------------------------------------------------ Die Liste neben der Karte */
+
+function Liste({ daten, teams, solo, eigenes, ziehbar, gewaehlt, beimGreifen, listeRef }: {
+  daten: DropKartenDaten; teams: DropKartenTeam[]; solo: boolean; eigenes: string | null;
+  ziehbar: (schluessel: string) => boolean; gewaehlt: string | null;
+  beimGreifen: (schluessel: string, e: React.PointerEvent) => void;
+  listeRef: React.MutableRefObject<HTMLDivElement | null>;
+}) {
+  const [suche, setSuche] = useState('');
+  const je = useMemo(() => belegung(teams), [teams]);
+  const q = suche.trim().toLowerCase();
+  const liste = teams.filter((t) => !q || teamText(t).toLowerCase().includes(q))
+    .sort((a, b) => Number(b.schluessel === eigenes) - Number(a.schluessel === eigenes) || Number(Boolean(a.form)) - Number(Boolean(b.form)) || teamText(a).localeCompare(teamText(b)));
+  const platziert = teams.filter((t) => t.form).length;
+  return (
+    <div ref={listeRef} className="flex min-w-0 flex-col rounded-2xl border border-zinc-800 bg-zinc-950/60 p-2 lg:max-h-[min(78vh,56rem)]">
+      <input value={suche} onChange={(e) => setSuche(e.target.value)} placeholder={`Search ${solo ? 'players' : 'teams'}…`}
+        className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 focus:border-sky-500 focus:outline-none" />
+      <p className="px-1 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">{platziert}/{teams.length} on the map</p>
+      <ul className="max-h-72 min-h-0 flex-1 overflow-y-auto lg:max-h-none">
+        {liste.map((t) => {
+          const f = t.form ? daten.formen.find((x) => x.id === t.form) : null;
+          const rot = f ? (je.get(f.id)?.length ?? 0) > 1 : false;
+          const darf = ziehbar(t.schluessel);
+          const ich = t.schluessel === eigenes;
+          return (
+            <li key={t.schluessel} data-name={t.schluessel}
+              onPointerDown={darf ? (e) => beimGreifen(t.schluessel, e) : undefined}
+              style={darf ? { touchAction: 'pan-y' } : undefined}
+              className={`flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition ${darf ? 'cursor-grab hover:bg-white/[0.06]' : ''}
+                ${gewaehlt === t.schluessel ? 'bg-amber-400/15 ring-1 ring-amber-400/70' : ich ? 'bg-sky-500/10 ring-1 ring-sky-500/50' : ''}`}>
+              {darf && <span className="text-slate-600" aria-hidden>⠿</span>}
+              <span className={`min-w-0 flex-1 ${f ? 'text-slate-500' : 'font-semibold text-slate-100'}`}>
+                {ich && <span className="mr-1 rounded bg-sky-500 px-1 text-[10px] font-bold uppercase text-zinc-950">You</span>}
+                {t.name ? <span className="block truncate">{t.name}</span> : null}
+                {(t.name ? t.spieler : [teamText(t)]).map((n) => <span key={n} className={`block truncate ${t.name ? 'text-xs' : ''}`}>{n}</span>)}
+              </span>
+              {f && (
+                <span className={`flex shrink-0 items-center gap-1 text-[10px] font-bold uppercase ${rot ? 'text-rose-300' : 'text-slate-500'}`}>
+                  {rot && <span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-label="contested" />}
+                  {formName(f, daten.formen.indexOf(f))}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }
 
-/* ------------------------------------------------------------ Veranstalter */
+/* ------------------------------------------------------------ Formen bearbeiten (versteckter Modus) */
 
-function HostAnsicht({ daten, solo, host, laeuft }: { daten: DropKartenDaten; solo: boolean; host: DropHost; laeuft: boolean }) {
-  // Der Entwurf gilt, bis der Server ihn gespeichert hat - so springt beim Ziehen nichts zurueck.
+function FormenBearbeiten({ daten, teams, host, fertig }: { daten: DropKartenDaten; teams: DropKartenTeam[]; host: DropHost; fertig: () => void }) {
   const [entwurf, setEntwurf] = useState<DropFlaeche[] | null>(null);
   const [modus, setModus] = useState<ZModus>('waehlen');
+  const [quadrat, setQuadrat] = useState(false);
   const [wahl, setWahl] = useState<string | null>(null);
   const [status, setStatus] = useState('');
-  const [teamWahl, setTeamWahl] = useState<string | null>(null);
-  const [suche, setSuche] = useState('');
   const uhr = useRef<number | null>(null);
   const formen = entwurf ?? daten.formen;
-  const je = belegung(daten.teams);
+  const [start] = useState(() => { const a = formenAusschnitt(daten.formen); return { x0: a.x, y0: a.y, x1: a.x + a.s, y1: a.y + a.s }; });
+  const je = belegung(teams);
   const gewaehlt = formen.find((f) => f.id === wahl) ?? null;
-  const wort = solo ? 'player' : 'team';
 
   const aendern = (neu: DropFlaeche[]) => {
     setEntwurf(neu);
@@ -114,203 +290,67 @@ function HostAnsicht({ daten, solo, host, laeuft }: { daten: DropKartenDaten; so
   const loeschen = () => {
     if (!gewaehlt) return;
     const auf = je.get(gewaehlt.id)?.length ?? 0;
-    if (auf && !window.confirm(`Delete this shape? ${auf} ${wort}${auf === 1 ? '' : 's'} on it lose their spot.`)) return;
+    if (auf && !window.confirm(`Delete this spot? ${auf} on it lose${auf === 1 ? 's' : ''} their spot.`)) return;
     aendern(formen.filter((f) => f.id !== gewaehlt.id));
     setWahl(null);
   };
-  const umkaempft = [...je.values()].filter((l) => l.length > 1).length;
-  const ohne = daten.teams.filter((t) => !t.form || !formen.some((f) => f.id === t.form));
+  const zForm: ZForm[] = formen.map((f) => ({ id: f.id, punkte: f.punkte, teams: (je.get(f.id) ?? []).map((t) => t.spieler) }));
   const werkzeug = (m: ZModus, titel: string) => (
     <button type="button" onClick={() => setModus(m)} aria-pressed={modus === m}
       className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${modus === m ? 'bg-sky-500 text-zinc-950' : 'text-slate-300 hover:text-sky-300'}`}>{titel}</button>
   );
-
   return (
-    <div className="space-y-4">
-      <SperrHinweis gesperrt={daten.gesperrt} solo={solo} />
+    <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" disabled={laeuft} className={daten.gesperrt ? gold : rand} onClick={() => void host.sperren(!daten.gesperrt)}>
-          {daten.gesperrt ? '🔓 Unlock map' : '🔒 Lock map'}
-        </button>
-        <button type="button" disabled={laeuft || (daten.standard && !entwurf)} className={rand}
-          onClick={() => { if (window.confirm('Reset the shapes to the standard set? Your own shapes are replaced; teams on a removed shape lose their spot.')) { setEntwurf(null); setWahl(null); void host.standard(); } }}>
+        <div className="inline-flex rounded-full border border-zinc-700 bg-zinc-950 p-1" role="toolbar" aria-label="Shape tools">
+          {werkzeug('waehlen', 'Select / move')}
+          {werkzeug('rechteck', '+ Rectangle')}
+        </div>
+        <label className="flex items-center gap-1.5 text-xs text-slate-300">
+          <input type="checkbox" checked={quadrat} onChange={(e) => setQuadrat(e.target.checked)} className="accent-sky-500" /> Square
+        </label>
+        <button type="button" className={klein}
+          onClick={() => { if (window.confirm('Reset the spots to the standard set? Your own spots are replaced; teams on a removed spot lose it.')) { setEntwurf(null); setWahl(null); void host.standard(); } }}>
           ↺ Reset to standard
         </button>
-        {host.leeren && (
-          <button type="button" disabled={laeuft || !daten.teams.some((t) => t.form)} className={rand}
-            onClick={() => { if (window.confirm(`Take every ${wort} off the map? The shapes stay.`)) void host.leeren!(); }}>
-            Empty map
-          </button>
-        )}
-        <span className="text-xs text-slate-400">
-          {formen.length} shapes{daten.standard && !entwurf ? ' (standard)' : ' (edited)'} · {daten.teams.length - ohne.length}/{daten.teams.length} {wort}s placed · <span className="text-rose-300">{umkaempft} contested</span>
-          {status && <span className="ml-2 text-slate-300">{status}</span>}
-        </span>
+        <button type="button" className={`${klein} border-sky-500/60 text-sky-300`} onClick={fertig}>Done</button>
+        {status && <span className="text-xs text-slate-400">{status}</span>}
       </div>
-
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]">
-        <div>
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-full border border-zinc-700 bg-zinc-950 p-1" role="toolbar" aria-label="Shape tools">
-              {werkzeug('waehlen', 'Select / move')}
-              {werkzeug('rechteck', '+ Rectangle')}
-              {werkzeug('polygon', '+ Polygon')}
-            </div>
-            <span className="text-[11px] text-slate-500">
-              {modus === 'waehlen' ? 'Tap a shape to select it, drag it to move, drag a corner to reshape.' : modus === 'rechteck' ? 'Drag on the map to draw a rectangle.' : 'Tap the corners; tap the first corner (or double-tap) to close.'}
-            </span>
-          </div>
-          <Zeichenflaeche bild={daten.bild} formen={zFormen(formen, daten.teams)} wahl={wahl} modus={modus} leerDunkel
-            onWahl={(id) => {
-              // Erst ein Team gewaehlt, dann eine Form getippt: das Team kommt auf diese Form.
-              if (teamWahl && id) { void host.teamSetzen(teamWahl, id); setTeamWahl(null); }
-              setWahl(id);
-            }}
-            onNeueForm={(punkte: DP[]) => {
-              const id = neueFlaechenId(formen);
-              aendern([...formen, { id, punkte }]);
-              setWahl(id); setModus('waehlen');
-            }}
-            onFormAendern={(id, punkte) => aendern(formen.map((f) => (f.id === id ? { ...f, punkte } : f)))}
-            onLoeschen={loeschen}
-            onModus={setModus} />
-        </div>
-        <div className="min-w-0 space-y-3">
-          {gewaehlt ? (
-            <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-3 text-sm">
-              <label className="block text-[10px] font-bold uppercase tracking-[0.14em] text-sky-300" htmlFor="form-name">Shape name</label>
-              <input id="form-name" value={gewaehlt.name ?? ''} maxLength={32} placeholder={formName(gewaehlt, formen.indexOf(gewaehlt))}
-                onChange={(e) => aendern(formen.map((f) => (f.id === gewaehlt.id ? { ...f, name: e.target.value } : f)))}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-slate-100 focus:border-sky-400 focus:outline-none" />
-              <p className="mt-2 text-xs text-slate-300">
-                {(je.get(gewaehlt.id) ?? []).length
-                  ? <>On it: {(je.get(gewaehlt.id) ?? []).map((t) => teamText(t)).join(', ')}{(je.get(gewaehlt.id) ?? []).length > 1 && <span className="text-rose-300"> - contested</span>}</>
-                  : `No ${wort} on this spot.`}
-              </p>
-              <label className="mt-2 block text-[10px] font-bold uppercase tracking-[0.14em] text-sky-300" htmlFor="team-hier">Move a {wort} here</label>
-              <select id="team-hier" value="" disabled={laeuft}
-                onChange={(e) => { if (e.target.value) void host.teamSetzen(e.target.value, gewaehlt.id); }}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-slate-100">
-                <option value="">Pick a {wort}…</option>
-                {[...daten.teams].sort((a, b) => teamText(a).localeCompare(teamText(b))).filter((t) => t.form !== gewaehlt.id)
-                  .map((t) => <option key={t.schluessel} value={t.schluessel}>{teamText(t)}</option>)}
-              </select>
-              {(je.get(gewaehlt.id) ?? []).length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {(je.get(gewaehlt.id) ?? []).map((t) => (
-                    <button key={t.schluessel} type="button" disabled={laeuft} className={klein} onClick={() => void host.teamSetzen(t.schluessel, null)}>Remove {teamText(t)} ×</button>
-                  ))}
-                </div>
-              )}
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" className={`${klein} border-rose-500/50 text-rose-300`} onClick={loeschen}>Delete shape</button>
-                <button type="button" className={klein} onClick={() => setWahl(null)}>Deselect</button>
-              </div>
-            </div>
-          ) : (
-            <p className="rounded-xl border border-dashed border-zinc-700 px-3 py-3 text-xs text-slate-400">
-              Select a shape to rename it, delete it or move a {wort} onto it - or pick a {wort} below, then tap a shape. Add new spots with “+ Rectangle”
-              or “+ Polygon”. Changes save automatically.
-            </p>
-          )}
-          <div className="rounded-xl border border-zinc-800 p-3">
-            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">Put a {wort} on the map</p>
-            {teamWahl
-              ? <p className="mt-1 text-xs text-amber-200">Now tap a shape for <b>{teamText(daten.teams.find((t) => t.schluessel === teamWahl) ?? { spieler: [] })}</b>. <button type="button" className="ml-1 underline" onClick={() => setTeamWahl(null)}>Cancel</button></p>
-              : <input value={suche} onChange={(e) => setSuche(e.target.value)} placeholder={`Search ${wort}s…`}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 focus:border-amber-400 focus:outline-none" />}
-            <ul className="mt-2 max-h-56 overflow-y-auto text-sm">
-              {[...daten.teams].filter((t) => !suche.trim() || teamText(t).toLowerCase().includes(suche.trim().toLowerCase()))
-                .sort((a, b) => Number(Boolean(a.form)) - Number(Boolean(b.form)) || teamText(a).localeCompare(teamText(b)))
-                .map((t) => {
-                  const f = formen.find((x) => x.id === t.form);
-                  return (
-                    <li key={t.schluessel}>
-                      <button type="button" onClick={() => { setTeamWahl(teamWahl === t.schluessel ? null : t.schluessel); setWahl(null); setModus('waehlen'); }}
-                        className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left transition hover:bg-white/[0.05] ${teamWahl === t.schluessel ? 'bg-amber-400/15 text-amber-200' : 'text-slate-200'}`}>
-                        <span className="min-w-0 flex-1 truncate">{teamText(t)}</span>
-                        <span className={`shrink-0 text-[10px] font-bold uppercase ${f ? ((je.get(f.id)?.length ?? 0) > 1 ? 'text-rose-300' : 'text-slate-500') : 'text-amber-300/80'}`}>
-                          {f ? formName(f, formen.indexOf(f)) : 'no spot'}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-            </ul>
-          </div>
-          {ohne.length > 0 && (
-            <div className="rounded-xl border border-zinc-800 p-3">
-              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">No spot yet ({ohne.length})</p>
-              <p className="mt-1 max-h-40 overflow-y-auto text-xs text-slate-300">{ohne.map((t) => teamText(t)).join(' · ')}</p>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------ Spieler */
-
-function SpielerAnsicht({ daten, solo, eigenes, beanspruchen, laeuft, kopf, ohneRecht }: {
-  daten: DropKartenDaten; solo: boolean; eigenes: string | null; beanspruchen?: (form: string | null) => Promise<boolean>; laeuft: boolean; kopf?: ReactNode;
-  ohneRecht?: ReactNode;
-}) {
-  const [waehlen, setWaehlen] = useState(false);
-  const [wahl, setWahl] = useState<string | null>(null);
-  const mein = daten.teams.find((t) => t.schluessel === eigenes) ?? null;
-  const meineForm = mein?.form ? daten.formen.find((f) => f.id === mein.form) ?? null : null;
-  const auf = meineForm ? daten.teams.filter((t) => t.form === meineForm.id).length : 0;
-  const gewaehlt = daten.formen.find((f) => f.id === wahl) ?? null;
-  const dortSchon = gewaehlt ? daten.teams.filter((t) => t.form === gewaehlt.id && t.schluessel !== eigenes) : [];
-  const wort = solo ? 'spot' : 'team';
-  return (
-    <div className="space-y-4">
-      {kopf}
-      <SperrHinweis gesperrt={daten.gesperrt} solo={solo} />
-      {!mein && ohneRecht && (
-        <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">{ohneRecht}</div>
-      )}
-      {mein && (
-        <div className={`flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 ${auf > 1 ? 'border-rose-500/40 bg-rose-500/10' : 'border-sky-500/30 bg-sky-500/10'}`}>
-          <p className="min-w-0 flex-1 text-sm text-slate-100">
-            {meineForm
-              ? <><b>{solo ? 'Your drop spot' : 'Your team’s drop spot'}: {formName(meineForm, daten.formen.indexOf(meineForm))}</b>
-                {auf > 1 ? <span className="text-rose-200"> - contested: {auf - 1} other {solo ? 'player' : 'team'}{auf > 2 ? 's' : ''} land there too.</span> : <span className="text-slate-300"> - highlighted on the map.</span>}</>
-              : <b>{solo ? 'You have' : 'Your team has'} no drop spot yet.</b>}
-          </p>
-          {beanspruchen && (
-            <button type="button" className={gold} disabled={daten.gesperrt || laeuft}
-              title={daten.gesperrt ? 'The host locked the drop map' : undefined}
-              onClick={() => { setWaehlen(!waehlen); setWahl(null); }}>
-              {daten.gesperrt ? `🔒 ${meineForm ? `Move my ${wort}` : 'Claim a spot'}` : waehlen ? 'Cancel' : meineForm ? `Move my ${wort}` : 'Claim a spot'}
-            </button>
-          )}
-        </div>
-      )}
-      {waehlen && !daten.gesperrt && mein && beanspruchen ? (
-        <div>
-          <p className="mb-2 text-xs text-slate-400">Tap the shape where you land. Red = someone else already lands there (contested).</p>
-          <Zeichenflaeche bild={daten.bild} formen={zFormen(daten.formen, daten.teams)} wahl={wahl} modus="waehlen" bearbeitbar={false} leerDunkel
-            onWahl={setWahl} onNeueForm={() => undefined} onFormAendern={() => undefined} onLoeschen={() => undefined} onModus={() => undefined} />
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <button type="button" className={gold} disabled={!gewaehlt || laeuft || gewaehlt.id === mein.form}
-              onClick={async () => { if (gewaehlt && await beanspruchen(gewaehlt.id)) { setWaehlen(false); setWahl(null); } }}>
-              {gewaehlt ? `Claim ${formName(gewaehlt, daten.formen.indexOf(gewaehlt))}` : 'Pick a shape on the map'}
-            </button>
-            {gewaehlt && dortSchon.length > 0 && <span className="text-xs text-rose-300">Contested: {dortSchon.map((t) => teamText(t)).join(', ')} already there.</span>}
-            {meineForm && <button type="button" disabled={laeuft} className="text-xs font-semibold text-slate-400 hover:text-rose-400"
-              onClick={async () => { if (await beanspruchen(null)) setWaehlen(false); }}>Give up my spot</button>}
-          </div>
+      {gewaehlt ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2">
+          <input aria-label="Spot name" value={gewaehlt.name ?? ''} maxLength={32} placeholder={formName(gewaehlt, formen.indexOf(gewaehlt))}
+            onChange={(e) => aendern(formen.map((f) => (f.id === gewaehlt.id ? { ...f, name: e.target.value } : f)))}
+            className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-slate-100 focus:border-sky-400 focus:outline-none" />
+          <button type="button" className={`${klein} border-rose-500/50 text-rose-300`} onClick={loeschen}>Delete spot</button>
         </div>
       ) : (
-        <Ansicht daten={daten} markiert={meineForm ? mein?.spieler : undefined} />
+        <p className="text-[11px] text-slate-500">{modus === 'rechteck' ? `Drag on the map to draw a ${quadrat ? 'square' : 'rectangle'}.` : 'Tap a spot to select it (rename, delete), drag it to move, drag a corner to resize.'}</p>
       )}
+      <Zeichenflaeche bild={daten.bild} formen={zForm} wahl={wahl} modus={modus} leerDunkel ausschnitt={start}
+        onWahl={setWahl}
+        onNeueForm={(punkte: DP[]) => {
+          const xs = punkte.map((q) => q.x), ys = punkte.map((q) => q.y);
+          let x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
+          if (quadrat) { const s = Math.max(x1 - x0, y1 - y0); x1 = Math.min(100, x0 + s); y1 = Math.min(100, y0 + s); x0 = x1 - s; y0 = y1 - s; }
+          const id = neueFlaechenId(formen);
+          aendern([...formen, { id, punkte: rechteckEcken({ x0, y0, x1, y1 }) }]);
+          setWahl(id); setModus('waehlen');
+        }}
+        onFormAendern={(id, punkte) => {
+          // Bleibt ein Rechteck (beim Quadrat: gleiche Seiten).
+          const xs = punkte.map((q) => q.x), ys = punkte.map((q) => q.y);
+          let k = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+          if (quadrat) { const s = Math.max(k.x1 - k.x0, k.y1 - k.y0); k = { ...k, x1: k.x0 + s, y1: k.y0 + s }; }
+          aendern(formen.map((f) => (f.id === id ? { ...f, punkte: rechteckEcken(k) } : f)));
+        }}
+        onLoeschen={loeschen}
+        onModus={(m) => setModus(m === 'polygon' ? 'rechteck' : m)} />
     </div>
   );
 }
 
-/** Die Drop Map einer Veranstaltung: Veranstalter (Formen und Teams), Spieler (beanspruchen) oder Zuschauer. */
+/* ------------------------------------------------------------ Das Ganze */
+
 export default function DropKarte({ daten, solo, ansicht, eigenes = null, beanspruchen, host, laeuft = false, kopf, ohneRecht }: {
   daten: DropKartenDaten;
   solo: boolean;
@@ -322,20 +362,174 @@ export default function DropKarte({ daten, solo, ansicht, eigenes = null, beansp
   laeuft?: boolean;
   /** Steht in der Spieleransicht ueber dem Hinweis. */
   kopf?: ReactNode;
-  /**
-   * Spieler ohne eigenes Team auf der Karte (nicht angemeldet, Epic nicht bestaetigt …): warum er keine Stelle waehlen kann, z. B.
-   * "Verify with Epic to claim your spot" - die Karte bleibt nur zum Anschauen.
-   */
+  /** Wer keine Stelle waehlen darf (nicht angemeldet, Epic nicht bestaetigt …): warum - die Karte bleibt nur zum Anschauen. */
   ohneRecht?: ReactNode;
 }) {
+  const istHost = ansicht === 'host' && Boolean(host);
+  const darfSelbst = ansicht === 'spieler' && Boolean(eigenes && beanspruchen) && !daten.gesperrt;
+  // Gesetzt, aber vom Server noch nicht bestaetigt - so springt nach dem Loslassen nichts zurueck.
+  const [lokal, setLokal] = useState<{ basis: DropKartenTeam[]; werte: Record<string, string | null> }>({ basis: daten.teams, werte: {} });
+  const teams = useMemo(() => {
+    const w = lokal.basis === daten.teams ? lokal.werte : {};
+    return daten.teams.map((t) => (t.schluessel in w ? { ...t, form: w[t.schluessel] } : t));
+  }, [daten.teams, lokal]);
+  const [bearbeiten, setBearbeiten] = useState(false);
+  const [gewaehlt, setGewaehlt] = useState<string | null>(null);
+  const [landen, setLanden] = useState<string | null>(null);
+  const [fehler, setFehler] = useState('');
+  const [zug, setZug] = useState<{ team: string; sx: number; sy: number; cx: number; cy: number; los: boolean; ziel: string | null; weg: boolean } | null>(null);
+  const griffRef = useRef<FlaecheGriff | null>(null);
+  const listeRef = useRef<HTMLDivElement | null>(null);
+  const wegRef = useRef<HTMLDivElement | null>(null);
+
+  const ziehbar = useCallback((k: string) => (istHost ? !laeuft : darfSelbst && k === eigenes && !laeuft), [istHost, darfSelbst, eigenes, laeuft]);
+
+  const setzen = useCallback(async (team: string, form: string | null) => {
+    setFehler('');
+    setLokal((l) => ({ basis: daten.teams, werte: { ...(l.basis === daten.teams ? l.werte : {}), [team]: form } }));
+    const ok = istHost ? await host!.teamSetzen(team, form) : await beanspruchen!(form);
+    if (!ok) { setFehler('That did not work - try again.'); setLokal({ basis: daten.teams, werte: {} }); }
+  }, [istHost, host, beanspruchen, daten.teams]);
+
+  // Ziehen ueber das ganze Fenster (Maus und Touch): Ziel unter dem Zeiger, beim Loslassen setzen, verschieben oder herunternehmen.
+  // Die Handler kommen sofort beim Greifen ans Fenster (nicht erst nach dem naechsten Zeichnen) - sonst ginge ein schneller Klick verloren.
+  const zugRef = useRef(zug);
+  const teamsRef = useRef(teams);
+  const setzenRef = useRef(setzen);
+  const gewaehltRef = useRef(gewaehlt);
+  useEffect(() => { teamsRef.current = teams; setzenRef.current = setzen; gewaehltRef.current = gewaehlt; }, [teams, setzen, gewaehlt]);
+  const abraeumen = useRef<(() => void) | null>(null);
+  useEffect(() => () => abraeumen.current?.(), []);
+
+  const greifen = (team: string, e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.stopPropagation();
+    if (e.pointerType === 'mouse') e.preventDefault();
+    setLanden(null);
+    abraeumen.current?.();
+    const start = { team, sx: e.clientX, sy: e.clientY, cx: e.clientX, cy: e.clientY, los: false, ziel: null as string | null, weg: false };
+    zugRef.current = start;
+    setZug(start);
+    const drueber = (el: HTMLElement | null, x: number, y: number) => { const r = el?.getBoundingClientRect(); return !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; };
+    const bewegt = (ev: PointerEvent) => {
+      const z = zugRef.current;
+      if (!z) return;
+      const los = z.los || Math.hypot(ev.clientX - z.sx, ev.clientY - z.sy) > 6;
+      const weg = los && (drueber(wegRef.current, ev.clientX, ev.clientY) || drueber(listeRef.current, ev.clientX, ev.clientY));
+      const neu = { ...z, cx: ev.clientX, cy: ev.clientY, los, weg, ziel: los && !weg ? (griffRef.current?.formBei(ev.clientX, ev.clientY) ?? null) : null };
+      zugRef.current = neu;
+      setZug(neu);
+      if (los && ev.cancelable) ev.preventDefault();
+    };
+    const los = () => {
+      const z = zugRef.current;
+      abraeumen.current?.();
+      zugRef.current = null;
+      setZug(null);
+      if (!z) return;
+      const t = teamsRef.current.find((x) => x.schluessel === z.team);
+      if (!z.los) {
+        // Nur angetippt. Ist schon ein anderer Name gewaehlt und steht der angetippte auf einer Form, gilt das Tippen der Form (dorthin setzen) -
+        // sonst waehlt das Tippen diesen Namen (danach eine Form antippen).
+        const g = gewaehltRef.current;
+        if (g && g !== z.team && t?.form) { void setzenRef.current(g, t.form); setGewaehlt(null); }
+        else setGewaehlt(g === z.team ? null : z.team);
+      }
+      else if (z.ziel) { if (t?.form !== z.ziel) void setzenRef.current(z.team, z.ziel); setGewaehlt(null); }
+      else if (z.weg && t?.form) { void setzenRef.current(z.team, null); setGewaehlt(null); }
+    };
+    window.addEventListener('pointermove', bewegt, { passive: false });
+    window.addEventListener('pointerup', los);
+    window.addEventListener('pointercancel', los);
+    abraeumen.current = () => {
+      window.removeEventListener('pointermove', bewegt);
+      window.removeEventListener('pointerup', los);
+      window.removeEventListener('pointercancel', los);
+      abraeumen.current = null;
+    };
+  };
+  const tippen = (form: string) => {
+    if (istHost && gewaehlt) { void setzen(gewaehlt, form); setGewaehlt(null); return; }
+    if (darfSelbst) setLanden(form);
+  };
+
   if (!daten.bild) return <p className="text-sm text-slate-400">No map picked yet.</p>;
-  if (!daten.formen.length && ansicht !== 'host') return <p className="text-sm text-slate-400">The host has not set up the drop spots yet.</p>;
-  if (ansicht === 'host' && host) return <HostAnsicht daten={daten} solo={solo} host={host} laeuft={laeuft} />;
-  if (ansicht === 'spieler') return <SpielerAnsicht daten={daten} solo={solo} eigenes={eigenes} beanspruchen={beanspruchen} laeuft={laeuft} kopf={kopf} ohneRecht={ohneRecht} />;
+  if (!daten.formen.length && !istHost) return <p className="text-sm text-slate-400">The host has not set up the drop spots yet.</p>;
+
+  const mein = teams.find((t) => t.schluessel === eigenes) ?? null;
+  const meineForm = mein?.form ? daten.formen.find((f) => f.id === mein.form) ?? null : null;
+  const umkaempft = [...belegung(teams).values()].filter((l) => l.length > 1).length;
+  const gezogen = zug?.los ? teams.find((t) => t.schluessel === zug.team) : null;
+  const landenForm = landen ? daten.formen.find((f) => f.id === landen) ?? null : null;
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
+      {ansicht === 'spieler' && kopf}
       <SperrHinweis gesperrt={daten.gesperrt} solo={solo} />
-      <Ansicht daten={daten} />
+      {ansicht === 'spieler' && !mein && ohneRecht && (
+        <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-2.5 text-sm text-amber-100">{ohneRecht}</div>
+      )}
+      {istHost && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" disabled={laeuft} className={daten.gesperrt ? `${klein} border-amber-400 text-amber-300` : klein} onClick={() => void host!.sperren(!daten.gesperrt)}>
+            {daten.gesperrt ? '🔓 Unlock map' : '🔒 Lock map'}
+          </button>
+          {host!.leeren && (
+            <button type="button" disabled={laeuft || !teams.some((t) => t.form)} className={klein}
+              onClick={() => { if (window.confirm(`Take every ${solo ? 'player' : 'team'} off the map? The spots stay.`)) void host!.leeren!(); }}>Empty map</button>
+          )}
+          <button type="button" className={`${klein} ${bearbeiten ? 'border-sky-500 bg-sky-500 text-zinc-950 hover:text-zinc-950' : ''}`} aria-pressed={bearbeiten}
+            onClick={() => setBearbeiten(!bearbeiten)}>✎ Edit shapes</button>
+          <span className="text-xs text-slate-500">{daten.formen.length} spots{daten.standard ? ' (standard)' : ''} · <span className={umkaempft ? 'text-rose-300' : ''}>{umkaempft} contested</span></span>
+        </div>
+      )}
+      {mein && ansicht === 'spieler' && (
+        <p className="text-sm text-slate-300">
+          {meineForm ? <>{solo ? 'Your' : 'Your team’s'} spot: <b className="text-slate-100">{formName(meineForm, daten.formen.indexOf(meineForm))}</b>{(belegung(teams).get(meineForm.id)?.length ?? 0) > 1 && <span className="text-rose-300"> - contested</span>}. </> : null}
+          {darfSelbst ? 'Drag your name from the list onto a spot (or tap a spot).' : null}
+        </p>
+      )}
+      {fehler && <p className="text-sm text-rose-300">{fehler}</p>}
+      {gewaehlt && istHost && (
+        <p className="rounded-lg border border-amber-400/50 bg-amber-400/10 px-3 py-1.5 text-xs text-amber-100">
+          Tap a spot for <b>{teamText(teams.find((t) => t.schluessel === gewaehlt) ?? { spieler: [] })}</b>.
+          {teams.find((t) => t.schluessel === gewaehlt)?.form && <button type="button" className="ml-2 underline" onClick={() => { void setzen(gewaehlt, null); setGewaehlt(null); }}>Remove from map</button>}
+          <button type="button" className="ml-2 underline" onClick={() => setGewaehlt(null)}>Cancel</button>
+        </p>
+      )}
+      {landenForm && darfSelbst && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-500/50 bg-sky-500/10 px-3 py-2 text-sm text-sky-100">
+          Land on <b>{formName(landenForm, daten.formen.indexOf(landenForm))}</b>?
+          <button type="button" className={gold} disabled={laeuft} onClick={() => { void setzen(eigenes!, landenForm.id); setLanden(null); }}>Land here</button>
+          <button type="button" className={klein} onClick={() => setLanden(null)}>Cancel</button>
+        </div>
+      )}
+
+      {istHost && bearbeiten ? (
+        <FormenBearbeiten daten={daten} teams={teams} host={host!} fertig={() => setBearbeiten(false)} />
+      ) : (
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_17rem]">
+          <Flaeche daten={daten} teams={teams} hervor={zug?.ziel ?? null} ziel={landen} eigenes={eigenes} ziehbar={ziehbar}
+            beimGreifen={greifen} beimTippen={tippen} griffRef={griffRef} />
+          <Liste daten={daten} teams={teams} solo={solo} eigenes={ansicht === 'spieler' ? eigenes : null} ziehbar={ziehbar}
+            gewaehlt={gewaehlt} beimGreifen={greifen} listeRef={listeRef} />
+        </div>
+      )}
+
+      {/* Beim Ziehen: der Name folgt dem Zeiger; "Remove" erscheint nur, wenn der Name schon auf der Karte steht. */}
+      {gezogen && (
+        <>
+          <div className="pointer-events-none fixed z-[90] -translate-x-1/2 -translate-y-1/2 rounded-md bg-zinc-950/90 px-2 py-1 text-xs font-bold text-white shadow-lg ring-1 ring-sky-400"
+            style={{ left: zug!.cx, top: zug!.cy }}>
+            {teamText(gezogen)}{zug!.ziel ? ` → ${formName(daten.formen.find((f) => f.id === zug!.ziel), daten.formen.findIndex((f) => f.id === zug!.ziel))}` : ''}
+          </div>
+          {gezogen.form && (
+            <div ref={wegRef} className={`fixed bottom-4 left-1/2 z-[80] -translate-x-1/2 rounded-full border-2 border-dashed px-6 py-3 text-sm font-bold shadow-xl ${zug!.weg ? 'border-rose-400 bg-rose-500/30 text-rose-100' : 'border-rose-500/60 bg-zinc-950/90 text-rose-200'}`}>
+              🗑 Drop here to remove from the map
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
