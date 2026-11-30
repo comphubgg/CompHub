@@ -1,119 +1,135 @@
 # Lobby-Bots einrichten (wie Yunite)
 
-Die Lobby-Bots bringen am Cup-Tag jedes Team in eine Fortnite-Party, in der der **Custom-Matchmaking-Schluessel** schon gesetzt ist.
-Die Spieler sehen den Schluessel nie. Ablauf fuer den Spieler: Hand heben (Discord oder Cup-Seite), Freundschaftsanfrage vom Bot annehmen,
-Party-Einladung annehmen, "Bereit" druecken.
+Die Lobby-Bots bringen am Cup-Tag (und bei Creator-Customs) jedes Team in eine Fortnite-Party, in der der **Custom-Matchmaking-Schluessel**
+schon gesetzt ist. Die Spieler sehen den Schluessel nie. Gratis-Yunite schafft nur 15 Spieler - die Bots schaffen den ganzen Cup.
 
-Dafuer braucht CompHub **eigene Epic-Konten nur fuer die Bots**. Nie dein persoenliches Konto nehmen.
+Du brauchst dafuer **10 eigene Epic-Konten nur fuer die Bots**: `CompHub1` bis `CompHub10`. Nie dein persoenliches Konto, nie "comphub.".
 
----
+**Risiko:** Epics Regeln verbieten Bot-Software. Yunite und andere machen es trotzdem seit Jahren, aber Epic kann ein Bot-Konto sperren.
+Darum nur frische Konten ohne Geld und Skins. Wird einer gesperrt, uebernehmen die anderen seine Spieler von selbst.
 
-## Wichtig vorher: das Risiko
-
-Epics Nutzungsbedingungen (Abschnitt 4 "Gameplay Integrity", Stand 10.09.2026) verbieten:
-*"Use bot software or services to automate your use of Licensed Products"*.
-Yunite und andere Lobby-Bots arbeiten trotzdem seit Jahren so. Epic kann ein Bot-Konto aber jederzeit sperren.
-
-Darum:
-
-- **Nur frische Konten nur fuer die Bots.** Kein Geld, keine Skins, nichts, was dir fehlen wuerde.
-- **Nie dein eigenes Konto** und nie das Konto "comphub." (das braucht der Match-ID-Finder).
-- Wird ein Bot gesperrt, uebernimmt ein anderer. Darum am besten **3 Bots**.
+Zeitaufwand: etwa 30 Minuten fuer alles.
 
 ---
 
-## Schritt 1: Epic-Konten anlegen (je Bot einmal)
+## Schritt 1: 10 Epic-Konten anlegen (am PC)
 
-Fuer jeden Bot brauchst du eine eigene E-Mail-Adresse (z. B. `comphub.lobby1@...`, `comphub.lobby2@...`).
+Alle 10 Konten koennen an **deine eine Gmail-Adresse** gehen - mit einem `+`. Heisst deine Adresse `max.muster@gmail.com`, nimmst du:
 
-1. Ein **privates Browserfenster** oeffnen (Chrome: `Strg + Umschalt + N`). So bleibt dein eigenes Epic-Konto aussen vor.
-2. Auf <https://www.epicgames.com/id/register> ein neues Konto anlegen.
-3. Als **Anzeigename** etwas Klares nehmen, z. B. `CompHub Lobby 1`, `CompHub Lobby 2`, `CompHub Lobby 3`.
-   Die Spieler sehen diesen Namen bei der Freundschaftsanfrage und auf der Cup-Seite.
-4. Die E-Mail bestaetigen (Link in der Mail anklicken).
-5. **Zwei-Faktor-Anmeldung (2FA) einschalten** (Konto > Passwort & Sicherheit). Das schuetzt das Konto.
-6. Das private Fenster **noch offen lassen** und gleich mit Schritt 2 weitermachen.
+| Konto | E-Mail | Anzeigename |
+| --- | --- | --- |
+| 1 | `max.muster+comphub1@gmail.com` | `CompHub1` |
+| 2 | `max.muster+comphub2@gmail.com` | `CompHub2` |
+| ... | ... | ... |
+| 10 | `max.muster+comphub10@gmail.com` | `CompHub10` |
 
-## Schritt 2: Den Geraete-Zugang holen (je Bot einmal)
+Alle Mails landen in deinem normalen Gmail-Posteingang. Je Konto:
 
-Der Dienst meldet sich nicht mit dem Passwort an, sondern mit einem "Geraete-Zugang" (device auth). Den holst du so:
+1. Ein **privates Fenster** oeffnen (Edge: `Strg + Umschalt + N`).
+2. <https://www.epicgames.com/id/register> - Konto anlegen, Anzeigename genau `CompHub1` (beim naechsten `CompHub2` usw.).
+3. Die Bestaetigungs-Mail in Gmail anklicken.
+4. Das private Fenster **schliessen**. Dann das naechste Konto.
 
-1. Auf deinem PC im Projektordner ein Terminal oeffnen und eingeben (bei Bot 2 eine `2` statt der `1` usw.):
+## Schritt 2: Alle Bots verbinden (am PC, ein Befehl)
 
-   ```
-   node scripts/epic-login.js --lobby 1
-   ```
-
-2. Das Programm zeigt eine Adresse. Diese Adresse **im privaten Fenster** oeffnen (dort, wo du mit dem Bot-Konto angemeldet bist).
-3. Dort steht eine Zeile wie `{"warning":"...","authorizationCode":"a1b2c3...","sid":null}`. Die **ganze Zeile** kopieren.
-4. Im Terminal einfuegen und `Enter` druecken.
-5. Am Ende steht eine Zeile, die mit `LOBBY_BOT_1=` anfaengt. **Diese Zeile kopieren** - sie ist geheim (wie ein Passwort).
-   Sie liegt auch in `data/lobby-bot-1.json`.
-6. Das private Fenster schliessen. Fuer den naechsten Bot wieder ein neues privates Fenster oeffnen und Schritt 1 + 2 wiederholen.
-
-## Schritt 3: Auf dem Server eintragen
-
-1. Auf dem Server die Datei `/opt/comphub/web.env` oeffnen (z. B. `nano /opt/comphub/web.env`).
-2. Ganz unten die Zeilen aus Schritt 2 einfuegen, je Bot eine:
+1. Im Projektordner **PowerShell** oeffnen (im Explorer in den Ordner gehen, oben in die Adresszeile `powershell` tippen, **Enter**).
+2. Eintippen und **Enter**:
 
    ```
-   LOBBY_BOT_1={"accountId":"...","deviceId":"...","secret":"..."}
-   LOBBY_BOT_2={"accountId":"...","deviceId":"...","secret":"..."}
-   LOBBY_BOT_3={"accountId":"...","deviceId":"...","secret":"..."}
+   node scripts/lobby-bots-verbinden.js
    ```
 
-3. Speichern (`Strg + O`, `Enter`, `Strg + X`).
-4. Den Dienst neu starten:
+3. Das Programm geht die Bots der Reihe nach durch. Je Bot:
+   - **Enter** druecken - ein privates Edge-Fenster mit der Epic-Anmeldung geht auf.
+   - Dort mit dem genannten Bot anmelden (z. B. `CompHub3`).
+   - Danach steht im Fenster eine Zeile wie `{"warning":"...","authorizationCode":"a1b2...",...}`. Die **ganze Zeile** kopieren
+     (`Strg + A`, `Strg + C`), in PowerShell mit **Rechtsklick** einfuegen, **Enter**.
+   - Es erscheint `CompHub3 ✓`. Das private Fenster **schliessen**. Weiter mit dem naechsten.
+4. Am Ende steht: `Fertig: 10 von 10 Bots in lobby-bots.env`.
+
+Gut zu wissen:
+
+- Alles landet in **einer** Datei `lobby-bots.env` im Projektordner. Sie ist **geheim wie ein Passwort** - nicht verschicken, nicht teilen.
+  Sie kommt nie ins Repo (steht in `.gitignore`).
+- Das Programm prueft den Namen. Warst du mit dem falschen Konto angemeldet, sagt es das - alle privaten Fenster schliessen, nochmal.
+- Abgebrochen oder einer fehlt? Einfach **nochmal starten** - fertige Bots werden uebersprungen.
+- Einen Bot neu verbinden (z. B. Nr. 4): `node scripts/lobby-bots-verbinden.js --neu 4`
+- Nur einige: `node scripts/lobby-bots-verbinden.js --von 3 --bis 5`
+
+## Schritt 3: Die Datei auf den Server kopieren (am PC)
+
+In derselben PowerShell (im Projektordner) eintippen und **Enter**, dann das Server-Passwort eingeben (beim Tippen ist nichts zu sehen):
+
+```
+scp .\lobby-bots.env root@169.58.181.149:/root/lobby-bots.env
+```
+
+## Schritt 4: Auf dem Server eintragen (ein Befehl)
+
+1. Einloggen (Passwort wie eben):
 
    ```
-   cd /opt/comphub && docker compose up -d --force-recreate lobby
+   ssh root@169.58.181.149
    ```
 
-(Optional, spaeter: `LOBBY_DIENST_GEHEIM=irgendein-langes-zufallswort` in `web.env` sorgt dafuer, dass nur die Seite mit dem Dienst sprechen
-darf. Er wirkt erst, wenn auch die Seite neu gestartet ist - bis dahin zeigt /cup "Lobby service not reachable". Der Dienst ist ohnehin nur im
-internen Netz des Servers erreichbar.)
-
-## Schritt 4: Pruefen, ob alles laeuft
-
-1. Protokoll ansehen:
+2. Diese **eine** lange Zeile ganz kopieren, mit **Rechtsklick** einfuegen, **Enter**:
 
    ```
-   cd /opt/comphub && docker compose logs --tail 30 lobby
+   curl -fsSL -o /root/lobby-bots-installieren.sh https://raw.githubusercontent.com/comphubgg/CompHub/84918dfa44e72dead309a6c4d50418a4e2d80ce1/deploy/lobby-bots-installieren.sh && echo "1e4d6fedd45d72300d99877ca6d9210f06789362c5445a4a69e2a83101026d2f  /root/lobby-bots-installieren.sh" | sha256sum -c && bash /root/lobby-bots-installieren.sh
    ```
 
-   Dort soll je Bot stehen: `[bot 1] bereit: CompHub Lobby 1 (...), 0 Freunde`.
-   Steht dort `Anmeldung gescheitert`, stimmt die Zeile in `web.env` nicht - Schritt 2 fuer diesen Bot wiederholen.
+   Das Skript (festgelegter Stand, per Pruefsumme geprueft) sichert zuerst `web.env`, ersetzt darin die alten `LOBBY_BOT_`-Zeilen durch die
+   neuen, loescht die kopierte Datei, startet **nur** den Lobby-Dienst neu (die Seite laeuft weiter), wartet auf die Anmeldung aller Bots und
+   macht die **Probe**: Bot 1 und Bot 2 werden Freunde, Bot 1 macht eine Party mit Test-Schluessel, laedt Bot 2 ein, macht ihn zum Leiter und
+   geht. Kein Spieler merkt davon etwas. Das dauert 1-2 Minuten.
 
-2. **Der Test zwischen zwei Bots** (beruehrt keinen Spieler): Bot 1 schickt Bot 2 eine Freundschaftsanfrage, erstellt eine Party mit
-   Test-Schluessel, laedt Bot 2 ein, macht ihn zum Leiter und geht. Danach prueft Bot 2, ob der Schluessel noch in der Party steht.
+3. Zuerst muss `/root/lobby-bots-installieren.sh: OK` erscheinen, ganz unten dann:
 
    ```
-   cd /opt/comphub && docker compose exec lobby node scripts/lobby-dienst.mjs --probe-zwei
+   Eingetragen: 10   Angemeldet: 10/10   Probe Bot 1 + 2: ok
+   ERGEBNIS: OK
    ```
 
-   Am Ende muss stehen: `PROBE ERGEBNIS: alles ok`.
+   Steht dort `FAILED` oder `ERGEBNIS: FAIL`: **Screenshot schicken**. Darueber steht, welcher Bot nicht ging, und die Zeile zum Zurueckgehen.
+4. `exit` tippen, **Enter**.
 
-3. Auf <https://www.thecomphub.com/cup> (als Admin) steht unten unter **4 · Lobby bots** jetzt jeder Bot mit "ready".
+Spaeter einen Bot ersetzen: Schritt 2 mit `--neu N`, dann Schritt 3 und 4 genauso (die ganze Datei, das Skript ersetzt alle Bots).
+
+## Schritt 5: Nachsehen
+
+Auf <https://www.thecomphub.com/cup> (als Admin) unter **4 · Lobby bots**: jeder Bot mit "ready".
+
+---
+
+## Was ab jetzt von selbst passiert: Vorab-Freundschaften
+
+- Sobald die Auswahl steht ("500 reached") oder du ein Team hinzunimmst, bekommt **jedes ausgewaehlte Team einen festen Bot** (reihum auf alle
+  10 verteilt, ein Team = ein Bot). Bei Creator-Sessions genauso, sobald eine Anmeldung angenommen ist.
+- Der Bot schickt jedem Spieler eine **Freundschaftsanfrage** - langsam verteilt (je Bot etwa alle 30 Sekunden eine, 100 Spieler in rund
+  5 Minuten), damit Epic nicht bremst. Bremst Epic doch, macht der Bot eine Pause und versucht es spaeter wieder.
+- Der Spieler sieht auf /cup: **"Accept the friend request from CompHub3 in Fortnite before cup day"**. Dasselbe steht in `#how-to-join` und
+  `#cup-information` (nach **Post cup channel texts**) und in der "You're in"-Nachricht.
+- Du siehst je Spieler unter **4 · Lobby bots**: `✓ friend`, `… request pending`, `request queued` oder `✗ no friend` (dann soll der
+  Spieler den Bot selbst als Freund hinzufuegen - der Bot nimmt an).
+- Am Cup-Tag nimmt **Dispatch** zuerst den schon befreundeten Bot: keine Anfrage mehr, nur Party + Einladung - etwa **10 Sekunden je Team**.
 
 ## Am Cup-Tag
 
-1. Auf /cup als Admin: **Unlock cup-day sections**. Dann sehen die ausgewaehlten Spieler den Knopf **✋ Raise hand**.
-2. In Discord: **Post cup channel texts** druecken - in `#cup-support` erscheint der Knopf **✋ Raise hand**.
-3. Den **Custom-Matchmaking-Schluessel** unter "4 · Lobby bots" eintragen.
-4. **Dispatch raised hands** (nur wer die Hand gehoben hat) oder **Dispatch all selected** (alle ausgewaehlten Teams).
-5. Je Team siehst du live: Freundschaftsanfrage raus, Party mit Schluessel, Einladung raus, Leiter gewechselt, fertig - oder den Fehler.
-6. Neues Spiel mit neuem Schluessel: neuen Schluessel eintragen und wieder **Dispatch** druecken.
+1. Auf /cup als Admin: **Unlock cup-day sections**. In Discord: **Post cup channel texts**.
+2. Den **Custom-Matchmaking-Schluessel** unter "4 · Lobby bots" eintragen.
+3. **Dispatch all selected** (alle Teams) oder **Dispatch raised hands** (nur wer die Hand gehoben hat).
+4. Je Team siehst du live: Party mit Schluessel, Einladung raus, Leiter gewechselt, fertig - oder den Fehler.
+5. Neues Spiel, neuer Schluessel: eintragen und wieder **Dispatch**.
 
 ## Wenn etwas nicht klappt
 
 | Was du siehst | Was es heisst | Was du tust |
 | --- | --- | --- |
-| "Lobby service not reachable" | Der Dienst laeuft nicht | `docker compose ps lobby`, dann `docker compose up -d lobby` |
-| "Not active: kein Bot-Konto eingerichtet" | Keine `LOBBY_BOT_...` in `web.env` | Schritt 3 |
-| Bot steht auf "gesperrt" | Epic hat das Konto gesperrt oder der Zugang ist ungueltig | Neues Konto anlegen (Schritt 1-3) mit der naechsten Nummer |
-| "Friend request sent" bleibt stehen | Der Spieler hat die Anfrage nicht angenommen | Spieler soll in Fortnite unter Freunde > Anfragen annehmen, dann "send again" |
-| "nimmt keine Freundschaftsanfragen an" | Der Spieler hat Anfragen in Epic abgeschaltet | Spieler soll selbst den Bot (Anzeigename) als Freund hinzufuegen, dann "send again" |
+| "Lobby service not reachable" | Der Dienst laeuft nicht | Auf dem Server: `cd /opt/comphub && docker compose up -d lobby` |
+| "Not active: kein Bot-Konto eingerichtet" | Keine Bots in `web.env` | Schritt 3 und 4 |
+| Bot steht auf "banned / invalid" | Epic hat ihn gesperrt oder der Zugang gilt nicht mehr | Seine Spieler gehen von selbst an andere Bots. Neu: Schritt 2 mit `--neu N`, dann Schritt 3 und 4 |
+| Viele "request pending" | Spieler haben die Anfrage noch nicht angenommen | In Discord erinnern: Fortnite > Freunde > Anfragen |
+| "✗ no friend" | Spieler nimmt keine Anfragen an | Er soll den Bot (Name steht dabei) selbst als Freund hinzufuegen |
 
-Grenzen: Epic erlaubt hoechstens **1000 Freunde** je Konto - ab 990 nimmt ein Bot keine neuen Teams mehr, dann uebernimmt ein anderer.
-Jeder Bot betreut immer **nur ein Team gleichzeitig** (ein Konto kann nur in einer Party sein). Mit 3 Bots dauert ein Team etwa
-eine halbe Minute, wenn alle sofort annehmen.
+Grenzen: hoechstens **1000 Freunde** je Bot - ab 990 bekommt ein Bot niemanden mehr, die anderen uebernehmen. Ein Bot betreut immer nur
+**ein Team gleichzeitig**; 25 Squads auf 10 Bots sind in etwa einer halben Minute in ihren Partys, wenn alle schnell annehmen.
