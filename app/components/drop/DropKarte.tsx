@@ -19,7 +19,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Zeichenflaeche, { type ZForm, type ZModus } from '@/app/admin/alte-maps/bearbeiten/Zeichenflaeche';
-import KartenWasserzeichen from '@/app/components/KartenWasserzeichen';
 import { kartenQuelle } from '@/app/globals-solos/Bausteine';
 import { kartenSchrift, kartenName } from '@/app/lib/kartenStil';
 import { rahmen as formRahmen, anker, einheitsGroesse, verteilteBeschriftungen, versatzBei, zeilenMitten, type Beschriftung } from '@/lib/prognoseKarte';
@@ -73,6 +72,32 @@ function LogoEcke() {
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/logos/CompHub-Logo-frei.png" alt="" draggable={false} className="w-full drop-shadow-[0_2px_6px_rgba(0,0,0,0.55)]" />
       <span className="mt-0.5 whitespace-nowrap text-[10px] font-semibold text-white/85 drop-shadow-[0_1px_3px_rgba(0,0,0,0.6)] sm:text-[11px]">thecomphub.com</span>
+    </div>
+  );
+}
+
+/**
+ * Das Wasserzeichen der Drop Map (Betreiber, 30.11.2026: "ich sehe kein Wasserzeichen im Hintergrund"): "thecomphub.com" schraeg und wiederholt ueber
+ * die ganze sichtbare Flaeche - Meer UND Insel -, weiss mit dunkler Kontur, damit es auf Blau, Gruen und Orange gleich gut zu lesen ist, aber
+ * deutlich schwaecher als die Namen. Am Rahmen festgemacht (zoomt nicht mit), Dichte nach der Rahmenbreite (cqw): eingepasst wie ganze Karte stehen
+ * immer mehrere Zeichen im Bild. Liegt direkt auf dem Kartenbild, unter Formen und Namen.
+ */
+function Wasserzeichen() {
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+      <div className="absolute -inset-1/2 grid content-center justify-center"
+        style={{ transform: 'rotate(-20deg)', gridTemplateColumns: 'repeat(9, max-content)', columnGap: '7cqw', rowGap: '6.5cqw', opacity: 0.5 }}>
+        {Array.from({ length: 9 * 16 }, (_, i) => (
+          <span key={i} className="whitespace-nowrap font-extrabold tracking-wide text-white"
+            style={{
+              fontSize: 'clamp(11px, 2.1cqw, 22px)',
+              textShadow: '0 0 1px #000, 0 0 3px rgba(0,0,0,.9), 1px 1px 0 rgba(0,0,0,.8)',
+              transform: Math.floor(i / 9) % 2 ? 'translateX(50%)' : undefined,
+            }}>
+            thecomphub.com
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
@@ -209,7 +234,7 @@ function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, be
         <img src={kartenQuelle(daten.bild)} alt="Map" draggable={false} className="pointer-events-none absolute max-w-none"
           style={{ left: bild(0), top: bild(0), width: masz(100), height: masz(100) }} />
         {/* Ebenen (Betreiber, 30.11.2026): Kartenbild -> Wasserzeichen direkt darauf, UNTER Formen und Namen -> Formen -> Namen -> Logo ganz oben. */}
-        <KartenWasserzeichen dicht />
+        <Wasserzeichen />
         <svg viewBox={`${v.x} ${v.y} ${v.s} ${v.s}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
           {daten.formen.map((f) => {
             const n = je.get(f.id)?.length ?? 0;
@@ -217,7 +242,7 @@ function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, be
             const leuchtet = f.id === hervor || f.id === ziel;
             return (
               <polygon key={f.id} points={f.punkte.map((q) => `${q.x},${q.y}`).join(' ')}
-                fill={leuchtet ? 'rgba(56,189,248,0.38)' : rot ? 'rgba(255,0,0,0.42)' : n ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.38)'}
+                fill={leuchtet ? 'rgba(56,189,248,0.38)' : rot ? 'rgba(255,0,0,0.38)' : n ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.3)'}
                 stroke={leuchtet ? '#38bdf8' : rot ? '#d32f2f' : '#000'} strokeWidth={leuchtet ? 2.5 : 1.25} vectorEffect="non-scaling-stroke" />
             );
           })}
