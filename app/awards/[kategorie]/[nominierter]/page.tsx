@@ -56,7 +56,7 @@ export async function generateMetadata({ params }: { params: Promise<{ kategorie
   const n = k?.nominierte.find((x) => x.id === nominierter);
   if (!k || !n) return {};
   const titel = `${n.name} · ${k.name} · CompHub Awards 2026`;
-  const bild = `/api/awards/bild?kategorie=${encodeURIComponent(k.id)}&art=nominiert`;
+  const bild = `/api/awards/bild?kategorie=${encodeURIComponent(k.id)}&nominierter=${encodeURIComponent(n.id)}`;
   return { title: titel, description: n.warum ?? k.beschreibung, openGraph: { title: titel, description: n.warum ?? k.beschreibung, images: [{ url: bild, width: 1920, height: 1080 }] }, twitter: { card: 'summary_large_image', images: [bild] } };
 }
 

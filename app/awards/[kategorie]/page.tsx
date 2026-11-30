@@ -20,7 +20,7 @@ export async function generateMetadata({ params }: { params: Promise<{ kategorie
   const k = a.kategorien.find((x) => x.id === kategorie);
   if (!k) return {};
   const offen = enthuellt(a, k);
-  const bild = `/api/awards/bild?kategorie=${encodeURIComponent(k.id)}&art=${offen ? 'sieger' : 'nominiert'}`;
+  const bild = `/api/awards/bild?kategorie=${encodeURIComponent(k.id)}&art=${offen ? 'sieger' : 'uebersicht'}`;
   const titel = `${k.name} · CompHub Awards 2026`;
   return {
     title: titel,
@@ -75,7 +75,7 @@ export default async function AwardsKategorie({ params }: { params: Promise<{ ka
       {admin && (
         <p className="mt-8 text-xs text-slate-500">
           Admin: share graphics -{' '}
-          <a className="text-sky-400 hover:text-sky-300" href={`/api/awards/bild?kategorie=${k.id}&art=nominiert&download=1`}>Nominees (vote now)</a>{' · '}
+          <a className="text-sky-400 hover:text-sky-300" href={`/api/awards/bild?kategorie=${k.id}&art=uebersicht&download=1`}>Overview</a>{' · '}
           <a className="text-sky-400 hover:text-sky-300" href={`/api/awards/bild?kategorie=${k.id}&art=sieger&download=1`}>Winner</a>
         </p>
       )}

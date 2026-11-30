@@ -415,9 +415,9 @@ function KategorieZeile({ k, andereIds, offen, umschalten, idGeaendert, hoch, ru
           </div>
 
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3">
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Graphics for X (1920×1080) - saved state</p>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">Graphics for X (1920×1080, saved state) - one graphic per nominee: “⬇ Graphic” on each nominee below</p>
             <div className="mt-2 grid gap-3 sm:grid-cols-2">
-              {([['nominiert', 'Nominees - vote now'], ['sieger', 'Winner']] as const).map(([art, titel]) => (
+              {([['uebersicht', 'Nominees overview'], ['sieger', 'Winner']] as const).map(([art, titel]) => (
                 <div key={art}>
                   <a href={`/api/awards/bild?kategorie=${k.id}&art=${art}`} target="_blank" rel="noreferrer">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -440,6 +440,7 @@ function KategorieZeile({ k, andereIds, offen, umschalten, idGeaendert, hoch, ru
                 <NominierterZeile
                   key={n.id}
                   n={n}
+                  kategorie={k.id}
                   stimmen={stimmen[n.id] ?? 0}
                   gesamt={gesamt}
                   aendern={(f) => nominierteAendern((l) => l.map((x) => (x.id === n.id ? f(x) : x)))}
@@ -491,8 +492,8 @@ function BildHochladen({ fertig }: { fertig: (url: string) => void }) {
 const statsText = (n: Nominierter) => n.stats.map((s) => `${s.label}: ${s.wert}`).join('\n');
 const statsAus = (t: string) => t.split('\n').map((z) => { const i = z.indexOf(':'); return i > 0 ? { label: z.slice(0, i).trim(), wert: z.slice(i + 1).trim() } : null; }).filter((s): s is { label: string; wert: string } => !!s && !!s.label && !!s.wert);
 
-function NominierterZeile({ n, stimmen, gesamt, aendern, hoch, runter, entfernen }: {
-  n: Nominierter; stimmen: number; gesamt: number; aendern: (f: (n: Nominierter) => Nominierter) => void; hoch?: () => void; runter?: () => void; entfernen: () => void;
+function NominierterZeile({ n, kategorie, stimmen, gesamt, aendern, hoch, runter, entfernen }: {
+  n: Nominierter; kategorie: string; stimmen: number; gesamt: number; aendern: (f: (n: Nominierter) => Nominierter) => void; hoch?: () => void; runter?: () => void; entfernen: () => void;
 }) {
   const [offen, setOffen] = useState(false);
   const [stats, setStats] = useState(statsText(n));
@@ -525,6 +526,7 @@ function NominierterZeile({ n, stimmen, gesamt, aendern, hoch, runter, entfernen
             : <button type="button" onClick={() => aendern((x) => ({ ...x, entwurf: true }))} className={knopf} title="Hide from the public again">To draft</button>}
           <button type="button" onClick={hoch} disabled={!hoch} className={knopf} aria-label="Move up">↑</button>
           <button type="button" onClick={runter} disabled={!runter} className={knopf} aria-label="Move down">↓</button>
+          <a href={`/api/awards/bild?kategorie=${kategorie}&nominierter=${n.id}&download=1`} className={knopf} title="Download this nominee's graphic for X (saved state)">⬇ Graphic</a>
           <button type="button" onClick={() => setOffen(!offen)} className={knopf}>{offen ? 'Done' : 'Edit'}</button>
           <button type="button" onClick={entfernen} className={`${knopf} hover:border-rose-500 hover:text-rose-300`}>✕</button>
         </div>
