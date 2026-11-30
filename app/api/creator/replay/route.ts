@@ -8,7 +8,7 @@ import { kontoAus, nachId } from '@/lib/konten';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import { DATEN_ORT } from '@/lib/datenOrt';
 import { darfCreator, sessionsVon, spielSetzen, uploadMerken } from '@/lib/creator';
-import { webEingang, webErgebnis, leserPfad, liesReplay, istReplay, MAX_BYTES, NAME_MUSTER, ERGEBNIS } from '@/lib/creatorReplay.mjs';
+import { webEingang, webErgebnis, webDienstStand, leserPfad, liesReplay, istReplay, MAX_BYTES, NAME_MUSTER, ERGEBNIS } from '@/lib/creatorReplay.mjs';
 
 /*
  * Creator-Seiten: das Replay eines Spiels hochladen (lib/creatorReplay.mjs) - der Creator (oder Host) laedt nach jedem Game das Replay hoch,
@@ -16,6 +16,7 @@ import { webEingang, webErgebnis, leserPfad, liesReplay, istReplay, MAX_BYTES, N
  *
  *   PUT ?slug=&session=&nr=   Rumpf = die .replay-Datei (hoechstens 80 MB)  -> { ok, name }
  *   GET ?slug=&session=&name=                                                -> { fertig, ok, fehler } - uebernimmt das Ergebnis in die Session
+ *   GET ?bereit=1                                                            -> kann dieser Server Replays lesen lassen? (ohne Anmeldung, nur ja/nein)
  */
 
 export const dynamic = 'force-dynamic';
@@ -98,6 +99,15 @@ export async function PUT(request: Request) {
 
 export async function GET(request: Request) {
   const p = new URL(request.url).searchParams;
+  if (p.get('bereit')) {
+    const dienst = webDienstStand();
+    const eingang = Boolean(webEingang());
+    const lokal = !eingang && Boolean(leserPfad());
+    return NextResponse.json({
+      ok: true, eingang, lokal, dienst: dienst ? { frisch: dienst.frisch, leser: dienst.leser, vorSek: Math.round((Date.now() - dienst.zeit) / 1000) } : null,
+      bereit: lokal || (eingang && Boolean(dienst?.frisch && dienst.leser)),
+    }, { headers: nie });
+  }
   const g = await pruefen(p);
   if (g.fehler) return g.fehler;
   const { slug, s } = g;

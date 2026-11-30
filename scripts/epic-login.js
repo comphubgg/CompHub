@@ -23,8 +23,14 @@ const LOGIN_URL = 'https://www.epicgames.com/id/api/redirect?clientId=' +
  * --bot: das eigene Konto der Seite (7.11.2026, "comphub."), getrennt vom Konto des Betreibers - in data/epic-auth-bot.json. Das Browserfenster wird dann
  * nicht von selbst geoeffnet: im normalen Browser ist der Betreiber mit seinem eigenen Konto angemeldet, der Code waere seiner.
  */
-const BOT = process.argv.includes('--bot');
-const ZIEL = path.join(process.cwd(), 'data', BOT ? 'epic-auth-bot.json' : 'epic-auth.json');
+/*
+ * --lobby N: ein Lobby-Bot-Konto fuer den Lobby-Dienst (30.11.2026, scripts/lobby-dienst.mjs, Anleitung tools/lobby-bots-einrichten.md) - wie --bot
+ * im privaten Fenster, Ergebnis in data/lobby-bot-N.json, und am Ende die fertige Zeile LOBBY_BOT_N=... fuer web.env auf dem Server.
+ */
+const LOBBY_I = process.argv.indexOf('--lobby');
+const LOBBY = LOBBY_I >= 0 ? Math.max(1, Math.min(20, parseInt(process.argv[LOBBY_I + 1], 10) || 1)) : 0;
+const BOT = process.argv.includes('--bot') || LOBBY > 0;
+const ZIEL = path.join(process.cwd(), 'data', LOBBY ? `lobby-bot-${LOBBY}.json` : BOT ? 'epic-auth-bot.json' : 'epic-auth.json');
 
 async function req(url, opts) {
   const res = await fetch(url, opts);
@@ -45,7 +51,7 @@ function findeCode(s) {
 }
 
 (async function () {
-  let code = findeCode(process.argv.slice(2).find((a) => a !== '--bot'));
+  let code = findeCode(process.argv.slice(2).find((a, i, l) => a !== '--bot' && a !== '--lobby' && l[i - 1] !== '--lobby'));
 
   if (!code) {
     console.log('\n=== Epic einmalig verbinden ===\n');
@@ -56,7 +62,7 @@ function findeCode(s) {
     console.log('Ich suche mir den Code selbst heraus.\n');
 
     if (BOT) {
-      console.log('Fuer das CompHub-Bot-Konto:');
+      console.log(LOBBY ? `Fuer das Lobby-Bot-Konto Nr. ${LOBBY}:` : 'Fuer das CompHub-Bot-Konto:');
       console.log('  1. Ein privates Fenster oeffnen (Chrome: Strg + Umschalt + N).');
       console.log('  2. Dort bei epicgames.com mit dem Bot-Konto anmelden.');
       console.log('  3. Im selben Fenster diese Adresse oeffnen:\n');
@@ -115,6 +121,10 @@ function findeCode(s) {
     console.log('\nVerbunden als: ' + tok.displayName);
     console.log('Gespeichert in: ' + ZIEL);
     console.log('Ab jetzt kein Login mehr noetig.\n');
+    if (LOBBY) {
+      console.log('Diese EINE Zeile (geheim!) in web.env auf dem Server eintragen (Anleitung: tools/lobby-bots-einrichten.md):\n');
+      console.log(`LOBBY_BOT_${LOBBY}=` + JSON.stringify({ accountId: dev.accountId, deviceId: dev.deviceId, secret: dev.secret }) + '\n');
+    }
     return;
   } catch (e) {
     if (!String(e.message).includes('deviceAuths')) throw e;

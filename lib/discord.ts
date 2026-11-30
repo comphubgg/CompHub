@@ -4327,7 +4327,7 @@ export async function cupKanaelePosten(gemerkt: Record<string, { kanal: string; 
 }> {
   const gefunden = await cupKanaele();
   if (!gefunden.ok) return { ok: false, zeilen: [gefunden.text], gemerkt };
-  const texte = kanalTexte({ kanal: gefunden.kanal, einladung: (await einladung()) ?? '' });
+  const texte = kanalTexte({ kanal: gefunden.kanal, einladung: (await einladung()) ?? '', handKnopf: knoepfeMoeglich() });
   const zeilen: string[] = [];
   const neu = { ...gemerkt };
   let ok = true;
