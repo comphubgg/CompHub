@@ -20,6 +20,7 @@
 
 import { promises as fs } from 'fs';
 import path from 'path';
+import { abdruck, doppelWache } from '../lib/bestenlisteAbdruck.mjs';
 
 const BASIS = process.env.WERKZEUG_URL || 'http://localhost:3000';
 const ABLAGE = path.join(process.cwd(), 'data', 'epic-spieltage');
@@ -46,7 +47,11 @@ function saisonAus(windowId, cupId) {
 
 async function json(url) {
   const antwort = await fetch(url, { signal: AbortSignal.timeout(240_000) });
-  if (!antwort.ok) throw new Error(`HTTP ${antwort.status}`);
+  if (!antwort.ok) {
+    // Epics 404 kommt als 500 mit "HTTP 404 bei https://events-public-service..." (siehe epic-fenster-suchen.mjs) - fuer die Reparatur unten.
+    const text = await antwort.text().catch(() => '');
+    throw new Error(`HTTP ${antwort.status}${/HTTP 404 bei https:\/\/events-public-service|not found/i.test(text) ? ' (Epic: 404)' : ''}`);
+  }
   const daten = await antwort.json();
   if (daten.error) throw new Error(daten.error);
   return daten;
@@ -105,9 +110,22 @@ async function main() {
   console.log(`${offen.length} vergangene Fenster ohne Datei der Quelle`);
   let geholt = 0; let vorhanden = 0; let nachgeholt = 0; let leer = 0; let zurueck = 0; const fehler = [];
 
+  /*
+   * Kopien reparieren (30.11.2026, lib/bestenlisteAbdruck.mjs): liegt dieselbe Liste unter mehreren Fenstern, wird jedes davon neu geholt -
+   * hinter den fehlenden, die Finals zuerst. Abgelegt wird die neue Liste nur, wenn sie keinem anderen Fenster gehoert; kommt dieselbe Kopie
+   * wieder, bleibt die Datei liegen und ist im naechsten Lauf wieder dran (die Rechnung des Preisgelds laesst sie bis dahin aus). Hat Epic das
+   * Fenster nicht mehr (leer oder 404), wird die Kopie verworfen: die Datei behaelt ihren Kopf, aber keine Teams (siehe verwerfen).
+   */
+  const { abdrucke, kopien } = await kopienFinden();
+  const wache = doppelWache();
+  for (const k of kopien) offen.push({ ...k, kopie: true });
+  if (kopien.length) console.log(`${kopien.length} Fenster mit kopierter Bestenliste - werden neu geholt (nach den fehlenden).`);
+  let repariert = 0; let verworfen = 0; let nochKopie = 0;
+
   async function bearbeite(w) {
     const ordner = path.join(ABLAGE, w.season);
     const datei = path.join(ordner, `${w.windowId}.json`);
+    if (w.kopie) return repariere(w, ordner, datei);
     if (!neu) {
       /*
        * Eine Liste, die waehrend des Cups oder kurz nach dem Ende geholt wurde, ist nicht der Endstand (Betreiber, 15.11.2026: Trios Cash Cup Event 2 EU,
@@ -140,22 +158,15 @@ async function main() {
 
     const eintraege = daten.entries ?? [];
     if (!eintraege.length) { leer++; await warte(400); return; }
+    const { datum, teams } = alsTeams(eintraege, w.begin);
 
-    // Der Beginn des Spieltags: die frueheste Match-Endzeit, sonst der
-    // geplante Start aus dem Katalog.
-    const zeiten = eintraege.flatMap((e) => (e.matches ?? [])
-      .map((m) => Date.parse(m.endTime ?? '')).filter(Number.isFinite));
-    const datum = zeiten.length ? Math.min(...zeiten) : (w.begin ?? null);
-
-    const teams = eintraege.map((e) => ({
-      platz: e.rank,
-      punkte: e.points ?? 0,
-      matches: e.games ?? e.matches?.length ?? 0,
-      // Team-Wert, kein Spielerwert - der Name sagt es, damit ihn niemand
-      // versehentlich in eine Spalte fuer Einzelwerte setzt.
-      teamElims: e.elims ?? 0,
-      spieler: (e.players ?? []).map((p) => p.id).filter(Boolean),
-    })).filter((t) => t.spieler.length);
+    // Dieselbe Liste wie ein anderes Fenster - in diesem Lauf oder schon abgelegt: nicht ablegen (lib/bestenlisteAbdruck.mjs).
+    const a = abdruck(teams);
+    const anderes = wache.pruefe(w.windowId, teams) ?? [...(abdrucke.get(a) ?? [])].find((x) => x !== w.windowId);
+    if (anderes) {
+      fehler.push(`${w.windowId}: dieselbe Liste wie ${anderes} - nicht abgelegt`);
+      return;
+    }
 
     await fs.mkdir(ordner, { recursive: true });
     await fs.writeFile(datei, JSON.stringify({
@@ -174,6 +185,34 @@ async function main() {
     await warte(400);
   }
 
+  /** Die alte (kopierte) Liste eines Fensters zaehlt nicht mehr als abgelegt. */
+  const vergiss = (fenster) => { for (const l of abdrucke.values()) l.delete(fenster); };
+
+  /** Ein Fenster mit kopierter Liste neu holen - siehe oben. */
+  async function repariere(w, ordner, datei) {
+    const adresse = `${BASIS}/api/cup-leaderboard?event=${encodeURIComponent(w.eventId)}&window=${encodeURIComponent(w.windowId)}&limit=10000`;
+    let daten;
+    try { daten = await json(adresse); } catch (err) {
+      if (/Epic: 404/.test(err.message)) { await verwerfen(w, datei, 'Epic hat das Fenster nicht mehr (404)'); vergiss(w.windowId); verworfen++; return; }
+      fehler.push(`${w.windowId} (Kopie): ${err.message}`);
+      return;
+    }
+    const eintraege = daten.entries ?? [];
+    if (!eintraege.length) { await verwerfen(w, datei, 'Epic liefert keine Liste mehr'); vergiss(w.windowId); verworfen++; return; }
+    const { datum, teams } = alsTeams(eintraege, w.begin);
+    const a = abdruck(teams);
+    // Noch immer eine Liste, die (auch) einem anderen Fenster gehoert - liegen lassen, naechster Lauf.
+    const andere = [...(abdrucke.get(a) ?? [])].filter((x) => x !== w.windowId);
+    if (andere.length || wache.pruefe(w.windowId, teams)) { nochKopie++; return; }
+    await fs.mkdir(ordner, { recursive: true });
+    await fs.writeFile(datei, JSON.stringify({ ...w.kopf, datum, geholt: new Date().toISOString(), teams }, null, 1), 'utf8');
+    vergiss(w.windowId);
+    abdrucke.set(a, new Set([w.windowId]));
+    repariert++;
+    console.log(`  repariert ${w.windowId} - ${teams.length} Teams`);
+    await warte(400);
+  }
+
   let naechstes = 0;
   const arbeiter = async () => {
     while (naechstes < offen.length) {
@@ -186,10 +225,76 @@ async function main() {
 
   console.log(`\nFertig: ${geholt} geholt (davon ${nachgeholt} als Endstand neu), ${vorhanden} lagen schon,`
     + ` ${leer} ohne Bestenliste`);
+  if (kopien.length) console.log(`Kopierte Listen: ${repariert} repariert, ${verworfen} verworfen, ${nochKopie} noch immer eine Kopie.`);
   if (fehler.length) {
     console.log(`${fehler.length} Fehler, die ersten fuenf:`);
     for (const f of fehler.slice(0, 5)) console.log('   ', f);
   }
+}
+
+/** Epics Eintraege als Teams der Ablage - und der Beginn des Spieltags (die frueheste Match-Endzeit, sonst der geplante Start). */
+function alsTeams(eintraege, begin) {
+  const zeiten = eintraege.flatMap((e) => (e.matches ?? [])
+    .map((m) => Date.parse(m.endTime ?? '')).filter(Number.isFinite));
+  const datum = zeiten.length ? Math.min(...zeiten) : (begin ?? null);
+  const teams = eintraege.map((e) => ({
+    platz: e.rank,
+    punkte: e.points ?? 0,
+    matches: e.games ?? e.matches?.length ?? 0,
+    // Team-Wert, kein Spielerwert - der Name sagt es, damit ihn niemand
+    // versehentlich in eine Spalte fuer Einzelwerte setzt.
+    teamElims: e.elims ?? 0,
+    spieler: (e.players ?? []).map((p) => p.id).filter(Boolean),
+  })).filter((t) => t.spieler.length);
+  return { datum, teams };
+}
+
+/*
+ * Alle abgelegten Spieltage einmal lesen (eine Datei nach der anderen, behalten wird nur der Abdruck): welcher Abdruck gehoert zu welchen
+ * Fenstern, und welche Fenster teilen ihn. Die Finals zuerst, dann die neuesten.
+ */
+async function kopienFinden() {
+  const abdrucke = new Map();
+  const koepfe = new Map();
+  let saisons = [];
+  try { saisons = await fs.readdir(ABLAGE); } catch { /* noch nichts abgelegt */ }
+  for (const saison of saisons) {
+    if (!/^S\d+$/.test(saison)) continue;
+    let dateien = [];
+    try { dateien = await fs.readdir(path.join(ABLAGE, saison)); } catch { continue; }
+    for (const datei of dateien) {
+      if (!datei.endsWith('.json') || datei.startsWith('_')) continue;
+      let d;
+      try { d = JSON.parse(await fs.readFile(path.join(ABLAGE, saison, datei), 'utf8')); } catch { continue; }
+      const a = abdruck(d.teams);
+      if (!a || !d.windowId) continue;
+      (abdrucke.get(a) ?? abdrucke.set(a, new Set()).get(a)).add(d.windowId);
+      const kopf = { ...d };
+      delete kopf.teams;
+      koepfe.set(d.windowId, { kopf, season: d.season || saison, datum: d.datum ?? 0 });
+    }
+  }
+  const kopien = [];
+  for (const fenster of abdrucke.values()) {
+    if (fenster.size < 2) continue;
+    for (const w of fenster) {
+      const k = koepfe.get(w);
+      kopien.push({ windowId: w, eventId: k.kopf.eventId, season: k.season, region: k.kopf.region, istFinale: k.kopf.istFinale, kopf: k.kopf, datum: k.datum });
+    }
+  }
+  const finale = (k) => Number(Boolean(k.istFinale) || /final|round2/i.test(k.windowId));
+  kopien.sort((a, b) => finale(b) - finale(a) || (b.datum ?? 0) - (a.datum ?? 0));
+  return { abdrucke, kopien };
+}
+
+/** Eine Kopie verwerfen: Kopf bleibt (damit die Datei am Release ersetzt wird und kein Holer sie neu sucht), Teams und Datum nicht. */
+async function verwerfen(w, datei, grund) {
+  await fs.writeFile(datei, JSON.stringify({
+    ...w.kopf, datum: null, geholt: new Date().toISOString(),
+    verworfen: { grund: `Bestenliste war eine Kopie eines anderen Fensters (11.10.2026); ${grund}`, am: new Date().toISOString() },
+    teams: [],
+  }, null, 1), 'utf8');
+  console.log(`  verworfen ${w.windowId} - ${grund}`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

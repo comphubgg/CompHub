@@ -16,6 +16,7 @@
 
 import { promises as fs } from 'fs';
 import path from 'path';
+import { doppelWache } from '../lib/bestenlisteAbdruck.mjs';
 
 const BASIS = process.env.WERKZEUG_URL || 'http://localhost:3000';
 const VERZEICHNIS = path.join(process.cwd(), 'data', 'antworten', 'statistik_tage.json');
@@ -73,6 +74,10 @@ async function main() {
 
   console.log(`${ziel.length} Spieltage zu pruefen.`);
   let geholt = 0; let vorhanden = 0; let leer = 0; let ausgesetzt = 0; const fehler = [];
+  // Dieselbe Liste fuer zwei Fenster: keines ablegen, das zuerst abgelegte wieder weg - beide spaeter noch einmal (lib/bestenlisteAbdruck.mjs).
+  // Die Platzierungen gehen beim Preisgeld vor den Epic-Spieltagen (lib/szeneStats platzKarte) - eine Kopie hier zaehlte sonst trotz allem.
+  const wache = doppelWache();
+  const abgelegt = new Map();
 
   for (const e of ziel) {
     const ordner = path.join(ABLAGE, e.season);
@@ -123,7 +128,17 @@ async function main() {
       spieler: (x.players ?? []).map((p) => p.id).filter(Boolean),
     })).filter((t) => t.spieler.length);
 
+    const anderes = wache.pruefe(e.windowId, teams);
+    if (anderes) {
+      const jetzt = new Date().toISOString();
+      fehler.push(`${e.windowId}: dieselbe Liste wie ${anderes} - nicht abgelegt`);
+      fehlend[e.windowId] = jetzt;
+      if (abgelegt.has(anderes)) { await fs.rm(abgelegt.get(anderes), { force: true }); abgelegt.delete(anderes); fehlend[anderes] = jetzt; geholt--; }
+      await merkeFehlend();
+      continue;
+    }
     await fs.mkdir(ordner, { recursive: true });
+    abgelegt.set(e.windowId, datei);
     await fs.writeFile(datei, JSON.stringify({
       eventId: e.eventId, windowId: e.windowId, region: e.region,
       season: e.season, name: e.name,

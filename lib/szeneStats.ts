@@ -1882,7 +1882,8 @@ async function geldRechnen(o: {
    * Preisgeld jedes Jahres (Vico, Major 2 2026 EU).
    */
   const schon = new Set([...imArchiv, ...weitere.map((t) => t.windowId)]);
-  for (const t of await platzFenster()) {
+  const mitPlatzDatei = await platzFenster();
+  for (const t of mitPlatzDatei) {
     if (schon.has(t.windowId) || !saisons.includes(t.season) || (region && t.region !== region)) continue;
     schon.add(t.windowId);
     weitere.push(t);
@@ -1905,8 +1906,18 @@ async function geldRechnen(o: {
       if (f.windowId && typeof f.begin === 'number') cupTag.set(f.windowId, f.begin);
     }
   }
+  /*
+   * Kopierte Bestenlisten zahlen nichts (30.11.2026). Am 11.10.2026 legte ein Lauf unter 370 Fenstern nur fuenf verschiedene Listen ab
+   * (lib/bestenlisteAbdruck.mjs) - darunter die drei Finals des S42 PlayStation NickEh30 Icon Cup mit derselben Liste von 10.000 Spielern:
+   * 28,8 Millionen Dollar fuer Plaetze, die nie gespielt wurden. Ein Fenster, dessen Epic-Spieltag Wort fuer Wort unter einem anderen Fenster
+   * liegt (kopierteFenster), zaehlt hier nicht - ausser seine Platzierungen kommen aus einer eigenen Datei (data/platzierungen), die geht vor.
+   * Holt scripts/epic-spieltage-holen.mjs die echte Liste nach, ist das Fenster keine Kopie mehr und zaehlt wieder.
+   */
+  const platzDatei = new Set(mitPlatzDatei.map((t) => t.windowId));
+  const kopien = kopierteFenster(epicTage);
   let mitRegel = 0;
   for (const e of [...eintraege, ...weitere]) {
+    if (kopien.has(e.windowId) && !platzDatei.has(e.windowId)) continue;
     /*
      * Erst nachsehen, ob der Spieltag ueberhaupt eine Preisgeldregel hat, dann die Platzkarte bauen (28.11.2026).
      *
@@ -2503,7 +2514,9 @@ async function epicSpieltageLaden(): Promise<EpicSpieltag[]> {
         if (!datei.endsWith('.json')) continue;
         try {
           const tag = JSON.parse(
-            await fs.readFile(path.join(ordner, datei), 'utf8')) as EpicSpieltag;
+            await fs.readFile(path.join(ordner, datei), 'utf8')) as EpicSpieltag & { verworfen?: unknown };
+          // Als Kopie einer anderen Liste verworfen (scripts/epic-spieltage-holen.mjs, lib/bestenlisteAbdruck.mjs) - kein Spieltag.
+          if (tag.verworfen) continue;
           if (Array.isArray(tag.teams)) {
             for (const team of tag.teams) if (Array.isArray(team.spieler)) team.spieler = team.spieler.map(eine);
           }

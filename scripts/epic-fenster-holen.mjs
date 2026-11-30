@@ -14,6 +14,7 @@
 
 import { promises as fs } from 'fs';
 import path from 'path';
+import { doppelWache } from '../lib/bestenlisteAbdruck.mjs';
 
 const BASIS = (process.env.WERKZEUG_URL || 'http://localhost:3000').replace(/\/+$/, '');
 /*
@@ -58,6 +59,9 @@ async function json(url) {
 async function main() {
   const liste = JSON.parse(await fs.readFile(datei, 'utf8'));
   let geholt = 0; let leer = 0; let da = 0;
+  // Dieselbe Liste fuer zwei Fenster: keines ablegen, das zuerst abgelegte wieder weg (lib/bestenlisteAbdruck.mjs).
+  const wache = doppelWache();
+  const abgelegt = new Map();
   for (const f of liste) {
     const season = (f.windowId.match(/^(S\d+)_/) ?? [])[1] ?? 'LAN';
     const region = (f.windowId.match(/_(EU|NAC|NAW|BR|ASIA|ME|OCE)(?:_[A-Za-z0-9]+)?$/) ?? [])[1] ?? '';
@@ -97,7 +101,14 @@ async function main() {
       teams = teams.filter((t, i) => i < BEHALTE || t.punkte >= 100);
       gekuerzt = true;
     }
+    const anderes = wache.pruefe(f.windowId, teams);
+    if (anderes) {
+      if (abgelegt.has(anderes)) { await fs.rm(abgelegt.get(anderes), { force: true }); abgelegt.delete(anderes); geholt -= 1; }
+      console.log(`  ! ${f.windowId}: dieselbe Liste wie ${anderes} - beide nicht abgelegt`);
+      continue;
+    }
     await fs.mkdir(path.dirname(ziel), { recursive: true });
+    abgelegt.set(f.windowId, ziel);
     await fs.writeFile(ziel, JSON.stringify({
       eventId: f.eventId, windowId: f.windowId, region, season,
       titel: f.titel ?? f.windowId, cupId: null, runde: null, rundenTyp: null,

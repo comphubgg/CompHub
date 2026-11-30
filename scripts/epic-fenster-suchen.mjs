@@ -21,6 +21,7 @@
 
 import { promises as fs } from 'fs';
 import path from 'path';
+import { doppelWache } from '../lib/bestenlisteAbdruck.mjs';
 
 const BASIS = (process.env.WERKZEUG_URL || 'http://localhost:3000').replace(/\/+$/, '');
 const VERZEICHNIS = path.join(process.cwd(), 'data', 'antworten', 'statistik_tage.json');
@@ -120,7 +121,10 @@ async function main() {
           const eventId = `epicgames_${season}_${ev}_${region}`;
           // "fehlt" (Epic: 404) nach dreissig Tagen noch einmal - ein einzelner Befund ist kein Beweis fuer immer (AGENTS.md).
           const stand = gesucht[windowId];
-          if (stand && !(String(stand).startsWith('fehlt ') && Date.now() - Date.parse(String(stand).slice(6)) > 30 * 86_400_000)) continue;
+          // "doppelt" (dieselbe Liste wie ein anderes Fenster, lib/bestenlisteAbdruck.mjs) nach sieben Tagen noch einmal.
+          const nochmal = (String(stand).startsWith('fehlt ') && Date.now() - Date.parse(String(stand).slice(6)) > 30 * 86_400_000)
+            || (String(stand).startsWith('doppelt ') && Date.now() - Date.parse(String(stand).slice(8)) > 7 * 86_400_000);
+          if (stand && !nochmal) continue;
           kandidaten.push({ season, region, windowId, eventId, titel });
         }
       }
@@ -165,6 +169,10 @@ async function main() {
   kandidaten.sort((a, b) => a.windowId.localeCompare(b.windowId, undefined, { numeric: true }));
 
   let gefunden = 0; let geprueft = 0; let uebersprungen = 0; let nichtDa = 0;
+  // Dieselbe Liste fuer zwei Fenster dieses Laufs: keines davon ablegen, das zuerst abgelegte wieder weg (lib/bestenlisteAbdruck.mjs).
+  const wache = doppelWache();
+  const abgelegt = new Map();
+  let doppelt = 0;
   // Der Ablauf beendet den Schritt mit SIGTERM ("timeout"): dann sauber aufhoeren und den Merker sichern, statt bis zu 99 Befunde zu verlieren.
   let aufhoeren = false;
   process.on('SIGTERM', () => { aufhoeren = true; });
@@ -209,7 +217,23 @@ async function main() {
       teamElims: e.elims ?? 0,
       spieler: (e.players ?? []).map((p) => p.id).filter(Boolean),
     })).filter((t) => t.spieler.length);
+    const anderes = wache.pruefe(k.windowId, teams);
+    if (anderes) {
+      const heute = `doppelt ${new Date().toISOString().slice(0, 10)}`;
+      gesucht[k.windowId] = heute;
+      if (abgelegt.has(anderes)) {
+        await fs.rm(abgelegt.get(anderes), { force: true });
+        abgelegt.delete(anderes);
+        gesucht[anderes] = heute;
+        gefunden -= 1;
+      }
+      doppelt += 1;
+      console.log(`  ! ${k.windowId}: dieselbe Liste wie ${anderes} - nicht abgelegt`);
+      await warte(300);
+      continue;
+    }
     await fs.mkdir(path.join(ABLAGE, k.season), { recursive: true });
+    abgelegt.set(k.windowId, datei);
     await schreibeGanz(datei, JSON.stringify({
       eventId: k.eventId, windowId: k.windowId, region: k.region, season: k.season,
       titel: k.titel, cupId: null, runde: null, rundenTyp: null,
@@ -226,7 +250,8 @@ async function main() {
     await warte(300);
   }
   await schreibeGanz(MERKER, JSON.stringify(gesucht, null, 1));
-  console.log(`\nFertig: ${geprueft} geprueft, ${gefunden} gefunden, ${nichtDa} bei Epic nicht vorhanden, ${uebersprungen} als aussichtslos uebersprungen.`);
+  console.log(`\nFertig: ${geprueft} geprueft, ${gefunden} gefunden, ${nichtDa} bei Epic nicht vorhanden, ${uebersprungen} als aussichtslos uebersprungen`
+    + `${doppelt ? `, ${doppelt} mit kopierter Liste verworfen` : ''}.`);
 }
 
 main().catch((e) => { console.error('Fehlgeschlagen:', e.message); process.exit(1); });

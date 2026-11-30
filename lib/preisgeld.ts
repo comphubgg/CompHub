@@ -1,6 +1,7 @@
 import { liesJson } from '@/lib/ablage';
 import { istFinaleTag } from '@/lib/turnierArt';
 import { holeKatalog } from '@/lib/cupWertung';
+import { keinFinaleNachKennung } from '@/lib/bestenlisteAbdruck.mjs';
 
 /*
  * Was ein Platz oder eine Punktzahl an Preisgeld bedeutet.
@@ -313,6 +314,8 @@ function ausTabelle(t: Tabelle, platz: number | null, punkte: number | null): Ve
  * istFinaleTag), darum zusaetzlich Name und Kennung.
  */
 export function gepflegtesFinale(angaben: { windowId: string; name?: string; istFinale?: boolean }): boolean {
+  // Die erste Runde ist nie das Finale - auch wenn der Name "Finale" enthaelt (lib/bestenlisteAbdruck.mjs, 30.11.2026).
+  if (keinFinaleNachKennung(angaben.windowId)) return false;
   return Boolean(angaben.istFinale)
     || istFinaleTag(angaben.name ?? '', undefined, angaben.windowId)
     || /final/i.test(angaben.windowId)
