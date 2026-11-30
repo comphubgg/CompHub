@@ -3,11 +3,11 @@
 import { useEffect, useState } from 'react';
 
 /*
- * Discord · #connect-account (lib/discordVerbinden, app/api/admin/discord-verbinden) - auf /admin/accounts neben "Server einrichten".
+ * Discord · Connect account - die Kategorie CONNECT ACCOUNT (lib/discordVerbinden, app/api/admin/discord-verbinden) - auf /admin/accounts neben "Server einrichten".
  * Die Cup-Verwaltung (/cup) verlinkt hierher (#discord-connect).
  */
 
-interface Stand { gepostet: boolean; kanal: string | null; spitzname: boolean; streamerRolle: boolean; abgleich: { zeit: string; text: string } | null }
+interface Stand { gepostet: boolean; kategorie: string | null; altKanal: boolean; emojis: string[]; spitzname: boolean; streamerRolle: boolean; abgleich: { zeit: string; text: string } | null }
 
 const knopf = 'rounded-lg border border-zinc-800 px-3 py-1.5 text-[11px] text-slate-300 transition hover:border-sky-500 hover:text-sky-300 disabled:cursor-not-allowed disabled:opacity-40';
 
@@ -33,7 +33,7 @@ export default function DiscordVerbinden() {
       });
       const j = await r.json().catch(() => ({}));
       setMeldung({ ok: Boolean(j?.ok), text: String(j?.text ?? j?.fehler ?? `HTTP ${r.status}`) });
-      if (typeof j?.gepostet === 'boolean') setStand({ gepostet: j.gepostet, kanal: j.kanal ?? null, spitzname: Boolean(j.spitzname), streamerRolle: Boolean(j.streamerRolle), abgleich: j.abgleich ?? null });
+      if (typeof j?.gepostet === 'boolean') setStand({ gepostet: j.gepostet, kategorie: j.kategorie ?? null, altKanal: Boolean(j.altKanal), emojis: Array.isArray(j.emojis) ? j.emojis : [], spitzname: Boolean(j.spitzname), streamerRolle: Boolean(j.streamerRolle), abgleich: j.abgleich ?? null });
     } catch (e) {
       setMeldung({ ok: false, text: (e as Error).message });
     } finally { setLaeuft(null); }
@@ -41,15 +41,19 @@ export default function DiscordVerbinden() {
 
   return (
     <div id="discord-connect" className="scroll-mt-24">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Discord · #connect-account</div>
+      <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Discord · Connect account</div>
       <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
-        One channel for every member: Connect CompHub account (role &quot;CompHub Account&quot;), Verify with Epic Games (role &quot;Verified&quot;),
-        Link your Twitch (role &quot;Streamer&quot;), My account and My stats. The bot needs &quot;Manage Roles&quot; with its role above those three,
-        and &quot;Manage Channels&quot; to create the channel (or rename the old #epic-verification).
+        A category &quot;🔗 CONNECT ACCOUNT&quot; below the welcome category, one read-only channel per topic: #comphub-account (role &quot;CompHub Account&quot;),
+        #epic-games (role &quot;Verified&quot;), #twitch (role &quot;Streamer&quot;), #my-account and #stats (the existing #check-stats is moved in, not duplicated).
+        Rebuilding edits the posts in place; the old single channel{stand?.altKanal ? ' (still there)' : ''} is deleted - only the one the bot stored.
+        The bot needs &quot;Manage Roles&quot; with its role above those three, and &quot;Manage Channels&quot;.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" className={knopf} disabled={!!laeuft} onClick={() => void tu('emojis')}>
+          {laeuft === 'emojis' ? 'Uploading …' : `Upload brand emojis${stand?.emojis.length ? ` (${stand.emojis.length}/3)` : ''}`}
+        </button>
         <button type="button" className={knopf} disabled={!!laeuft} onClick={() => void tu('posten')}>
-          {laeuft === 'posten' ? 'Posting …' : stand?.gepostet ? 'Update #connect-account' : 'Post #connect-account'}
+          {laeuft === 'posten' ? 'Building …' : 'Rebuild connect category'}
         </button>
         <button type="button" className={knopf} disabled={!!laeuft} onClick={() => void tu('pruefen')}>{laeuft === 'pruefen' ? 'Checking …' : 'Check bot permissions'}</button>
         <button type="button" className={knopf} disabled={!!laeuft} onClick={() => void tu('sync')}>{laeuft === 'sync' ? 'Syncing … (up to 4 min)' : 'Sync roles'}</button>

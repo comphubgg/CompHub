@@ -108,9 +108,9 @@ export default function CupAdmin({ stand, neu }: { stand: Auskunft; neu: () => P
 
       {geschlossen && <LobbyTafel stand={stand} neu={neu} tu={tu} laeuft={laeuft} />}
       <div className="mt-6 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 text-sm">
-        <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-sky-300">Discord · #connect-account</h3>
-        <p className="mt-1 text-[11px] text-slate-500">Epic verification (role &quot;Verified&quot;), CompHub account, Twitch and stats now live in one general channel, #connect-account. Post, check permissions and sync roles in the general admin.</p>
-        <a href="/admin/accounts#discord-connect" className={`${knopf} mt-3 inline-block`}>Open Discord · #connect-account</a>
+        <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-sky-300">Discord · Connect account</h3>
+        <p className="mt-1 text-[11px] text-slate-500">Epic verification (role &quot;Verified&quot;), CompHub account, Twitch and stats now live in the general Discord category CONNECT ACCOUNT (#comphub-account, #epic-games, #twitch, #my-account, #stats). Build it, check permissions and sync roles in the general admin.</p>
+        <a href="/admin/accounts#discord-connect" className={`${knopf} mt-3 inline-block`}>Open Discord · Connect account</a>
       </div>
       <div className="mt-6">
         <SperrlisteTafel titel="Ban list · CompHub Cup" liste={a.lobby.sperrliste} senden={async (was, daten) => {

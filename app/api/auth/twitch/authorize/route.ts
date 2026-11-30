@@ -56,7 +56,7 @@ export async function GET(req: NextRequest) {
   // Twitch an das angemeldete Konto haengen (?zweck=verknuepfen&zurueck=/cup) - lib/dienstVerknuepfen.
   merkeVerknuepfen(req, response, 'twitch');
   /*
-   * "Link your Twitch" aus #connect-account (lib/discordVerbinden): ?discord=<unterschriebene Marke>. Nur eine gueltige Marke stellt den Rueckweg auf
+   * "Link your Twitch" aus Kategorie CONNECT ACCOUNT (lib/discordVerbinden): ?discord=<unterschriebene Marke>. Nur eine gueltige Marke stellt den Rueckweg auf
    * "discord" um (Twitch an die Discord-Id und das CompHub-Konto, kein Anmelden); sonst wird ein liegengebliebener Merker weggeraeumt.
    */
   const marke = req.nextUrl.searchParams.get('discord') ?? '';

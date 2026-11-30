@@ -1,5 +1,5 @@
 /*
- * "My stats" (#connect-account) und /stats ohne cup: (Betreiber, 30.11.2026) - das Fortnite-Profil eines Spielers als eine Einbettung.
+ * "My stats" (Kategorie CONNECT ACCOUNT) und /stats ohne cup: (Betreiber, 30.11.2026) - das Fortnite-Profil eines Spielers als eine Einbettung.
  *
  *   Fortnite (Epic, lib/fnSpieler - wie /api/fn-spieler): Level und Saison, Ranked-Raenge der laufenden Saison, Siege, Siegquote, K/D, Kills, Matches,
  *     Spielzeit. Private Statistik (Epic antwortet 204): nur die Raenge (die bleiben oeffentlich) und ein Satz, wo man das im Spiel umstellt.
@@ -243,7 +243,8 @@ export async function profilAntwort(discordId: string, eingabe: string): Promise
     const { verknuepftVon } = await import('@/lib/discordVerbinden');
     const v = await verknuepftVon(discordId).catch(() => null);
     if (!v?.epic) {
-      return { content: '📊 Verify your Epic account first - press **Verify with Epic Games** in #connect-account. Or look anyone up: `/stats player:<Epic name>`.' };
+      const wo = await (await import('@/lib/discordVerbinden')).verweis('epic').catch(() => '#epic-games');
+      return { content: `📊 Verify your Epic account first - press **Verify with Epic Games** in ${wo}. Or look anyone up: \`/stats player:<Epic name>\`.` };
     }
     epicId = v.epic.id; name = v.epic.name;
   } else {

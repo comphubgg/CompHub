@@ -181,15 +181,15 @@ cd /opt/comphub && docker compose exec -T lobby node scripts/lobby-dienst.mjs --
 
 Das Programm sagt an, wann du was klickst (Beitrittsanfrage annehmen, "Promote to Party Leader"). Am Ende: Screenshot der Tabelle schicken.
 
-## Konto verbinden in Discord (#connect-account)
+## Konto verbinden in Discord (Kategorie CONNECT ACCOUNT)
 
-Seit 30.11.2026 allgemein, nicht nur fuer den Cup (lib/discordVerbinden). Auf **/admin/accounts** unter **Discord · #connect-account**
-(von /cup verlinkt): **Post #connect-account**. Der Bot nimmt den Kanal mit der gemerkten Id, sonst #connect-account, sonst benennt er das
-alte #epic-verification um (und schiebt es neben #welcome) - der alte Aushang wird bearbeitet, nicht doppelt gepostet. Vier Aushaenge:
-**Connect CompHub account** (Rolle "CompHub Account"), **Verify with Epic Games** (Rolle "Verified"), **Link your Twitch** (Rolle "Streamer",
-abschaltbar) und **My account** / **My stats**. Fehlende Rollen legt der Bot an. **Sync roles** gibt jedem Konto mit verknuepftem Discord die
-Rolle "CompHub Account" (dazu Verified/Streamer); sonst bekommt man sie bei der naechsten Interaktion mit dem Bot. **Register commands**
-meldet /stats (mit `only_me`), /cup, /help, /link-account, /unlink-account und /comphub neu an.
+Seit 30.11.2026 allgemein, nicht nur fuer den Cup (lib/discordVerbinden). Auf **/admin/accounts** unter **Discord · Connect account** (von /cup
+verlinkt): erst **Upload brand emojis** (Twitch-Glitch und CompHub-Logo als Knopf-Symbole; Epic bleibt ✅, weil Epics Markenseiten keinen
+automatischen Abruf erlauben), dann **Rebuild connect category**. Der Bot legt die Kategorie "🔗 CONNECT ACCOUNT" unter der Welcome-Kategorie an,
+darin #comphub-account, #epic-games, #twitch, #my-account und - statt eines neuen #stats - das vorhandene #check-stats (nur verschoben). @everyone
+liest nur, der Bot schreibt. Ein zweiter Druck bearbeitet die Aushaenge; Kanaele duerfen umbenannt werden (Ids sind gemerkt). Den frueheren
+Einzelkanal (#connect-account) loescht er - nur genau den gemerkten. **Sync roles** gibt jedem Konto mit Discord die Rolle "CompHub Account"
+(dazu Verified/Streamer); **Register commands** meldet /stats (mit `only_me`) usw. neu an.
 
 Was du in Discord einstellen musst (Server-Einstellungen → Rollen):
 

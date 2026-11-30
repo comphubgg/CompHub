@@ -155,7 +155,7 @@ export async function trennen(discordId: string): Promise<{ ok: boolean; war: bo
   return { ok: true, war: true, displayName: e.displayName };
 }
 
-/* ------------------------------------------------------------------ Twitch (#connect-account, "Link your Twitch") */
+/* ------------------------------------------------------------------ Twitch (Kategorie CONNECT ACCOUNT, "Link your Twitch") */
 /*
  * Discord-Id -> Twitch-Konto, genauso verschluesselt wie Epic (t-<HMAC der Discord-Id>, w-<HMAC der Twitch-Id> fuer "je Twitch-Konto ein Discord-Konto").
  * Hat der Discord-Nutzer ein CompHub-Konto, haengt lib/discordVerbinden Twitch zusaetzlich dort an (Watch-Party am Cup-Tag, Creator-Seiten).
@@ -219,9 +219,9 @@ export function discordSeite(stand: 'ok' | 'aus' | 'marke' | 'verbraucht' | 'spe
   const text: Record<typeof stand, [string, string]> = {
     ok: ['Epic account linked', `${name ? `Verified as <b>${name.replace(/[<>&"]/g, '')}</b>. ` : ''}You can close this tab - back in Discord you have the Verified role and a DM from CompHub.`],
     aus: ['Linking is not available', 'Linking accounts is not switched on yet. Please try again later.'],
-    marke: ['Link expired', 'This link is only valid for 10 minutes. Press <b>Verify with Epic Games</b> in #connect-account (or run <code>/link-account</code>) again.'],
-    verbraucht: ['Link already used', 'This link was already used. Press <b>Verify with Epic Games</b> in #connect-account again if you want to link another account.'],
-    vergeben: ['Epic account already linked', 'This Epic account is already linked to another Discord account. One Epic account per Discord account - unlink it there first (<b>My account</b> in #connect-account, or <code>/unlink-account</code>) or ask a moderator on the CompHub Discord.'],
+    marke: ['Link expired', 'This link is only valid for 10 minutes. Press <b>Verify with Epic Games</b> in #epic-games on the CompHub Discord (or run <code>/link-account</code>) again.'],
+    verbraucht: ['Link already used', 'This link was already used. Press <b>Verify with Epic Games</b> in #epic-games on the CompHub Discord again if you want to link another account.'],
+    vergeben: ['Epic account already linked', 'This Epic account is already linked to another Discord account. One Epic account per Discord account - unlink it there first (<b>My account</b> in #my-account on the CompHub Discord, or <code>/unlink-account</code>) or ask a moderator on the CompHub Discord.'],
     speichern: ['Something went wrong', 'Your account could not be saved just now. Please run <code>/link-account</code> again in a minute.'],
   };
   const [titel, satz] = text[stand];

@@ -4393,9 +4393,9 @@ export async function cupEmbedNachricht(discordId: string, inhalt: { embeds: unk
   return letzterStatus === 401 ? 'token' : null;
 }
 
-/* ------------------------------------------------------ Fuer lib/discordVerbinden (#connect-account) */
+/* ------------------------------------------------------ Fuer lib/discordVerbinden (Kategorie CONNECT ACCOUNT) */
 /*
- * Die Verbinden-Zentrale (#connect-account: CompHub-Konto, Epic, Twitch, Stats) lebt in lib/discordVerbinden.ts und braucht dieselben
+ * Die Verbinden-Zentrale (Kategorie CONNECT ACCOUNT: CompHub-Konto, Epic, Twitch, Stats) lebt in lib/discordVerbinden.ts und braucht dieselben
  * REST-Wege wie alles hier - statt sie zu kopieren, gehen sie einzeln hinaus. Nur fuer Server-Code.
  */
 export const discordIntern = {

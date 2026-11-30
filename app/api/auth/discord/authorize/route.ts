@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
   // Discord an das angemeldete Konto haengen (?zweck=verknuepfen&zurueck=/cup) - lib/dienstVerknuepfen.
   merkeVerknuepfen(req, antwort, 'discord');
   /*
-   * "Connect CompHub account" aus #connect-account (app/api/discord/verbinden, lib/discordVerbinden): ?verbinden=<unterschriebene Marke>. Nur eine
+   * "Connect CompHub account" aus Kategorie CONNECT ACCOUNT (app/api/discord/verbinden, lib/discordVerbinden): ?verbinden=<unterschriebene Marke>. Nur eine
    * gueltige Marke stellt den Rueckweg auf "verbinden" um; sonst wird ein liegengebliebener Merker weggeraeumt.
    */
   const marke = req.nextUrl.searchParams.get('verbinden') ?? '';

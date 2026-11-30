@@ -168,7 +168,7 @@ export async function GET(req: NextRequest) {
     if (!nutzer?.id) return zurueck(req, '/sign-in?fehler=profil');
 
     /*
-     * "Link your Twitch" aus #connect-account (lib/discordVerbinden twitchAusDiscord): kein Anmelden - Twitch an die Discord-Id aus der Marke und an
+     * "Link your Twitch" aus Kategorie CONNECT ACCOUNT (lib/discordVerbinden twitchAusDiscord): kein Anmelden - Twitch an die Discord-Id aus der Marke und an
      * ihr CompHub-Konto, Rolle "Streamer", DM. Danach eine einfache Ergebnisseite.
      */
     if (req.cookies.get('twitch_oauth_art')?.value === 'discord') {
@@ -180,14 +180,14 @@ export async function GET(req: NextRequest) {
       const seite = r.stand === 'ok'
         ? ergebnisSeite(true, 'Twitch linked', `Twitch linked as <b>${name}</b>${r.konto ? ` on your CompHub account <b>${r.konto.replace(/[<>&"]/g, '')}</b>` : ''}. You can close this tab - back in Discord you have a DM from CompHub.`)
         : r.stand === 'vergeben'
-          ? ergebnisSeite(false, 'Twitch already linked', `The Twitch channel <b>${name}</b> is already linked to another Discord or CompHub account. Unlink it there first (<b>My account</b> in #connect-account).`)
+          ? ergebnisSeite(false, 'Twitch already linked', `The Twitch channel <b>${name}</b> is already linked to another Discord or CompHub account. Unlink it there first (<b>My account</b> in #my-account on the CompHub Discord).`)
           : r.stand === 'verbraucht'
-            ? ergebnisSeite(false, 'Link already used', 'Press <b>Link your Twitch</b> in #connect-account again for a new link.')
+            ? ergebnisSeite(false, 'Link already used', 'Press <b>Link your Twitch</b> in #twitch on the CompHub Discord again for a new link.')
             : r.stand === 'aus'
               ? ergebnisSeite(false, 'Linking is not available', 'Linking accounts is not switched on yet. Please try again later.')
               : r.stand === 'speichern'
                 ? ergebnisSeite(false, 'Something went wrong', 'Your link could not be saved just now. Please try again in a minute.')
-                : ergebnisSeite(false, 'Link expired', 'This link is only valid for 10 minutes. Press <b>Link your Twitch</b> in #connect-account again.');
+                : ergebnisSeite(false, 'Link expired', 'This link is only valid for 10 minutes. Press <b>Link your Twitch</b> in #twitch on the CompHub Discord again.');
       for (const n of ['twitch_oauth_art', 'twitch_discord', 'twitch_oauth_state']) seite.cookies.set(n, '', { ...sitzungsDomain(req), path: '/', maxAge: 0 });
       return seite;
     }

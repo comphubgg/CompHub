@@ -146,7 +146,7 @@ export async function GET(req: NextRequest) {
       const marke = req.cookies.get('epic_discord')?.value ?? '';
       const discordId = leseMarke(marke)?.discordId ?? null;
       const r = await verknuepfeAusEpic(marke, epicId, epicName);
-      // #connect-account: Rolle "Verified", DM "Verified as ...", auf Wunsch Spitzname = Epic-Name (lib/discordVerbinden nachEpicVerifizierung).
+      // Kategorie CONNECT ACCOUNT: Rolle "Verified", DM "Verified as ...", auf Wunsch Spitzname = Epic-Name (lib/discordVerbinden nachEpicVerifizierung).
       if (r.ok && discordId) {
         try {
           await (await import('@/lib/discordVerbinden')).nachEpicVerifizierung(discordId, epicName);

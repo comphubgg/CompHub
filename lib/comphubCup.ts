@@ -45,7 +45,7 @@ export interface CupStand {
   benachrichtigt: Record<string, { art: 'dm' | 'chat' | 'mail'; stellung: 'drin' | 'warteliste'; zeit: number }>;
   /** Die Aushaenge in den Discord-Kanaelen (Name -> Kanal und Nachricht), damit ein zweiter Druck bearbeitet statt doppelt postet. */
   discord?: Record<string, { kanal: string; nachricht: string }>;
-  /** Frueher #epic-verification: Spitzname = Epic-Name. Seit 30.11.2026 in lib/discordVerbinden (#connect-account) - hier nur noch fuer die Uebernahme gelesen. */
+  /** Frueher #epic-verification: Spitzname = Epic-Name. Seit 30.11.2026 in lib/discordVerbinden (Kategorie CONNECT ACCOUNT) - hier nur noch fuer die Uebernahme gelesen. */
   verifizierung?: { spitzname?: boolean };
   /** Cup-Tag: gehobene Haende (Konto -> wann, woher) - lib/cupLobby.mjs. */
   haende?: Record<string, { zeit: number; quelle: 'seite' | 'discord' }>;

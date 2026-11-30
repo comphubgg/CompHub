@@ -1,24 +1,22 @@
 /*
- * #connect-account - die Verbinden-Zentrale im CompHub-Discord (Betreiber, 30.11.2026: "allgemein, nicht nur fuer den Cup").
+ * Die Kategorie "🔗 CONNECT ACCOUNT" im CompHub-Discord (Betreiber, 30.11.2026: "allgemein, nicht nur fuer den Cup"; dann "eine Kategorie mit einem
+ * Kanal je Thema"). Je Kanal ein Aushang mit Knopf, @everyone liest nur (sehen, Verlauf lesen, nicht schreiben), der Bot schreibt:
+ *   #comphub-account  "Connect CompHub account" (konto:verbinden) -> persoenlicher Link /api/discord/verbinden/<Marke> -> Anmeldung auf der Seite (mit
+ *                     Discord, oder mit dem vorhandenen Konto) -> Discord-Id am CompHub-Konto (lib/konten dienste.discord), Rolle "CompHub Account", DM.
+ *   #epic-games       "Verify with Epic Games" (verify:start) -> lib/discordEpicKonto, app/api/auth/epic/callback -> Rolle "Verified", DM.
+ *   #twitch           "Link your Twitch" (twitch:start) -> /api/auth/twitch/authorize?discord=<Marke> -> Twitch an CompHub-Konto und Discord-Id,
+ *                     Rolle "Streamer" (abschaltbar), DM. Wofuer: Watch-Party am Cup-Tag, Creator-Seiten.
+ *   #my-account       "My account" (konto:ich) - was verknuepft ist, mit Knoepfen zum Neu-Verknuepfen.
+ *   #stats            "My stats" (konto:stats, lib/discordProfil) und wie /stats geht - gibt es #check-stats schon, wird DAS hineingeschoben (Name und
+ *                     Rechte bleiben), statt einen zweiten Stats-Kanal anzulegen.
+ * Kategorie-, Kanal- und Nachrichten-Ids sind gemerkt: Umbenennen in Discord bricht nichts, ein zweiter Lauf bearbeitet statt doppelt zu posten.
+ * Der fruehere Einzelkanal (#connect-account bzw. #epic-verification, Id gemerkt) wird beim Aufbau geloescht - nur genau diese gemerkte Id.
  *
- * Ein Kanal (Id gemerkt, also umbenennbar) mit vier Aushaengen, je einer mit seinem Knopf darunter:
- *   1. "Connect CompHub account" (konto:verbinden)  -> persoenlicher Link /api/discord/verbinden/<Marke> -> Anmeldung auf der Seite (mit Discord, oder
- *      mit dem vorhandenen Konto) -> Discord-Id am CompHub-Konto (lib/konten dienste.discord), Rolle "CompHub Account", DM.
- *   2. "Verify with Epic Games" (verify:start)       -> wie bisher (lib/discordEpicKonto, app/api/auth/epic/callback) -> Rolle "Verified", DM.
- *   3. "Link your Twitch" (twitch:start)             -> /api/auth/twitch/authorize?discord=<Marke> -> Twitch am CompHub-Konto und an der Discord-Id,
- *      Rolle "Streamer" (abschaltbar), DM "Twitch linked as ...". Wofuer: Watch-Party am Cup-Tag, Creator-Seiten.
- *   4. "My account" (konto:ich) und "My stats" (konto:stats, lib/discordProfil) - nur fuer den, der drueckt.
- * Die Marke ist dieselbe wie bei Epic (unterschrieben, 10 Minuten, einmal - lib/discordEpicKonto).
- *
- * Die Rollen: wer ein CompHub-Konto mit Discord hat, bekommt "CompHub Account" - auch wer Discord frueher auf der Seite verknuepft hat: "Sync roles"
- * (Admin) geht alle Konten durch, und bei jeder Interaktion mit dem Bot wird nachgezogen (rollenBeiInteraktion). Rollen werden nur gegeben, nie
- * automatisch genommen (ausser beim Trennen von Twitch).
- *
- * Discord-Rechte: "Manage Roles" und die Bot-Rolle UEBER den drei Rollen; "Manage Channels" fuer Anlegen/Umbenennen des Kanals; fuer den Spitznamen
- * "Manage Nicknames". pruefen() sagt dem Admin genau, was fehlt.
- *
- * Gemerkt (Kanal, Nachrichten, Schalter) in der Ablage unter discord-verbinden/stand.json. Der fruehere Aushang #epic-verification (Cup-Ablage,
- * discord['epic-verification']) wird beim ersten Posten uebernommen: Kanal umbenannt, Nachricht bearbeitet statt doppelt gepostet.
+ * Knopf-Symbole: die offiziellen Logos als Anwendungs-Emojis (emojisHochladen); fehlt eins, das Unicode-Zeichen.
+ * Rollen: "CompHub Account" bekommt jeder mit CompHub-Konto und Discord - "Sync roles" (Admin) fuer alle, sonst bei der naechsten Interaktion
+ * (rollenBeiInteraktion). Rollen werden nur gegeben, nie automatisch genommen (ausser beim Trennen von Twitch).
+ * Discord-Rechte: "Manage Roles" mit der Bot-Rolle UEBER den drei Rollen, "Manage Channels"; fuer den Spitznamen "Manage Nicknames".
+ * Gemerkt in der Ablage unter discord-verbinden/stand.json.
  */
 
 import { discordIntern, discordDa, CUP_TOKEN_FEHLT } from '@/lib/discord';
@@ -32,8 +30,8 @@ import { nachDienst, nachEpicId, verknuepfe, aendern, istVip, kontenMitDiscord, 
 const { ruf, status, alleKanaele, namensKern, gleich, idAus, anpinnen, direktnachricht, SERVER } = discordIntern;
 
 const SEITE = 'https://www.thecomphub.com';
-export const VERBINDEN_KANAL = 'connect-account';
-const ALTER_KANAL = 'epic-verification';
+export const KATEGORIE_NAME = '🔗 CONNECT ACCOUNT';
+const STATS_ALT = 'check-stats';
 export const KONTO_ROLLE = 'CompHub Account';
 export const VERIFIZIERT_ROLLE = 'Verified';
 export const STREAMER_ROLLE = 'Streamer';
@@ -47,14 +45,30 @@ const RECHT_KANAELE = BigInt(0x10);
 const RECHT_ROLLEN = BigInt(0x10000000);
 const RECHT_SPITZNAME = BigInt(0x8000000);
 const RECHT_SCHREIBEN = BigInt(0x800);
+const RECHT_SEHEN = BigInt(0x400);
+const RECHT_VERLAUF = BigInt(0x10000);
+const RECHT_EINBETTEN = BigInt(0x4000);
+const RECHT_NACHRICHTEN_VERWALTEN = BigInt(0x2000);
+const RECHT_REAKTION = BigInt(0x40);
+const RECHT_THREADS = BigInt(0x800000000) | BigInt(0x1000000000) | BigInt(0x4000000000);
 
 /* ------------------------------------------------------------------ Stand */
 
-type Teil = 'konto' | 'epic' | 'twitch' | 'ich';
-const TEILE: Teil[] = ['konto', 'epic', 'twitch', 'ich'];
+export type Teil = 'konto' | 'epic' | 'twitch' | 'ich' | 'stats';
+const TEILE: Teil[] = ['konto', 'epic', 'twitch', 'ich', 'stats'];
+/** Die Kanalnamen (nur beim Anlegen und als Rueckfall im Text - gefunden wird ueber die gemerkte Id). */
+export const KANAL_NAMEN: Record<Teil, string> = { konto: 'comphub-account', epic: 'epic-games', twitch: 'twitch', ich: 'my-account', stats: 'stats' };
+type Marke = 'twitch' | 'epic' | 'comphub';
 export interface VerbindenStand {
+  /** Frueher: der eine Kanal (#connect-account / #epic-verification) - wird beim Aufbau der Kategorie geloescht. */
   kanal?: string;
-  nachrichten?: Partial<Record<Teil, string>>;
+  /** Frueher: die Nachrichten im einen Kanal. */
+  nachrichten?: Partial<Record<string, string>>;
+  kategorie?: string;
+  kanaele?: Partial<Record<Teil, string>>;
+  posts?: Partial<Record<Teil, string>>;
+  /** Anwendungs-Emojis mit den offiziellen Logos (emojisHochladen). */
+  emojis?: Partial<Record<Marke, { id: string; name: string }>>;
   /** Spitzname = Epic-Name nach der Verifizierung. */
   spitzname?: boolean;
   /** Rolle "Streamer" nach "Link your Twitch" - ohne Eintrag an. */
@@ -85,6 +99,12 @@ export async function aendereStand(f: (s: VerbindenStand) => void): Promise<Verb
   return s;
 }
 const streamerAn = (s: VerbindenStand) => s.streamerRolle !== false;
+
+/** Der Verweis auf den Kanal eines Themas: <#id> (klickbar, ueberlebt Umbenennen) oder - noch nicht aufgebaut - #name. */
+export const verweisAus = (s: VerbindenStand, teil: Teil) => (s.kanaele?.[teil] ? `<#${s.kanaele[teil]}>` : `#${KANAL_NAMEN[teil]}`);
+export async function verweis(teil: Teil): Promise<string> { return verweisAus(await liesStand().catch(() => ({})), teil); }
+/** Das Knopf-Symbol: das hochgeladene Logo, sonst das Unicode-Zeichen. */
+const symbol = (s: VerbindenStand, marke: Marke, ersatz: string) => (s.emojis?.[marke] ? { id: s.emojis[marke]!.id, name: s.emojis[marke]!.name } : { name: ersatz });
 
 /* ------------------------------------------------------------------ Links */
 
@@ -201,9 +221,9 @@ export async function nachKontoVerbunden(discordId: string, konto: Konto): Promi
   const rolleOk = await rolleGeben(discordId, KONTO_ROLLE);
   const v = await verknuepftVon(discordId);
   const s = await liesStand();
+  const fehltWo = [!v.epic ? `**Verify with Epic Games** in ${verweisAus(s, 'epic')}` : null, !v.twitch ? `**Link your Twitch** in ${verweisAus(s, 'twitch')}` : null].filter(Boolean);
   if (v.epic) await rolleGeben(discordId, VERIFIZIERT_ROLLE);
   if (v.twitch && streamerAn(s)) await rolleGeben(discordId, STREAMER_ROLLE);
-  const fehlt = [!v.epic ? '**Verify with Epic Games**' : null, !v.twitch ? '**Link your Twitch**' : null].filter(Boolean);
   const dm = await direktnachricht(discordId, {
     embeds: [{
       title: '✅ Connected to CompHub',
@@ -211,8 +231,8 @@ export async function nachKontoVerbunden(discordId: string, konto: Konto): Promi
       description: [
         `Connected to CompHub account **${konto.name || 'your account'}**.${rolleOk ? ` You now have the **${KONTO_ROLLE}** role.` : ''}`,
         '',
-        fehlt.length ? `Next step${fehlt.length > 1 ? 's' : ''} in #${VERBINDEN_KANAL}: ${fehlt.join(' and ')}.` : 'Everything is linked - Epic and Twitch included.',
-        `See what is linked any time: **My account** in #${VERBINDEN_KANAL}.`,
+        fehltWo.length ? `Next: ${fehltWo.join(' and ')}.` : 'Everything is linked - Epic and Twitch included.',
+        `See what is linked any time: **My account** in ${verweisAus(s, 'ich')}.`,
       ].join('\n'),
       footer: FUSS,
     }],
@@ -236,7 +256,7 @@ export async function nachEpicVerifizierung(discordId: string, epicName: string)
       title: '✅ Verified',
       color: 0x22c55e,
       description: `You are verified as **${epicName || 'your Epic account'}**.${rolleOk ? ` You now have the **${VERIFIZIERT_ROLLE}** role.` : ''}\n\n`
-        + `You can raise your hand and play CompHub cups and customs, and \`/stats\` shows your own stats. Changed accounts? Use **My account** in #${VERBINDEN_KANAL}.`,
+        + `You can raise your hand and play CompHub cups and customs, and \`/stats\` shows your own stats. Changed accounts? Use **My account** in ${verweisAus(s, 'ich')}.`,
       footer: FUSS,
     }],
     allowed_mentions: { parse: [] },
@@ -284,8 +304,8 @@ export async function twitchAusDiscord(marke: string, t: { id: string; login: st
         '',
         konto
           ? `It is on your CompHub account **${konto.name}** - when you play a CompHub cup live, your stream shows up in the cup-day watch party, and on your creator page.`
-          : `Connect your CompHub account in #${VERBINDEN_KANAL} so your stream shows up in the cup-day watch party and on creator pages.`,
-        `Different channel? **My account** → link again. Unlink any time under **My account**.`,
+          : `Connect your CompHub account in ${verweisAus(s, 'konto')} so your stream shows up in the cup-day watch party and on creator pages.`,
+        `Different channel or unlink: **My account** in ${verweisAus(s, 'ich')}.`,
       ].join('\n'),
       footer: FUSS,
     }],
@@ -315,13 +335,18 @@ export async function twitchLoesen(discordId: string): Promise<string | null> {
 
 type Einbettung = Record<string, unknown>;
 export interface KnopfAntwort { embeds?: Einbettung[]; components?: unknown[]; content?: string }
-const linkKnopf = (label: string, url: string, emoji?: string) => ({ type: 2, style: 5, label, url, ...(emoji ? { emoji: { name: emoji } } : {}) });
+const linkKnopf = (label: string, url: string, emoji?: string | { id?: string; name: string }) => ({ type: 2, style: 5, label, url, ...(emoji ? { emoji: typeof emoji === 'string' ? { name: emoji } : emoji } : {}) });
+/** Das Knopf-Symbol einer Marke (Logo-Emoji oder Unicode) - auch fuer app/api/discord/interaktion. */
+export async function knopfSymbol(marke: Marke): Promise<{ id?: string; name: string }> {
+  return symbol(await liesStand().catch(() => ({})), marke, marke === 'twitch' ? '🟣' : marke === 'epic' ? '✅' : '🔗');
+}
 
 /** "Connect CompHub account" */
 export async function kontoStartAntwort(discordId: string): Promise<KnopfAntwort> {
   const marke = verlinkeMarke(discordId);
   if (!marke) return { content: 'Connecting is not switched on yet - please try again later.' };
-  const konto = await nachDienst('discord', discordId).catch(() => null);
+  const [konto, s] = await Promise.all([nachDienst('discord', discordId).catch(() => null), liesStand()]);
+  const logo = symbol(s, 'comphub', '🔗');
   if (konto && !konto.gesperrt) {
     // Schon verbunden (z. B. frueher auf der Seite): die Rolle gleich hinterher.
     void rolleGeben(discordId, KONTO_ROLLE).catch(() => false);
@@ -332,7 +357,7 @@ export async function kontoStartAntwort(discordId: string): Promise<KnopfAntwort
         description: `Your Discord is connected to the CompHub account **${konto.name}** - you have the **${KONTO_ROLLE}** role.\n\nWant a different CompHub account? Sign in with it using the button below - it replaces the connection.`,
         footer: FUSS,
       }],
-      components: [{ type: 1, components: [linkKnopf('Connect a different account', kontoLink(marke)), linkKnopf('Open my account', `${SEITE}/account`)] }],
+      components: [{ type: 1, components: [linkKnopf('Connect a different account', kontoLink(marke), logo), linkKnopf('Open my account', `${SEITE}/account`)] }],
     };
   }
   return {
@@ -348,7 +373,7 @@ export async function kontoStartAntwort(discordId: string): Promise<KnopfAntwort
       ].join('\n'),
       footer: FUSS,
     }],
-    components: [{ type: 1, components: [linkKnopf('Connect CompHub account', kontoLink(marke), '🔗')] }],
+    components: [{ type: 1, components: [linkKnopf('Connect CompHub account', kontoLink(marke), logo)] }],
   };
 }
 
@@ -364,13 +389,13 @@ export async function twitchStartAntwort(discordId: string): Promise<KnopfAntwor
       description: [
         v.twitch ? `You are linked as **${v.twitch.name || v.twitch.login}** - linking again replaces it.\n` : '',
         `Press the button, sign in on twitch.tv and allow CompHub.${streamerAn(s) ? ` Back here you get the **${STREAMER_ROLLE}** role and a DM.` : ' Back here you get a DM.'}`,
-        v.konto ? `Twitch goes onto your CompHub account **${v.konto.name}** too.` : `Tip: connect your CompHub account first, so your stream shows up on thecomphub.com.`,
+        v.konto ? `Twitch goes onto your CompHub account **${v.konto.name}** too.` : `Tip: connect your CompHub account in ${verweisAus(s, 'konto')} first, so your stream shows up on thecomphub.com.`,
         '',
         '🔒 CompHub only reads your channel name - never your password or stream key. The link is personal, works once and for 10 minutes.',
       ].filter((z, i) => i > 0 || z).join('\n'),
       footer: FUSS,
     }],
-    components: [{ type: 1, components: [linkKnopf(v.twitch ? 'Link a different channel' : 'Link your Twitch', twitchLink(marke))] }],
+    components: [{ type: 1, components: [linkKnopf(v.twitch ? 'Link a different channel' : 'Link your Twitch', twitchLink(marke), symbol(s, 'twitch', '🟣'))] }],
   };
 }
 
@@ -383,20 +408,20 @@ export async function meinKontoAntwort(discordId: string): Promise<KnopfAntwort>
     ? ` · ⭐ VIP ${k.vipBis === 0 ? '(no end date)' : `until <t:${Math.floor((k.vipBis ?? 0) / 1000)}:D>`}`
     : '';
   const felder = [
-    { name: 'CompHub account', value: k ? `✅ **${k.name}**${vip}` : '❌ Not connected - press **Connect CompHub account**.' },
+    { name: 'CompHub account', value: k ? `✅ **${k.name}**${vip}` : `❌ Not connected - press **Connect CompHub account** (${verweisAus(s, 'konto')}).` },
     {
       name: 'Epic Games',
-      value: v.epic ? `✅ **${v.epic.name || 'verified'}**${v.epic.quelle === 'konto' ? ' (from your CompHub account)' : ''}` : '❌ Not verified - press **Verify with Epic Games**.',
+      value: v.epic ? `✅ **${v.epic.name || 'verified'}**${v.epic.quelle === 'konto' ? ' (from your CompHub account)' : ''}` : `❌ Not verified - press **Verify with Epic Games** (${verweisAus(s, 'epic')}).`,
     },
     {
       name: 'Twitch',
-      value: v.twitch ? `✅ **${v.twitch.name || v.twitch.login}**${v.twitch.login ? ` · [twitch.tv/${v.twitch.login}](https://twitch.tv/${v.twitch.login})` : ''}` : '❌ Not linked - press **Link your Twitch** (optional, for streamers).',
+      value: v.twitch ? `✅ **${v.twitch.name || v.twitch.login}**${v.twitch.login ? ` · [twitch.tv/${v.twitch.login}](https://twitch.tv/${v.twitch.login})` : ''}` : `❌ Not linked - press **Link your Twitch** (${verweisAus(s, 'twitch')}, optional, for streamers).`,
     },
   ];
   const reihe1 = [
-    m1 ? linkKnopf(k ? 'Change CompHub account' : 'Connect CompHub account', kontoLink(m1), '🔗') : null,
-    m2 ? linkKnopf(v.epic ? 'Verify a different Epic account' : 'Verify with Epic Games', `${epicLink(m2)}${v.epic ? '&anderes=1' : ''}`) : null,
-    m3 ? linkKnopf(v.twitch ? 'Link a different Twitch' : 'Link your Twitch', twitchLink(m3)) : null,
+    m1 ? linkKnopf(k ? 'Change CompHub account' : 'Connect CompHub account', kontoLink(m1), symbol(s, 'comphub', '🔗')) : null,
+    m2 ? linkKnopf(v.epic ? 'Verify a different Epic account' : 'Verify with Epic Games', `${epicLink(m2)}${v.epic ? '&anderes=1' : ''}`, symbol(s, 'epic', '✅')) : null,
+    m3 ? linkKnopf(v.twitch ? 'Link a different Twitch' : 'Link your Twitch', twitchLink(m3), symbol(s, 'twitch', '🟣')) : null,
   ].filter(Boolean);
   const reihe2 = [
     { type: 2, style: 1, label: 'My stats', custom_id: 'konto:stats', emoji: { name: '📊' } },
@@ -417,13 +442,13 @@ export async function meinKontoAntwort(discordId: string): Promise<KnopfAntwort>
   };
 }
 
-/* ------------------------------------------------------------------ Der Kanal */
+/* ------------------------------------------------------------------ Die Kategorie */
 
 function aushang(teil: Teil, s: VerbindenStand): Record<string, unknown> {
   const t: Record<Teil, { embed: Einbettung; knoepfe: unknown[] }> = {
     konto: {
       embed: {
-        title: '🔗 Connect your CompHub account',
+        title: 'Connect your CompHub account',
         color: BLAU,
         description: [
           'One account for thecomphub.com and this server - stats, cups, VIP and creator pages in one place.',
@@ -436,14 +461,14 @@ function aushang(teil: Teil, s: VerbindenStand): Record<string, unknown> {
         ].join('\n'),
         footer: FUSS,
       },
-      knoepfe: [{ type: 2, style: 1, label: 'Connect CompHub account', custom_id: 'konto:verbinden', emoji: { name: '🔗' } }],
+      knoepfe: [{ type: 2, style: 1, label: 'Connect CompHub account', custom_id: 'konto:verbinden', emoji: symbol(s, 'comphub', '🔗') }],
     },
     epic: {
       embed: {
-        title: '🔐 Verify your Epic Games account',
+        title: 'Verify your Epic Games account',
         color: 0x3b82f6,
         description: [
-          'Needed for CompHub cups and customs - and so `/stats` knows which account is yours.',
+          `Needed for CompHub cups and customs - and so \`/stats\` knows which account is yours.`,
           '',
           '**1.** Press **Verify with Epic Games** - you get a personal link (only you see it).',
           '**2.** Sign in on the official Epic Games page and allow CompHub.',
@@ -453,11 +478,11 @@ function aushang(teil: Teil, s: VerbindenStand): Record<string, unknown> {
         ].join('\n'),
         footer: FUSS,
       },
-      knoepfe: [{ type: 2, style: 3, label: 'Verify with Epic Games', custom_id: 'verify:start', emoji: { name: '✅' } }],
+      knoepfe: [{ type: 2, style: 3, label: 'Verify with Epic Games', custom_id: 'verify:start', emoji: symbol(s, 'epic', '✅') }],
     },
     twitch: {
       embed: {
-        title: '🟣 Link your Twitch',
+        title: 'Link your Twitch',
         color: TWITCH_LILA,
         description: [
           'Streaming Fortnite? Link your Twitch channel to your CompHub account:',
@@ -469,90 +494,199 @@ function aushang(teil: Teil, s: VerbindenStand): Record<string, unknown> {
         ].filter((z) => z !== null).join('\n'),
         footer: FUSS,
       },
-      knoepfe: [{ type: 2, style: 1, label: 'Link your Twitch', custom_id: 'twitch:start', emoji: { name: '🟣' } }],
+      knoepfe: [{ type: 2, style: 1, label: 'Link your Twitch', custom_id: 'twitch:start', emoji: symbol(s, 'twitch', '🟣') }],
     },
     ich: {
       embed: {
-        title: '👤 Your account & stats',
+        title: 'My account',
         color: BLAU,
         description: [
-          '**My account** - what is linked (CompHub account, Epic, Twitch, VIP), with buttons to re-link or unlink.',
-          '**My stats** - your Fortnite stats: level, ranked, wins, K/D, matches, playtime - plus earnings and Power Ranking if you play competitive.',
+          'See what is linked to your Discord - CompHub account, Epic Games, Twitch and VIP status - with buttons to re-link or unlink.',
           '',
-          'Only you see the answers. Anywhere on the server: `/stats` for yourself, `/stats player:<name>` for anyone.',
+          `Not connected yet? Start in ${verweisAus(s, 'konto')}, then ${verweisAus(s, 'epic')} and ${verweisAus(s, 'twitch')}.`,
+          'Only you see the answer.',
         ].join('\n'),
         footer: FUSS,
       },
-      knoepfe: [
-        { type: 2, style: 2, label: 'My account', custom_id: 'konto:ich', emoji: { name: '👤' } },
-        { type: 2, style: 1, label: 'My stats', custom_id: 'konto:stats', emoji: { name: '📊' } },
-      ],
+      knoepfe: [{ type: 2, style: 2, label: 'My account', custom_id: 'konto:ich', emoji: { name: '👤' } }],
+    },
+    stats: {
+      embed: {
+        title: 'My stats',
+        color: BLAU,
+        description: [
+          '**My stats** shows your Fortnite stats - level, ranked, wins, win rate, K/D, matches, playtime - plus earnings, events and Power Ranking if you play competitive. Only you see it.',
+          '',
+          '**/stats** works in every channel:',
+          '• `/stats` - your own stats (verify your Epic account first)',
+          '• `/stats player:<Epic name>` - anyone; pick a suggestion while typing',
+          '• `/stats player:<name> cup:<cup>` - one tournament in detail',
+          '• add `only_me:True` so only you see the answer',
+          '',
+          `Your stats need a verified Epic account: ${verweisAus(s, 'epic')}.`,
+        ].join('\n'),
+        footer: FUSS,
+      },
+      knoepfe: [{ type: 2, style: 1, label: 'My stats', custom_id: 'konto:stats', emoji: { name: '📊' } }],
     },
   };
   return { embeds: [t[teil].embed], components: [{ type: 1, components: t[teil].knoepfe }], allowed_mentions: { parse: [] } };
 }
 
-/** Den Kanal finden (gemerkte Id, #connect-account, sonst #epic-verification umbenennen) oder anlegen - in der Kategorie von #welcome. */
-async function kanalBereit(s: VerbindenStand): Promise<{ ok: true; kanal: string; zeile: string } | { ok: false; text: string }> {
-  const kanaele = await alleKanaele();
-  if (!kanaele.length) return { ok: false, text: status() === 401 ? CUP_TOKEN_FEHLT : `Discord did not answer (${status() || 'no connection'}) - try again in a minute.` };
-  const welcome = kanaele.find((k) => k.type === 0 && gleich(k.name, 'welcome'));
-  const kategorie = welcome?.parent_id ?? null;
-  const gemerkt = s.kanal ? kanaele.find((k) => k.id === s.kanal && k.type === 0) : undefined;
-  if (gemerkt && !namensKern(gemerkt.name).endsWith(ALTER_KANAL)) return { ok: true, kanal: gemerkt.id, zeile: `#${gemerkt.name}: found.` };
-  const neu = kanaele.find((k) => k.type === 0 && (gleich(k.name, VERBINDEN_KANAL) || namensKern(k.name).endsWith(VERBINDEN_KANAL)));
-  if (neu) return { ok: true, kanal: neu.id, zeile: `#${neu.name}: found.` };
-  const alt = gemerkt ?? kanaele.find((k) => k.type === 0 && (gleich(k.name, ALTER_KANAL) || namensKern(k.name).endsWith(ALTER_KANAL)));
-  const thema = 'Connect your CompHub account, verify Epic Games, link Twitch - and check your stats.';
-  if (alt) {
-    // Umbenennen statt neu: die angehefteten Nachrichten und wer dem Kanal folgt bleiben.
-    const ok = idAus(await ruf(`/channels/${alt.id}`, 'PATCH', { name: VERBINDEN_KANAL, topic: thema, ...(kategorie ? { parent_id: kategorie } : {}) }));
-    return ok ? { ok: true, kanal: alt.id, zeile: `#${alt.name} renamed to #${VERBINDEN_KANAL}${kategorie ? ' and moved next to #welcome' : ''}.` }
-      : { ok: false, text: `Could not rename #${alt.name} (${status()}) - does the bot have "Manage Channels"?` };
-  }
-  const id = idAus(await ruf(`/guilds/${SERVER}/channels`, 'POST', {
-    name: VERBINDEN_KANAL, type: 0, topic: thema, ...(kategorie ? { parent_id: kategorie } : {}),
-    // Nur die Aushaenge: @everyone liest, schreibt aber nicht.
-    permission_overwrites: [{ id: SERVER, type: 0, allow: '0', deny: String(RECHT_SCHREIBEN) }],
-  }));
-  return id ? { ok: true, kanal: id, zeile: `#${VERBINDEN_KANAL}: created.` } : { ok: false, text: `Could not create #${VERBINDEN_KANAL} (${status()}) - does the bot have "Manage Channels"?` };
-}
+const THEMEN: Record<Teil, string> = {
+  konto: 'Connect your Discord to your CompHub account.',
+  epic: 'Verify your Epic Games account - needed for cups and customs.',
+  twitch: 'Link your Twitch - cup-day watch party and creator pages.',
+  ich: 'See what is linked to your account.',
+  stats: 'Your Fortnite stats - and how /stats works.',
+};
 
 /**
- * Admin "Post / update #connect-account": die vier Aushaenge in dieser Reihenfolge. Vorhandene werden bearbeitet; fehlt einer (geloescht), werden er
- * und alle danach neu gepostet - so bleibt die Reihenfolge. Rollen werden angelegt, wenn sie fehlen.
+ * Admin "Rebuild connect category": Kategorie (unter der von #welcome) und je Thema ein Kanal, je ein Aushang. Idempotent: gemerkte Ids werden
+ * wiederverwendet und Nachrichten bearbeitet. Den frueheren Einzelkanal (gemerkte Id s.kanal) loescht er - und nur den.
  */
-export async function verbindenPosten(): Promise<{ ok: boolean; text: string }> {
+export async function kategorieAufbauen(): Promise<{ ok: boolean; text: string }> {
   if (!discordDa()) return { ok: false, text: 'No Discord bot token on the server.' };
   const s = await liesStand();
-  const k = await kanalBereit(s);
-  if (!k.ok) return { ok: false, text: k.text };
-  const zeilen = [k.zeile];
-  const nachrichten: Partial<Record<Teil, string>> = { ...(s.nachrichten ?? {}) };
-  let neuAb = -1;
-  for (let i = 0; i < TEILE.length; i += 1) {
-    const teil = TEILE[i];
-    const id = nachrichten[teil];
-    if (neuAb < 0 && id && idAus(await ruf(`/channels/${k.kanal}/messages/${id}`, 'PATCH', aushang(teil, s)))) continue;
-    if (neuAb < 0) {
-      neuAb = i;
-      // Alles danach weg, damit die Reihenfolge stimmt.
-      for (const spaeter of TEILE.slice(i + 1)) {
-        const alt = nachrichten[spaeter];
-        if (alt) await ruf(`/channels/${k.kanal}/messages/${alt}`, 'DELETE');
-        delete nachrichten[spaeter];
-      }
-    }
-    const neu = idAus(await ruf(`/channels/${k.kanal}/messages`, 'POST', aushang(teil, s)));
-    if (!neu) { zeilen.push(`✗ Discord refused the "${teil}" post (${status()}).`); break; }
-    nachrichten[teil] = neu;
-    if (i === 0) await anpinnen(k.kanal, neu);
+  const alle = await alleKanaele();
+  if (!alle.length) return { ok: false, text: status() === 401 ? CUP_TOKEN_FEHLT : `Discord did not answer (${status() || 'no connection'}) - try again in a minute.` };
+  const ich = await ruf('/users/@me', 'GET') as { id?: string } | null;
+  const zeilen: string[] = [];
+  let ok = true;
+  const lesen = { id: SERVER, type: 0, allow: String(RECHT_SEHEN | RECHT_VERLAUF), deny: String(RECHT_SCHREIBEN | RECHT_REAKTION | RECHT_THREADS) };
+  const bot = ich?.id ? [{ id: ich.id, type: 1, allow: String(RECHT_SEHEN | RECHT_VERLAUF | RECHT_SCHREIBEN | RECHT_EINBETTEN | RECHT_NACHRICHTEN_VERWALTEN), deny: '0' }] : [];
+  const rechte = [lesen, ...bot];
+
+  // 1. Die Kategorie: gemerkt, sonst gleichnamig, sonst neu.
+  let gefunden: string | null = alle.find((k) => k.id === s.kategorie && k.type === 4)?.id
+    ?? alle.find((k) => k.type === 4 && namensKern(k.name).replace(/[^a-z0-9]+/g, ' ').trim() === 'connect account')?.id ?? null;
+  if (!gefunden) {
+    gefunden = idAus(await ruf(`/guilds/${SERVER}/channels`, 'POST', { name: KATEGORIE_NAME, type: 4, permission_overwrites: rechte }));
+    if (!gefunden) return { ok: false, text: `Could not create the category (${status()}) - does the bot have "Manage Channels"?` };
+    zeilen.push(`Category "${KATEGORIE_NAME}" created.`);
+  } else zeilen.push('Category found.');
+  const kategorie: string = gefunden;
+
+  // Gleich unter die Kategorie von #welcome (nur die Reihenfolge der Kategorien).
+  const welcome = alle.find((k) => k.type === 0 && gleich(k.name, 'welcome'));
+  const kats = alle.filter((k) => k.type === 4 && k.id !== kategorie).sort((x, y) => ((x as { position?: number }).position ?? 0) - ((y as { position?: number }).position ?? 0));
+  const nach = welcome?.parent_id ? kats.findIndex((k) => k.id === welcome.parent_id) : -1;
+  const reihe = [...kats.slice(0, nach + 1), { id: kategorie }, ...kats.slice(nach + 1)];
+  const jetztReihe = alle.filter((k) => k.type === 4).sort((x, y) => ((x as { position?: number }).position ?? 0) - ((y as { position?: number }).position ?? 0)).map((k) => k.id);
+  if (nach >= 0 && JSON.stringify(jetztReihe) !== JSON.stringify(reihe.map((k) => k.id))) {
+    await ruf(`/guilds/${SERVER}/channels`, 'PATCH', reihe.map((k, i) => ({ id: k.id, position: i })));
+    zeilen.push(status() === 204 || status() === 200 ? 'Category moved below the welcome category.' : `• Could not move the category (${status()}) - drag it in Discord.`);
   }
-  zeilen.push(neuAb < 0 ? 'All four posts updated.' : neuAb === 0 ? 'Posted all four posts.' : `Updated ${neuAb}, posted ${TEILE.length - neuAb} new.`);
+
+  // 2. Die Kanaele.
+  const kanaele: Partial<Record<Teil, string>> = {};
+  for (const teil of TEILE) {
+    const gemerkt = alle.find((k) => k.id === s.kanaele?.[teil] && k.type === 0);
+    const imOrdner = alle.find((k) => k.type === 0 && k.parent_id === kategorie && gleich(k.name, KANAL_NAMEN[teil]));
+    const alterStats = teil === 'stats' ? alle.find((k) => k.type === 0 && gleich(k.name, STATS_ALT)) : undefined;
+    const da = gemerkt ?? imOrdner ?? alterStats;
+    if (da) {
+      kanaele[teil] = da.id;
+      // Nur in die Kategorie schieben - Name und Rechte eines vorhandenen Kanals (z. B. #check-stats) bleiben.
+      if (da.parent_id !== kategorie) {
+        await ruf(`/channels/${da.id}`, 'PATCH', { parent_id: kategorie });
+        zeilen.push(status() === 200 ? `#${da.name} moved into the category.` : `• Could not move #${da.name} (${status()}).`);
+      }
+      continue;
+    }
+    const id = idAus(await ruf(`/guilds/${SERVER}/channels`, 'POST', { name: KANAL_NAMEN[teil], type: 0, parent_id: kategorie, topic: THEMEN[teil], permission_overwrites: rechte }));
+    if (!id) { ok = false; zeilen.push(`✗ Could not create #${KANAL_NAMEN[teil]} (${status()}).`); continue; }
+    kanaele[teil] = id;
+    zeilen.push(`#${KANAL_NAMEN[teil]} created.`);
+  }
+  // Reihenfolge in der Kategorie.
+  const ids = TEILE.map((t) => kanaele[t]).filter((x): x is string => Boolean(x));
+  if (ids.length > 1) await ruf(`/guilds/${SERVER}/channels`, 'PATCH', ids.map((id, i) => ({ id, position: i, parent_id: kategorie })));
+
+  // 3. Die Aushaenge - mit dem Stand, der die neuen Kanal-Ids kennt (die Texte verweisen aufeinander).
+  const neuS: VerbindenStand = { ...s, kategorie, kanaele };
+  const posts: Partial<Record<Teil, string>> = { ...(s.posts ?? {}) };
+  let bearbeitet = 0; let neu = 0;
+  for (const teil of TEILE) {
+    const kanal = kanaele[teil];
+    if (!kanal) continue;
+    // Eine gemerkte Nachricht gilt nur im selben Kanal.
+    const alt = s.kanaele?.[teil] === kanal ? posts[teil] : undefined;
+    if (alt && idAus(await ruf(`/channels/${kanal}/messages/${alt}`, 'PATCH', aushang(teil, neuS)))) { bearbeitet += 1; continue; }
+    const id = idAus(await ruf(`/channels/${kanal}/messages`, 'POST', aushang(teil, neuS)));
+    if (!id) { ok = false; zeilen.push(`✗ Discord refused the post in #${KANAL_NAMEN[teil]} (${status()}).`); delete posts[teil]; continue; }
+    posts[teil] = id; neu += 1;
+    await anpinnen(kanal, id);
+  }
+  zeilen.push(`${bearbeitet} posts updated, ${neu} posted.`);
+
+  // 4. Der fruehere Einzelkanal: nur die gemerkte Id, nie einer der neuen Kanaele.
+  const neueIds = new Set([kategorie, ...ids]);
+  let altWeg = false;
+  if (s.kanal && !neueIds.has(s.kanal)) {
+    const alterKanal = alle.find((k) => k.id === s.kanal);
+    if (!alterKanal) altWeg = true;
+    else {
+      await ruf(`/channels/${s.kanal}`, 'DELETE');
+      altWeg = status() === 200 || status() === 204 || status() === 404;
+      zeilen.push(altWeg ? `Old channel #${alterKanal.name} deleted.` : `• Could not delete the old #${alterKanal.name} (${status()}) - delete it by hand.`);
+    }
+  }
+
   for (const r of [KONTO_ROLLE, VERIFIZIERT_ROLLE, ...(streamerAn(s) ? [STREAMER_ROLLE] : [])]) await rolle(r, true);
-  await aendereStand((x) => { x.kanal = k.kanal; x.nachrichten = nachrichten; });
+  await aendereStand((x) => {
+    x.kategorie = kategorie; x.kanaele = kanaele; x.posts = posts;
+    if (altWeg) { delete x.kanal; delete x.nachrichten; }
+  });
   const p = await verbindenPruefen();
-  return { ok: zeilen.every((z) => !z.startsWith('✗')) && p.ok, text: [...zeilen, '', ...p.zeilen].join('\n') };
+  return { ok: ok && p.ok, text: [...zeilen, '', ...p.zeilen].join('\n') };
+}
+
+/* ------------------------------------------------------------------ Logos als Anwendungs-Emojis */
+
+/*
+ * Die offiziellen Dateien, unveraendert (nur wenn groesser als Discords 256 KB auf 128 x 128 verkleinert):
+ *   twitch:  das Glitch-Logo (Twitch Purple) aus Twitchs Markenpaket brand.twitch.com/uploads/Twitch-Brand.zip, Datei unveraendert unter
+ *            public/marken/twitch-glitch-purple.png (sha256 0a7bc78f...; das Paket d892d03a..., geholt am 30.11.2026 ueber GitHub Actions)
+ *   comphub: public/logos/CompHub-Logo.png
+ *   epic:    Epics eigene Seiten (Presse/Marke) sperren automatische Abrufe (403, auch von GitHub aus, 30.11.2026) - ohne offizielle Datei bleibt
+ *            das Unicode-Zeichen. Liegt einmal eine offizielle Datei unter public/marken/epic-games.png, wird sie genommen.
+ */
+const LOGO_DATEIEN: Record<Marke, string> = {
+  twitch: 'public/marken/twitch-glitch-purple.png',
+  epic: 'public/marken/epic-games.png',
+  comphub: 'public/logos/CompHub-Logo.png',
+};
+const EMOJI_NAMEN: Record<Marke, string> = { twitch: 'twitch', epic: 'epicgames', comphub: 'comphub' };
+
+export async function emojisHochladen(): Promise<{ ok: boolean; text: string }> {
+  if (!discordDa()) return { ok: false, text: 'No Discord bot token on the server.' };
+  const app = await ruf('/applications/@me', 'GET') as { id?: string } | null;
+  if (!app?.id) return { ok: false, text: status() === 401 ? CUP_TOKEN_FEHLT : `Discord did not answer (${status()}).` };
+  const vorhanden = await ruf(`/applications/${app.id}/emojis`, 'GET') as { items?: Array<{ id: string; name: string }> } | null;
+  const liste = vorhanden?.items ?? [];
+  const [fs, path] = await Promise.all([import('fs/promises'), import('path')]);
+  const zeilen: string[] = [];
+  const emojis: Partial<Record<Marke, { id: string; name: string }>> = {};
+  for (const marke of ['comphub', 'epic', 'twitch'] as Marke[]) {
+    const name = EMOJI_NAMEN[marke];
+    const da = liste.find((e) => e.name === name);
+    if (da) { emojis[marke] = { id: da.id, name }; zeilen.push(`✓ :${name}: already uploaded`); continue; }
+    const roh = await fs.readFile(path.join(process.cwd(), LOGO_DATEIEN[marke])).catch(() => null);
+    if (!roh) { zeilen.push(`• ${marke}: no official logo file on the server - the button keeps its emoji.`); continue; }
+    // Die Datei selbst, wenn sie unter Discords Grenze (256 KB) liegt - sonst auf 128 x 128 verkleinert (das Logo bleibt, wie es ist).
+    let png: Buffer = roh;
+    if (roh.length > 250_000) {
+      try {
+        const { default: sharp } = await import('sharp');
+        png = await sharp(roh).resize(128, 128, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+      } catch (e) { zeilen.push(`✗ ${marke}: could not shrink the logo (${(e as Error).message}).`); continue; }
+    }
+    const neu = await ruf(`/applications/${app.id}/emojis`, 'POST', { name, image: `data:image/png;base64,${png.toString('base64')}` }) as { id?: string } | null;
+    if (neu?.id) { emojis[marke] = { id: neu.id, name }; zeilen.push(`✓ :${name}: uploaded`); } else zeilen.push(`✗ ${marke}: Discord refused the upload (${status()}) - the button keeps its emoji.`);
+  }
+  await aendereStand((x) => { x.emojis = emojis; });
+  return { ok: !zeilen.some((z) => z.startsWith('✗')), text: [...zeilen, '', 'Press "Rebuild connect category" so the buttons use them.'].join('\n') };
 }
 
 /** Was der Bot darf - mit genau dem, was in Discord fehlt. */
@@ -571,7 +705,7 @@ export async function verbindenPruefen(): Promise<{ ok: boolean; zeilen: string[
   const zeilen: string[] = [];
   let ok = true;
   if (!hat(RECHT_ROLLEN)) { ok = false; zeilen.push('✗ The bot lacks "Manage Roles" - Server Settings → Roles → (bot role) → enable Manage Roles.'); } else zeilen.push('✓ Manage Roles');
-  if (!hat(RECHT_KANAELE)) zeilen.push('• No "Manage Channels" - only needed to create or rename #connect-account.'); else zeilen.push('✓ Manage Channels');
+  if (!hat(RECHT_KANAELE)) { ok = false; zeilen.push('✗ The bot lacks "Manage Channels" - needed to build the connect category.'); } else zeilen.push('✓ Manage Channels');
   if (!hat(RECHT_SPITZNAME)) zeilen.push(`• No "Manage Nicknames" - only needed if nicknames should become the Epic name${s.spitzname ? ' (switched on!)' : ''}.`); else zeilen.push('✓ Manage Nicknames');
   for (const name of [KONTO_ROLLE, VERIFIZIERT_ROLLE, STREAMER_ROLLE]) {
     if (name === STREAMER_ROLLE && !streamerAn(s)) { zeilen.push(`• "${STREAMER_ROLLE}" role is switched off.`); continue; }
@@ -636,7 +770,10 @@ export async function rollenAbgleichen(): Promise<{ ok: boolean; text: string }>
 }
 
 /** Fuer die Admin-Tafel. */
-export async function verbindenAuskunft(): Promise<{ gepostet: boolean; kanal: string | null; spitzname: boolean; streamerRolle: boolean; abgleich: VerbindenStand['abgleich'] | null }> {
+export async function verbindenAuskunft(): Promise<{ gepostet: boolean; kategorie: string | null; altKanal: boolean; emojis: string[]; spitzname: boolean; streamerRolle: boolean; abgleich: VerbindenStand['abgleich'] | null }> {
   const s = await liesStand();
-  return { gepostet: Boolean(s.nachrichten?.konto), kanal: s.kanal ?? null, spitzname: Boolean(s.spitzname), streamerRolle: streamerAn(s), abgleich: s.abgleich ?? null };
+  return {
+    gepostet: Boolean(s.posts?.konto), kategorie: s.kategorie ?? null, altKanal: Boolean(s.kanal), emojis: Object.keys(s.emojis ?? {}),
+    spitzname: Boolean(s.spitzname), streamerRolle: streamerAn(s), abgleich: s.abgleich ?? null,
+  };
 }

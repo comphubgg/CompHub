@@ -3,7 +3,7 @@ import { ergebnisSeite, leseMarke, markeEinloesen } from '@/lib/discordEpicKonto
 import { kontoAus, nachDienst, nachId, verknuepfe } from '@/lib/konten';
 
 /*
- * "Connect CompHub account" aus #connect-account (lib/discordVerbinden): der persoenliche Link /api/discord/verbinden/<Inhalt>/<Unterschrift>.
+ * "Connect CompHub account" aus Kategorie CONNECT ACCOUNT (lib/discordVerbinden): der persoenliche Link /api/discord/verbinden/<Inhalt>/<Unterschrift>.
  * Die Marke steht im Pfad (statt ?m=), weil die Anmeldeseite als Ruecksprung (?weiter=) nur einen Pfad annimmt.
  *
  *   Angemeldet auf der Seite  -> Discord (aus der Marke) an dieses Konto, Rolle "CompHub Account", DM. Fertig.
@@ -21,7 +21,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ inha
   const { inhalt, sig } = await params;
   const marke = `${inhalt}.${sig}`;
   const m = leseMarke(marke);
-  if (!m) return ergebnisSeite(false, 'Link expired', 'This link is only valid for 10 minutes and works once. Press <b>Connect CompHub account</b> in #connect-account again.');
+  if (!m) return ergebnisSeite(false, 'Link expired', 'This link is only valid for 10 minutes and works once. Press <b>Connect CompHub account</b> in #comphub-account on the CompHub Discord again.');
 
   const kontoId = kontoAus(req.cookies.get('streamer_dashboard_konto')?.value);
   const konto = kontoId ? await nachId(kontoId) : null;
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ inha
   const e = await markeEinloesen(marke);
   if ('grund' in e) {
     return ergebnisSeite(false, e.grund === 'verbraucht' ? 'Link already used' : 'Link expired',
-      'Press <b>Connect CompHub account</b> in #connect-account again for a new link.');
+      'Press <b>Connect CompHub account</b> in #comphub-account on the CompHub Discord again for a new link.');
   }
   if (konto.dienste?.discord !== m.discordId) await verknuepfe(konto.id, 'discord', m.discordId);
   try {

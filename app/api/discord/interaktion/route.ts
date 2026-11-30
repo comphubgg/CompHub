@@ -646,7 +646,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ type: 5, data: { flags: 64 } });
   }
 
-  /* ------------------------------------------------------- #connect-account (lib/discordVerbinden): CompHub-Konto, Epic, Twitch, My account, My stats */
+  /* ------------------------------------------------------- Kategorie CONNECT ACCOUNT (lib/discordVerbinden): CompHub-Konto, Epic, Twitch, My account, My stats */
   if (['konto:verbinden', 'verify:start', 'verify:ich', 'twitch:start', 'twitch:weg', 'konto:ich', 'konto:stats'].includes(id)) {
     if (!nutzer?.id) return nurFuerIhn('I could not tell who pressed that.');
     const wer = nutzer.id;
@@ -657,7 +657,8 @@ export async function POST(request: NextRequest) {
     if (id === 'konto:ich' || id === 'verify:ich') return nurIhm(await V.meinKontoAntwort(wer));
     if (id === 'twitch:weg') {
       const weg = await V.twitchLoesen(wer).catch(() => null);
-      return nurFuerIhn(weg ? `Twitch **${weg}** unlinked - from Discord and your CompHub account. Link it again any time with **Link your Twitch**.` : 'You have no Twitch linked.');
+      const wo = await V.verweis('twitch');
+      return nurFuerIhn(weg ? `Twitch **${weg}** unlinked - from Discord and your CompHub account. Link it again any time in ${wo}.` : 'You have no Twitch linked.');
     }
     if (id === 'konto:stats') {
       const { wartenNoch, profilAntwort } = await import('@/lib/discordProfil');
@@ -681,7 +682,7 @@ export async function POST(request: NextRequest) {
           '🔒 CompHub never sees your password - only your Epic id and display name. The link is personal, works once and for 10 minutes.',
         ].filter((z, i) => i > 0 || z).join('\n'),
       }],
-      components: [{ type: 1, components: [{ type: 2, style: 5, label: da ? 'Verify a different account' : 'Verify with Epic Games', url: `${V.epicLink(marke)}${da ? '&anderes=1' : ''}` }] }],
+      components: [{ type: 1, components: [{ type: 2, style: 5, label: da ? 'Verify a different account' : 'Verify with Epic Games', url: `${V.epicLink(marke)}${da ? '&anderes=1' : ''}`, emoji: await V.knopfSymbol('epic') }] }],
     });
   }
 
@@ -697,14 +698,16 @@ export async function POST(request: NextRequest) {
       let konto = await nachDienst('discord', discordId);
       if (!konto) { const v = await verknuepfungVon(discordId); if (v?.epicId) konto = await nachEpicId(v.epicId); }
       // Ohne CompHub-Konto mit bestaetigtem Epic-Konto: die rote "Verify first"-Nachricht (lib/lobbyNachrichten.mjs) per DM, Knopf mit seinem
-      // persoenlichen Link (wie #connect-account); die Antwort hier sagt dasselbe.
+      // persoenlichen Link (wie #epic-games); die Antwort hier sagt dasselbe - mit Verweis auf die Kanaele (<#id>).
       if (!konto || !konto.epicVerifiziert || !konto.epicId) {
         const [{ nichtVerifiziertNachricht }, { cupEmbedNachricht }, { verlinkeMarke }] = await Promise.all([import('@/lib/lobbyNachrichten.mjs'), import('@/lib/discord'), import('@/lib/discordEpicKonto')]);
         const marke = verlinkeMarke(discordId);
         await cupEmbedNachricht(discordId, nichtVerifiziertNachricht(marke ? { link: `https://www.thecomphub.com/api/auth/epic/authorize?discord=${encodeURIComponent(marke)}` } : {})).catch(() => null);
+        const { verweis } = await import('@/lib/discordVerbinden');
+        const [epicKanal, kontoKanal] = await Promise.all([verweis('epic'), verweis('konto')]);
         return konto
-          ? '✋ Your Epic account is not verified yet - press **Verify with Epic Games** in #connect-account (or verify on https://www.thecomphub.com/cup), then press again.'
-          : '✋ You are not verified - press **Connect CompHub account** and **Verify with Epic Games** in #connect-account, register on https://www.thecomphub.com/cup, then press again.';
+          ? `✋ Your Epic account is not verified yet - press **Verify with Epic Games** in ${epicKanal} (or verify on https://www.thecomphub.com/cup), then press again.`
+          : `✋ You are not verified - press **Connect CompHub account** in ${kontoKanal} and **Verify with Epic Games** in ${epicKanal}, register on https://www.thecomphub.com/cup, then press again.`;
       }
       const r = await cupHand(konto.id, { quelle: 'discord' });
       return handAntwort(r, Boolean((await lobbyStatus())?.aktiv));

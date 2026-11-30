@@ -143,7 +143,7 @@ export async function GET(req: NextRequest) {
     if (!nutzer.id) return zurueck(req, '/sign-in?fehler=profil');
 
     /*
-     * "Connect CompHub account" aus #connect-account (app/api/discord/verbinden): dieselbe Anmeldung wie sonst (Konto mit diesem Discord, sonst
+     * "Connect CompHub account" aus Kategorie CONNECT ACCOUNT (app/api/discord/verbinden): dieselbe Anmeldung wie sonst (Konto mit diesem Discord, sonst
      * dieselbe Adresse, sonst neu) - aber nur, wenn das angemeldete Discord-Konto das aus der Marke ist. Danach Rolle "CompHub Account" und DM
      * (lib/discordVerbinden nachKontoVerbunden), angemeldet ist er auf der Seite auch.
      */
@@ -155,7 +155,7 @@ export async function GET(req: NextRequest) {
         for (const n of ['discord_oauth_art', 'discord_verbinden', 'discord_oauth_state']) r.cookies.set(n, '', { ...sitzungsDomain(req), path: '/', maxAge: 0 });
         return r;
       };
-      if (!m) return aufraeumen(ergebnisSeite(false, 'Link expired', 'This link is only valid for 10 minutes and works once. Press <b>Connect CompHub account</b> in #connect-account again.'));
+      if (!m) return aufraeumen(ergebnisSeite(false, 'Link expired', 'This link is only valid for 10 minutes and works once. Press <b>Connect CompHub account</b> in #comphub-account on the CompHub Discord again.'));
       if (m.discordId !== nutzer.id) {
         return aufraeumen(ergebnisSeite(false, 'Different Discord account',
           'You signed in with a different Discord account than the one that pressed the button. Sign in with the same Discord account, or log out of Discord in this browser first.'));
@@ -180,7 +180,7 @@ export async function GET(req: NextRequest) {
       }
       if (konto.gesperrt) return aufraeumen(ergebnisSeite(false, 'Account locked', 'This CompHub account is locked.'));
       const e = await markeEinloesen(marke);
-      if ('grund' in e) return aufraeumen(ergebnisSeite(false, 'Link already used', 'Press <b>Connect CompHub account</b> in #connect-account again for a new link.'));
+      if ('grund' in e) return aufraeumen(ergebnisSeite(false, 'Link already used', 'Press <b>Connect CompHub account</b> in #comphub-account on the CompHub Discord again for a new link.'));
       await merkeAnmeldung(konto.id);
       await ergaenzeAusDienst(konto.id, {
         netz: 'discord',
