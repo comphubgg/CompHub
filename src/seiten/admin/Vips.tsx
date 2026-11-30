@@ -86,7 +86,7 @@ export default function Vips({ klassisch }: { klassisch: () => void }) {
   return (
     <>
       {kopf}
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <Flaeche fest className="overflow-hidden">
           <div className="flex flex-wrap items-baseline gap-x-3 border-b border-white/[0.06] px-5 py-3.5">
             <h2 className="titel text-3xl">On the homepage</h2>
