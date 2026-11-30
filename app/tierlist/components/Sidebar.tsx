@@ -49,6 +49,8 @@ interface SidebarProps {
   onLand?: (name: string, land: string) => void;
   /** Was dastehen soll, wenn die Liste selbst leer ist - siehe PlayerPool. */
   leerHinweis?: string;
+  /** Laedt die Liste noch? Siehe PlayerPool. */
+  laedt?: boolean;
 
   // UI state
   createDisabled?: boolean;
@@ -79,6 +81,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   anzeigeVon,
   onLand,
   leerHinweis,
+  laedt = false,
   createDisabled = false,
 }) => {
   return (
@@ -113,6 +116,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             anzeigeVon={anzeigeVon}
             onLand={onLand}
             leerHinweis={leerHinweis}
+            laedt={laedt}
             disabled={createDisabled}
           />
         </div>

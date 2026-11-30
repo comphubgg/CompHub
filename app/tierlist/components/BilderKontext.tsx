@@ -78,6 +78,34 @@ const GEFUNDEN = new Map<string, string | null>();
  */
 const HOERER = new Set<() => void>();
 
+/** Aus der Foto-Adresse von /api/spielerbild die kleine Fassung fuer die Kachel. */
+function kleinVon(img: string | null): string | null {
+  let datei = '';
+  // Ohne das Kennzeichen "?v=": mit ihm passte der Name nicht mehr auf die kleine Fassung, und aus dem Fragezeichen wurde eine Adresse, die es nicht gibt (6.11.2026: leere Kacheln).
+  const pfad = (img ?? '').split('?')[0].replace(/^\/spielerbilder\//, '');
+  if (pfad) { try { datei = decodeURIComponent(pfad); } catch { datei = pfad; } }
+  // Die winzige Fassung (128 px) statt der 480er: die Tierlist-Kachel ist nur rund 48-96 px breit, und Hunderte 480er liessen die Liste rund eine Minute laden (23.11.2026).
+  return datei ? spielerbildMini(datei) : null;
+}
+
+/*
+ * Fotos, die schon bekannt sind, ohne eigene Nachfrage eintragen (30.11.2026).
+ *
+ * Die Namensauskunft der Tierlist (/api/tierlist-namen, lib/tierlistNamen) sagt je Name bereits, welches Foto die Kachel zeigt - mit derselben
+ * Suche wie /api/spielerbild. Steht es hier, fragt die Kachel im Foto-Modus nicht noch einmal nach.
+ */
+export function fotosEintragen(namen: Record<string, string | null>) {
+  let neu = false;
+  for (const [n, img] of Object.entries(namen)) {
+    const s = n.trim();
+    const klein = kleinVon(img);
+    if (!s || GEFUNDEN.get(s) === klein) continue;
+    GEFUNDEN.set(s, klein);
+    neu = true;
+  }
+  if (neu) for (const fn of HOERER) fn();
+}
+
 export function BilderAnbieter({ children }: { children: React.ReactNode }) {
   const [bilder, setBilderRoh] = useState(false);
   const warteschlange = useRef(new Set<string>());
@@ -98,15 +126,7 @@ export function BilderAnbieter({ children }: { children: React.ReactNode }) {
       try {
         const r = await fetch('/api/spielerbild', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ namen: teil }) });
         const j = await r.json() as { bilder?: Record<string, string | null> };
-        for (const n of teil) {
-          const img = j.bilder?.[n] ?? null;
-          let datei = '';
-          // Ohne das Kennzeichen "?v=": mit ihm passte der Name nicht mehr auf die kleine Fassung, und aus dem Fragezeichen wurde eine Adresse, die es nicht gibt (6.11.2026: leere Kacheln).
-          const pfad = (img ?? '').split('?')[0].replace(/^\/spielerbilder\//, '');
-          if (pfad) { try { datei = decodeURIComponent(pfad); } catch { datei = pfad; } }
-          // Die winzige Fassung (128 px) statt der 480er: die Tierlist-Kachel ist nur rund 48-96 px breit, und Hunderte 480er liessen die Liste rund eine Minute laden (23.11.2026).
-          GEFUNDEN.set(n, datei ? spielerbildMini(datei) : null);
-        }
+        for (const n of teil) GEFUNDEN.set(n, kleinVon(j.bilder?.[n] ?? null));
       } catch { /* die Namen bleiben ohne Eintrag und werden beim naechsten Zeichnen noch einmal angemeldet */ }
       // Nach jedem Schub die wartenden Kacheln wecken - nicht erst am Ende,
       // damit die ersten Fotos sofort erscheinen, nicht erst nach allen.

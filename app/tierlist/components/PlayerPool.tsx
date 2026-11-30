@@ -33,6 +33,8 @@ interface PlayerPoolProps {
    * schlicht falsch und sah aus wie ein Fehler.
    */
   leerHinweis?: string;
+  /** Pool und eigene Liste laden noch - dann Platzhalter statt des Leer-Hinweises. */
+  laedt?: boolean;
   disabled?: boolean;
 }
 
@@ -52,6 +54,7 @@ export const PlayerPool: React.FC<PlayerPoolProps> = ({
   anzeigeVon,
   onLand,
   leerHinweis,
+  laedt = false,
   disabled = false,
 }) => {
   /*
@@ -69,7 +72,9 @@ export const PlayerPool: React.FC<PlayerPoolProps> = ({
 
   return (
     <>
-      {filteredEntries.length === 0 ? (
+      {filteredEntries.length === 0 && laedt && !searchQuery ? (
+        <PoolPlatzhalter />
+      ) : filteredEntries.length === 0 ? (
         <div className="pool-empty">
           {searchQuery
             ? <T>Kein Spieler gefunden</T>
@@ -99,3 +104,12 @@ export const PlayerPool: React.FC<PlayerPoolProps> = ({
     </>
   );
 };
+
+/** Platzhalter-Kacheln, solange Pool und eigene Liste noch laden (30.11.2026) - statt eines falschen "leer". */
+export function PoolPlatzhalter() {
+  return (
+    <div className="tl-geruest-pool" aria-hidden>
+      {Array.from({ length: 12 }, (_, i) => <div key={i} className="tl-geruest-kachel" />)}
+    </div>
+  );
+}

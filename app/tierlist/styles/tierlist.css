@@ -1259,3 +1259,15 @@ button,input,select,textarea{transition:var(--transition)}
 /* Der Pool als Ablegeziel: eine eingestufte Kachel laesst sich hierher
    zurueckziehen - beim Darueberziehen hervorgehoben. */
 .tierlist-page .sidebar-card.sidebar-pool.drag-over{outline:1px dashed rgba(56,189,248,0.5);outline-offset:-3px;background:var(--hover)}
+
+/* Platzhalter, solange Pool und eigene Liste laden (30.11.2026) - statt eines falschen "leer". */
+.tl-geruest-pool { display: flex; flex-direction: column; gap: 8px; }
+.tl-geruest-kachel, .tl-geruest-zeile {
+  height: 44px; border-radius: 10px;
+  background: linear-gradient(90deg, #141414 0%, #1f1f1f 50%, #141414 100%);
+  background-size: 200% 100%;
+  animation: tl-geruest-puls 1.4s ease-in-out infinite;
+}
+.tl-geruest-zeile { height: 38px; }
+@keyframes tl-geruest-puls { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .tl-geruest-kachel, .tl-geruest-zeile { animation: none; } }

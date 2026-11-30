@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { TierKey, TierListEntry } from '../types';
 import { STORAGE_KEYS, TIER_LABELS_DEFAULT } from '../utils/constants';
 import { storageService } from '../services/storageService';
@@ -43,23 +43,23 @@ export function useTierList(listId: string, mode: 'solo' | 'duo' | 'trio') {
    */
   const konten = useRef<Record<string, string>>({});
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    let abgemeldet = false;
-    void (async () => {
-      try {
-        const j = await (await fetch('/api/spieler-namen?nachName=1')).json();
-        if (abgemeldet) return;
-        konten.current = j?.nachName ?? {};
-        // Was vorher nur ueber den Namen zusammenfiel, faellt jetzt auch
-        // ueber das Konto zusammen - der vorhandene Stand wird nachgezogen.
-        setListState((alt) => ({
-          ...alt,
-          entries: ohneDubletten(alt.entries, konten.current),
-        }));
-      } catch { /* dann bleibt es beim Namensvergleich */ }
-    })();
-    return () => { abgemeldet = true; };
+  /*
+   * Die Konten kommen jetzt von der Seite (30.11.2026).
+   *
+   * Vorher holte dieser Haken dafuer das ganze Namensverzeichnis (/api/spieler-namen?nachName=1, 620 KB) - und die Seite
+   * dasselbe noch einmal. Jetzt liefert die Namensauskunft (/api/tierlist-namen) das Konto je Name, den die Liste wirklich
+   * enthaelt, und die Seite reicht es hier herein. Was vorher nur ueber den Namen zusammenfiel, faellt danach auch ueber das
+   * Konto zusammen - der vorhandene Stand wird nachgezogen, genau wie vorher beim Eintreffen des Verzeichnisses.
+   */
+  const setzeKonten = useCallback((neu: Record<string, string>) => {
+    const alt = konten.current;
+    const gleich = Object.keys(neu).length === Object.keys(alt).length && Object.entries(neu).every(([k, v]) => alt[k] === v);
+    if (gleich) return;
+    konten.current = neu;
+    setListState((vorher) => {
+      const entries = ohneDubletten(vorher.entries, konten.current);
+      return entries.length === vorher.entries.length ? vorher : { ...vorher, entries };
+    });
   }, []);
 
   useEffect(() => {
@@ -233,11 +233,16 @@ export function useTierList(listId: string, mode: 'solo' | 'duo' | 'trio') {
     saveList({ entries: reordered });
   };
 
+  /*
+   * Neue Eintraege an den aktuellen Stand anhaengen - ueber den Vorgaenger-Zustand, nicht ueber die Liste dieses Zeichnens.
+   *
+   * Der Pool ruft dies aus einem Effekt auf. Kam seine Antwort sehr schnell (aus dem Browser-Zwischenspeicher, seit die Seite
+   * nicht mehr sekundenlang rechnet), lief der Effekt noch mit der leeren Liste von vor dem Laden aus dem Browserspeicher - und
+   * schrieb den Pool ueber die eigene Liste: nach dem Neuladen waren alle Einstufungen fort (30.11.2026 beim Messen gefunden).
+   * Dubletten, die so entstehen koennen, raeumt ohneDubletten wie ueberall weg; die eingestufte Fassung bleibt.
+   */
   const addEntries = (newEntries: Array<any>, options?: { localOnly?: boolean }) => {
-    saveList({
-      entries: [
-        ...entries,
-        ...newEntries.map(entry => {
+    const neue = newEntries.map(entry => {
           const data = entry?.data ? entry.data : entry;
           const isDuo = Boolean(data && typeof data === 'object' && 'player1' in data && 'player2' in data);
           const isTrio = Boolean(isDuo && 'player3' in data);
@@ -250,9 +255,12 @@ export function useTierList(listId: string, mode: 'solo' | 'duo' | 'trio') {
             localOnly: options?.localOnly,
             ...(entry.vonPool ? { vonPool: true } : {}),
           };
-        }),
-      ],
-    });
+        });
+    setListState(prev => ({
+      ...prev,
+      entries: ohneDubletten([...prev.entries, ...neue], konten.current),
+      updatedAt: Date.now(),
+    }));
   };
 
   /*
@@ -406,6 +414,7 @@ export function useTierList(listId: string, mode: 'solo' | 'duo' | 'trio') {
   return {
     entries,
     tierLabels,
+    setzeKonten,
     renameEntry,
     umbenennenNachName,
     landNachName,

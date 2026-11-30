@@ -5,6 +5,7 @@ import { istAdminAnfrage } from '@/lib/adminPruefung';
 import { DATEN_ORT } from '@/lib/datenOrt';
 import { liesJson } from '@/lib/ablage';
 import { TRIOS_AKTUELL } from '@/lib/triosAktuell';
+import { namensInfoHoechstens } from '@/lib/tierlistNamen';
 
 /*
  * Die Trios der Tierlist - fuer alle Konten gemeinsam.
@@ -118,7 +119,7 @@ async function liesAktuelle(): Promise<Trio[]> {
  * der letzten Spieltage wurden "viel zu viele Leute" (Betreiber, 12.10.2026). Das Skript rechnet sie weiter, sie werden
  * nur nicht mehr gezeigt.
  */
-export async function GET() {
+export async function GET(request: Request) {
   const [eigene, aktuell, auto] = await Promise.all([liesEigene(), liesAktuelle(), liesAuto()]);
   const gesehen = new Set(eigene.map((t) => t.schluessel));
   /*
@@ -137,9 +138,14 @@ export async function GET() {
     [...keys, ...namen].forEach((k) => vergeben.add(k));
     trios.push(t);
   }
+  // ?info=1 (30.11.2026): Land, Anzeigename, Konto und Foto je Spieler gleich mit (lib/tierlistNamen) - die Tierlist braucht dann
+  // keine eigene Nachfrage. Hoechstens 1,5 s; ohne kommt die Antwort wie vorher und die Seite fragt selbst nach.
+  const mitInfo = new URL(request.url).searchParams.get('info') === '1';
+  const info = mitInfo ? await namensInfoHoechstens(trios.flatMap((t) => t.spieler.map((m) => m.name)), 1500) : undefined;
   return NextResponse.json({
     success: true,
     trios,
+    ...(info ? { info } : {}),
     eigene: eigene.length,
     aktuell: aktuell.length,
     stand: auto.stand,

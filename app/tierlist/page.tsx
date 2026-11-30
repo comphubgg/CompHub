@@ -21,12 +21,32 @@ import { dataProvider, duoService, playerService, storageService } from './servi
 // Components
 import { TierList, Sidebar } from './components';
 import { BilderAnbieter } from './components/BilderKontext';
+import { PoolPlatzhalter } from './components/PlayerPool';
 
 // Types & Utils
 import { Player, Duo } from './types';
-import { generateId, getSoloKey, getDuoKey, getTrioKey, getDisplayName, artVon } from './utils/helpers';
-import { getRegionFromCountryCode, TIER_LABELS_DEFAULT } from './utils/constants';
-import { gefaltet, namensSchluessel } from '@/lib/homoglyph';
+import { generateId, getSoloKey, getDuoKey, getTrioKey, artVon } from './utils/helpers';
+import { getRegionFromCountryCode, TIER_LABELS_DEFAULT, TIER_COLORS, TIER_KEYS } from './utils/constants';
+import { kernname, namensSchluessel, ohneZierrat } from '@/lib/homoglyph';
+import type { NamensInfo } from '@/lib/tierlistNamen';
+import { fotosEintragen } from './components/BilderKontext';
+
+/** Wo der letzte Stand der Namensauskunft im Browser liegt (nur eine Bequemlichkeit fuer den naechsten Besuch). */
+const INFO_MERKER = 'comphub-tierlist-namen-v1';
+/** A-Z ohne Unterschied zwischen Gross und klein, Ziffern vor Buchstaben und als Zahl ("2" vor "10"). */
+const SORTIERUNG = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+
+/** Die Spielernamen eines Eintrags. */
+type NamenTraeger = {
+  isDuo?: boolean; isTrio?: boolean;
+  data?: { name?: unknown; player1?: { name?: unknown }; player2?: { name?: unknown }; player3?: { name?: unknown } };
+};
+function namenVon(eintrag: unknown): string[] {
+  const e = eintrag as NamenTraeger;
+  return (e?.isDuo || e?.isTrio
+    ? [e.data?.player1?.name, e.data?.player2?.name, ...(e?.isTrio ? [e.data?.player3?.name] : [])]
+    : [e?.data?.name]).map((n) => String(n ?? '').trim()).filter(Boolean);
+}
 
 import T from '@/app/components/T';
 import { useT } from '@/app/components/SprachProvider';
@@ -38,7 +58,7 @@ import { sichtbarerTakt } from '@/app/lib/takt';
 export default function TierListPage() {
   // 1. Always call component state hooks in deterministic order
   const isMounted = useIsMounted();
-  const { user, previewMode } = useAuth();
+  const { user, previewMode, loading: anmeldungLaedt } = useAuth();
   const isGuest = !user;
 
   // List initialization
@@ -76,21 +96,69 @@ export default function TierListPage() {
 
   const [clipboardMessage, setClipboardMessage] = useState<string | null>(null);
 
-  /**
-   * Die gepflegten Spielerprofile - Herkunft an einer einzigen Stelle.
+  /*
+   * Was die Seite zu jedem gezeigten Namen weiss: Land, gepflegter Anzeigename, Konto und Foto (30.11.2026).
    *
-   * In den Tierlist-Eintraegen steht zwar ein Laenderkuerzel, aber das ist
-   * eine Kopie vom Tag des Anlegens. Wer die Flagge spaeter woanders pflegt -
-   * im Leaderboard, auf einer Turnierkarte -, will sie hier genauso sehen.
-   * Deshalb gilt das Profil, und das Kuerzel im Eintrag ist nur der Rueckfall.
+   * Vorher holte die Seite dafuer vier ganze Verzeichnisse - das Land je Namen (/api/spieler-laender?namen=1, 10 MB), das
+   * Namensverzeichnis (zweimal 620 KB), alle Profile (250 KB) und die Power-Ranking-Plaetze - und durchsuchte fuer jede
+   * Flagge jeder Kachel alle Profile. Gemessen bei 10 Mbit/s und vierfach gedrosseltem Rechner: die Liste stand erst nach
+   * 6-9 s still, ein wiederholter Besuch 7,5 s leer. Jetzt rechnet der Server dieselben Regeln (lib/tierlistNamen) nur fuer
+   * die Namen, die hier stehen; Pool und Trios bringen ihre gleich mit (?info=1), der Rest kommt gesammelt ueber
+   * /api/tierlist-namen. Der letzte Stand liegt im Browser, damit ein wiederholter Besuch sofort Flaggen und Reihenfolge hat.
    */
-  const [spielerProfile, setSpielerProfile] = useState<Record<string, {
-    land?: string; name?: string; namen?: string[]; anzeige?: string;
-  }>>({});
-
+  // Der Merker wird gleich beim Anlegen gelesen: vor dem ersten echten Zeichnen steht ohnehin das Geruest (isMounted).
+  const [info, setInfo] = useState<Record<string, NamensInfo>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const roh = window.localStorage.getItem(INFO_MERKER);
+      const alt = roh ? JSON.parse(roh) as Record<string, NamensInfo> : null;
+      return alt && typeof alt === 'object' ? alt : {};
+    } catch { return {}; /* ohne Merker wird nachgefragt */ }
+  });
+  const infoGefragt = useRef<Set<string>>(new Set());
+  const infoErgaenzen = useCallback((neu: Record<string, NamensInfo> | undefined) => {
+    if (!neu || !Object.keys(neu).length) return;
+    for (const n of Object.keys(neu)) infoGefragt.current.add(n);
+    setInfo((alt) => ({ ...alt, ...neu }));
+  }, []);
+  // Den Stand merken - verzoegert, damit das Schreiben nicht beim Laden mitlaeuft.
   useEffect(() => {
-    fetch('/api/spieler-profile?anzeigenamen=1').then(r => r.json())
-      .then(j => setSpielerProfile(j.profile ?? {})).catch(() => {});
+    if (!Object.keys(info).length) return;
+    const uhr = window.setTimeout(() => {
+      // Nur, was in der Liste steht - der Merker waechst sonst mit jedem je gesehenen Namen.
+      const behalten: Record<string, NamensInfo> = {};
+      for (const e of tierListState.entries) for (const n of namenVon(e)) if (info[n]) behalten[n] = info[n];
+      try { window.localStorage.setItem(INFO_MERKER, JSON.stringify(behalten)); } catch { /* voll oder gesperrt - dann ohne */ }
+    }, 1500);
+    return () => window.clearTimeout(uhr);
+  }, [info, tierListState.entries]);
+  /** Fuer diese Namen nachfragen (frisch: nach einer Aenderung durch den Admin am Server neu lesen). */
+  const infoLaden = useCallback(async (namen: string[], frisch = false) => {
+    const liste = [...new Set(namen.map((n) => String(n ?? '').trim()).filter(Boolean))];
+    if (!liste.length) return;
+    for (const n of liste) infoGefragt.current.add(n);
+    try {
+      const r = await fetch('/api/tierlist-namen', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ namen: liste, ...(frisch ? { frisch: true } : {}) }),
+      });
+      const j = await r.json() as { info?: Record<string, NamensInfo> };
+      // Auch Namen ohne Treffer eintragen: dann gilt der Name als geklaert (keine Flagge, kein Foto).
+      infoErgaenzen(Object.fromEntries(liste.map((n) => [n, j.info?.[n] ?? {}])));
+    } catch {
+      // Beim naechsten Anlauf noch einmal versuchen.
+      for (const n of liste) infoGefragt.current.delete(n);
+    }
+  }, [infoErgaenzen]);
+  /** Die Profile nur dort, wo sie gebraucht werden: beim Pflegen durch den Admin (die uebrigen Angaben gehen mit). */
+  const profilVon = useCallback(async (name: string) => {
+    const schluessel = String(name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    try {
+      const j = await (await fetch('/api/spieler-profile?anzeigenamen=1', { cache: 'no-store' })).json();
+      return Object.values((j?.profile ?? {}) as Record<string, { land?: string; name?: string; namen?: string[]; anzeige?: string; x?: string; region?: string }>)
+        .find((pr) => [...(pr.namen ?? []), pr.name ?? '', pr.anzeige ?? '']
+          .some((n) => String(n).toLowerCase().replace(/[^a-z0-9]/g, '') === schluessel));
+    } catch { return undefined; }
   }, []);
 
   /**
@@ -104,10 +172,7 @@ export default function TierListPage() {
   const landSetzen = useCallback(async (name: string, land: string) => {
     const sauber = String(name ?? '').trim();
     if (!sauber) return;
-    const schluessel = sauber.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const vorher = Object.values(spielerProfile).find(pr =>
-      [...(pr.namen ?? []), pr.name ?? '', pr.anzeige ?? '']
-        .some(n => String(n).toLowerCase().replace(/[^a-z0-9]/g, '') === schluessel));
+    const vorher = await profilVon(sauber);
 
     await fetch('/api/spieler-profile', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -119,9 +184,9 @@ export default function TierListPage() {
         anzeige: vorher?.anzeige ?? '',
       }),
     });
-    const j = await fetch('/api/spieler-profile?anzeigenamen=1').then(r => r.json());
-    setSpielerProfile(j.profile ?? {});
-  }, [spielerProfile]);
+    // Alle gezeigten Namen frisch nachschlagen - die Aenderung kann ueber das Konto auch andere Schreibweisen treffen.
+    await infoLaden([...Object.keys(info), sauber], true);
+  }, [profilVon, infoLaden, info]);
 
   /**
    * Den Anzeigenamen zu einem Spieler festhalten - fuer alle.
@@ -141,10 +206,7 @@ export default function TierListPage() {
     const sauber = String(rohName ?? '').trim();
     const neu = String(anzeige ?? '').trim();
     if (!sauber) return;
-    const schluessel = sauber.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const vorher = Object.values(spielerProfile).find(pr =>
-      [...(pr.namen ?? []), pr.name ?? '', pr.anzeige ?? '']
-        .some(n => String(n).toLowerCase().replace(/[^a-z0-9]/g, '') === schluessel));
+    const vorher = await profilVon(sauber);
 
     await fetch('/api/spieler-profile', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -157,86 +219,34 @@ export default function TierListPage() {
         region: (vorher as any)?.region ?? '',
       }),
     });
-    const j = await fetch('/api/spieler-profile?anzeigenamen=1').then(r => r.json());
-    setSpielerProfile(j.profile ?? {});
-  }, [spielerProfile]);
+    // Alle gezeigten Namen frisch nachschlagen - die Aenderung kann ueber das Konto auch andere Schreibweisen treffen.
+    await infoLaden([...Object.keys(info), sauber], true);
+  }, [profilVon, infoLaden, info]);
 
-  /*
-   * Welcher Turniername zu welchem Konto gehoert.
-   *
-   * Dieselbe Auskunft, die das Zusammenlegen von Dubletten benutzt - hier
-   * fuer den Anzeigenamen. Zum Grund siehe anzeigeVon weiter unten: der
-   * gepflegte Name hing bisher daran, dass der Turniername zufaellig in der
-   * kurzen Namensliste des Profils steht. Diese Liste kennt dagegen alle
-   * Namen, unter denen ein Konto je angetreten ist.
-   */
-  const [kontoNachName, setKontoNachName] = useState<Record<string, string>>({});
-  useEffect(() => {
-    void Promise.resolve().then(async () => {
-      try {
-        const j = await (await fetch('/api/spieler-namen?nachName=1')).json();
-        setKontoNachName(j?.nachName ?? {});
-      } catch { /* ohne bleibt es bei der kurzen Liste im Profil */ }
-    });
-  }, []);
+  /** Ein Eintrag der Namensauskunft - genau unter dem Namen, sonst unter dem Namen ohne Leerraum aussen. */
+  const infoVon = useCallback((name: string): NamensInfo | undefined => {
+    const roh = String(name ?? '');
+    return info[roh] ?? info[roh.trim()];
+  }, [info]);
 
   /**
    * Der gepflegte Anzeigename zu einem Turniernamen, falls es einen gibt.
    *
-   * Dieselbe Suche wie bei der Flagge - ueber alle Namen, unter denen das
-   * Konto je gefuehrt wurde.
+   * Die Regeln sind dieselben wie vorher hier (erst das Profil, das den Namen fuehrt, dann ueber das Konto - "hvk pixie 67"
+   * findet so "Pixie"); sie laufen jetzt auf dem Server (lib/tierlistNamen), die Seite liest nur das Ergebnis.
    */
-  const anzeigeVon = useCallback((name: string): string | undefined => {
-    const schluessel = String(name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (!schluessel) return undefined;
+  const anzeigeVon = useCallback((name: string): string | undefined => infoVon(name)?.a, [infoVon]);
 
-    // 1. Das gepflegte Profil selbst. Was dort steht, gilt.
-    for (const pr of Object.values(spielerProfile)) {
-      if (!pr.anzeige) continue;
-      const kandidaten = [...(pr.namen ?? []), pr.name ?? '', pr.anzeige ?? ''];
-      if (kandidaten.some(n => String(n).toLowerCase().replace(/[^a-z0-9]/g, '') === schluessel)) {
-        return pr.anzeige;
-      }
-    }
-
-    /*
-     * 2. Ueber das Konto - genau wie bei der Flagge.
-     *
-     * Hier endete die Suche vorher, und das war zu kurz gegriffen: die
-     * Namensliste eines Profils enthaelt meist genau einen Namen, naemlich
-     * den, unter dem der Spieler beim Anlegen antrat. Tritt er beim naechsten
-     * Turnier unter einem anderen an - und das tun sie staendig -, findet ihn
-     * der Vergleich nicht mehr, und auf der Karte steht wieder der rohe Name,
-     * obwohl der Betreiber ihn laengst umbenannt hat.
-     *
-     * Die Kontoliste kennt dagegen jeden Namen, unter dem ein Konto je
-     * angetreten ist. Ueber sie faellt "hvk pixie 67" mit "HAVOK Pixie"
-     * zusammen, und der gepflegte Name greift auch dort.
-     *
-     * Mehrdeutige Namen liefert die Schnittstelle gar nicht erst aus - sie
-     * bleiben beim rohen Namen, statt einen falschen zu bekommen.
-     */
-    /*
-     * Achtung, zwei verschiedene Schluessel.
-     *
-     * Der Laender-Index entsteht mit der schlichten Vereinfachung (klein,
-     * nur Buchstaben und Ziffern) - dort passt derselbe Handgriff wie oben.
-     * Der Konto-Index dagegen wird mit namensSchluessel gebildet: Orgtag und
-     * Startnummer fallen weg, Fremdalphabet-Zwillinge werden zurueckgefuehrt.
-     * "hvk pixie 67" und "HAVOK Pixie" ergeben damit beide "pixie" - und
-     * genau darum geht es hier.
-     *
-     * Mit dem falschen Schluessel gesucht findet der Index nichts, und der
-     * gepflegte Name bliebe wieder aus. Nachgemessen: so fand "hvk pixie 67"
-     * nichts, mit dem richtigen Schluessel dagegen "Pixie".
-     */
-    const konto = kontoNachName[namensSchluessel(name)];
-    if (konto) {
-      const pr = spielerProfile[konto];
-      if (pr?.anzeige) return pr.anzeige;
-    }
-    return undefined;
-  }, [spielerProfile, kontoNachName]);
+  /*
+   * Das Konto je Namensschluessel fuer das Zusammenlegen von Dubletten (utils/dubletten) - aus derselben Auskunft.
+   * Mehrdeutige Namen liefert der Server gar nicht erst aus; sie bleiben beim Namensvergleich.
+   */
+  const { setzeKonten } = tierListState;
+  useEffect(() => {
+    const konten: Record<string, string> = {};
+    for (const [n, i] of Object.entries(info)) if (i.k) konten[namensSchluessel(n)] = i.k;
+    setzeKonten(konten);
+  }, [info, setzeKonten]);
 
   /**
    * Die Flagge zu einem Namen.
@@ -253,35 +263,6 @@ export default function TierListPage() {
    * Mehrdeutige Namen liefert die Schnittstelle gar nicht erst aus. Sie
    * bleiben ohne Flagge, statt eine falsche zu bekommen.
    */
-  /** Land je Namensschluessel - aus der Szene-Quelle, ueber die Konto-Ids. */
-  const [laenderNachName, setLaenderNachName] = useState<Record<string, string>>({});
-
-  /**
-   * Die Plaetze aus den Power Rankings, ueber den Namensschluessel.
-   *
-   * Damit laesst sich die Liste danach ordnen, wer gerade wirklich der beste
-   * Spieler ist - statt danach, wessen Name mit einer Ziffer anfaengt. Ein
-   * einziger Abruf; die Rangliste selbst ist zehntausend Eintraege lang.
-   */
-  const [raenge, setRaenge] = useState<Record<string, number>>({});
-  useEffect(() => {
-    void Promise.resolve().then(async () => {
-      try {
-        const j = await (await fetch('/api/power-rankings?raenge=1')).json();
-        setRaenge(j?.raenge ?? {});
-      } catch { /* ohne bleibt es bei der Sortierung nach Namen */ }
-    });
-  }, []);
-
-  useEffect(() => {
-    void Promise.resolve().then(async () => {
-      try {
-        const j = await (await fetch('/api/spieler-laender?namen=1')).json();
-        setLaenderNachName(j?.nachName ?? {});
-      } catch { /* ohne bleibt es bei den gepflegten Profilen */ }
-    });
-  }, []);
-
   /*
    * Wen der Betreiber aus der Tierlist genommen hat.
    *
@@ -323,8 +304,9 @@ export default function TierListPage() {
   const [trioPool, setTrioPool] = useState<any[] | null>(null);
   const trioPoolLaden = useCallback(async () => {
     try {
-      const j = await (await fetch('/api/tierlist-trios', { cache: 'no-store' })).json();
+      const j = await (await fetch('/api/tierlist-trios?info=1', { cache: 'no-store' })).json();
       if (!Array.isArray(j?.trios)) return;
+      infoErgaenzen(j.info);
       setTrioPool(j.trios.map((t: any) => {
         const [a, b, c] = t.spieler ?? [];
         const spieler = (p: any) => ({
@@ -344,26 +326,19 @@ export default function TierListPage() {
         };
       }));
     } catch { /* ohne Pool bleiben die eigenen Trios */ }
-  }, []);
+  }, [infoErgaenzen]);
   useEffect(() => { void trioPoolLaden(); }, [trioPoolLaden]);
   const trioPoolSchluessel = React.useMemo(
     () => new Set((trioPool ?? []).map((t) => t.schluessel)), [trioPool]);
 
-  const landVon = useCallback((name: string): string | undefined => {
-    const schluessel = String(name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (!schluessel) return undefined;
-    for (const pr of Object.values(spielerProfile)) {
-      if (!pr.land) continue;
-      const kandidaten = [...(pr.namen ?? []), pr.name ?? '', pr.anzeige ?? ''];
-      if (kandidaten.some(n => String(n).toLowerCase().replace(/[^a-z0-9]/g, '') === schluessel)) {
-        return pr.land.toLowerCase();
-      }
-    }
-    const ausQuelle = laenderNachName[schluessel];
-    if (ausQuelle) return ausQuelle.toLowerCase();
-    return undefined;
-  }, [spielerProfile, laenderNachName]);
+  /*
+   * Die Flagge zu einem Namen: erst das gepflegte Profil, dann die Szene-Quelle ueber alle Namen eines Kontos - dieselben
+   * Regeln wie vorher, jetzt auf dem Server (lib/tierlistNamen). Mehrdeutige Namen bleiben ohne Flagge.
+   */
+  const landVon = useCallback((name: string): string | undefined => infoVon(name)?.l, [infoVon]);
   const [cloudSaveMessage, setCloudSaveMessage] = useState<string | null>(null);
+  /** Ist die Antwort von /api/tierlists da (oder gescheitert)? Vorher steht nie "leer" da. */
+  const [kontoGeprueft, setKontoGeprueft] = useState(false);
   /*
    * Eine Liste unter einem Titel ablegen.
    *
@@ -431,9 +406,11 @@ export default function TierListPage() {
       id: generateId(), name: String(p?.name ?? ''), region,
       countryCode: p?.land ? String(p.land).toLowerCase() : 'flag-GLOBE',
     });
-    void Promise.all(['solo', 'duo'].map((m) => fetch(`/api/tierlist-pool?modus=${m}`).then((r) => r.json()).catch(() => null)))
+    void Promise.all(['solo', 'duo'].map((m) => fetch(`/api/tierlist-pool?modus=${m}&info=1`).then((r) => r.json()).catch(() => null)))
       .then(([s, d]) => {
         if (weg) return;
+        // Land, Anzeigename, Konto und Foto der Pool-Spieler kommen gleich mit - keine zweite Nachfrage.
+        infoErgaenzen({ ...(s?.info ?? {}), ...(d?.info ?? {}) });
         setSoloDuoPool({
           solo: (s?.pool ?? []).map((e: any) => spieler(e.spieler?.[0], e.region ?? 'EU')),
           duo: (d?.pool ?? []).map((e: any) => ({
@@ -442,7 +419,7 @@ export default function TierListPage() {
         });
       });
     return () => { weg = true; };
-  }, []);
+  }, [infoErgaenzen]);
   useEffect(() => {
     if (!soloDuoPool || (mode !== 'solo' && mode !== 'duo')) return;
     const vorhanden = new Set(tierListState.entries
@@ -464,6 +441,36 @@ export default function TierListPage() {
     if (alt.size) tierListState.loescheEintraege(alt);
   }, [mode, soloDuoPool, tierListState.entries, entfernt]);
 
+  /*
+   * Namen, zu denen noch keine Auskunft vorliegt - gesammelt in einer Nachfrage.
+   *
+   * Erst wenn der Pool da ist: er bringt die Auskunft fuer seine Spieler selbst mit, gefragt wird nur nach dem Rest (selbst
+   * Angelegtes, aeltere Eintraege der eigenen Liste). Was aus dem Browser-Merker stammt, wird dabei einmal je Besuch erneuert.
+   */
+  useEffect(() => {
+    if (!soloDuoPool) return;
+    const fehlen = new Set<string>();
+    for (const e of tierListState.entries as any[]) {
+      for (const n of namenVon(e)) if (!infoGefragt.current.has(n)) fehlen.add(n);
+    }
+    if (!fehlen.size) return;
+    const uhr = window.setTimeout(() => { void infoLaden([...fehlen]); }, 150);
+    return () => window.clearTimeout(uhr);
+  }, [soloDuoPool, tierListState.entries, infoLaden]);
+
+  /*
+   * Die Fotos aus der Auskunft gleich in den Foto-Speicher der Kacheln (components/BilderKontext) - unter dem rohen und dem
+   * angezeigten Namen, so wie die Kachel nachschlaegt. Im Foto-Modus braucht es dann fuer diese Namen keine eigene Nachfrage.
+   */
+  useEffect(() => {
+    const fotos: Record<string, string | null> = {};
+    for (const [n, i] of Object.entries(info)) {
+      fotos[n] = i.b ?? null;
+      fotos[i.a || ohneZierrat(kernname(n)).trim() || n] = i.b ?? null;
+    }
+    fotosEintragen(fotos);
+  }, [info]);
+
   // Static list ID Sync
   useEffect(() => {
     setListId('static-tierlist');
@@ -481,6 +488,14 @@ export default function TierListPage() {
         // immer neuer als der offizielle - ein frischer Besucher bekaeme die
         // gepflegte Tierlist nie zu sehen, obwohl sie vorliegt.
         if (!Array.isArray(list.entries) || list.entries.length === 0) return max;
+        /*
+         * Dasselbe fuer eine Liste, in der nur der Pool steht (nichts eingestuft, nichts selbst angelegt).
+         *
+         * Kommt der Pool vor der Liste vom Konto an - seit die Seite schnell ist, die Regel (30.11.2026 gemessen) -, fuellt er die
+         * leere Liste mit dem Zeitstempel von jetzt. Zaehlte das mit, galt der Stand auf dem Konto als aelter und die eigene
+         * Tierlist erschien auf einem neuen Geraet nie.
+         */
+        if (!list.entries.some((e: any) => e?.tier || !e?.vonPool)) return max;
         return Math.max(max, list.updatedAt || 0);
       }, 0);
     };
@@ -554,6 +569,9 @@ export default function TierListPage() {
         window.dispatchEvent(new Event('tierlist-cloud-sync'));
       } catch (err) {
         // ignore
+      } finally {
+        // Ab hier steht fest, was auf dem Konto liegt - erst dann darf "leer" dastehen (siehe laedtNoch).
+        setKontoGeprueft(true);
       }
     };
 
@@ -952,16 +970,19 @@ export default function TierListPage() {
     return hat(entry?.data?.name, entry?.data?.countryCode);
   }, [landVon]);
 
+
   /*
-   * Stehen die Flaggenquellen ueberhaupt schon?
+   * Sind die Flaggen dieses Eintrags schon geklaert?
    *
-   * Profile und Laenderverzeichnis kommen erst nach dem ersten Zeichnen. So
-   * lange sieht jeder Eintrag flaggenlos aus - ohne diese Sperre waere die
-   * Liste beim Aufbau kurz leer und fuellte sich dann ruckartig. Faellt eine
-   * der Quellen aus, bleibt die Liste lieber vollstaendig als leer.
+   * Die Auskunft kommt erst nach dem ersten Zeichnen. So lange sieht ein Eintrag flaggenlos aus - ohne diese Sperre waere
+   * die Liste beim Aufbau kurz leer und fuellte sich dann ruckartig. Vorher galt die Sperre fuer alle zugleich (bis die
+   * Verzeichnisse da waren), jetzt je Eintrag: erst wenn zu jedem seiner Namen eine Antwort vorliegt. Faellt die Auskunft
+   * aus, bleibt die Liste lieber vollstaendig als leer.
    */
-  const flaggenQuellenDa = Object.keys(laenderNachName).length > 0
-    || Object.keys(spielerProfile).length > 0;
+  const flaggenGeklaert = (entry: any): boolean => {
+    const namen = namenVon(entry);
+    return namen.length > 0 && namen.every((n) => info[n] !== undefined);
+  };
 
   const filteredEntries = tierListState.entries.filter((entry: any) => {
     /*
@@ -1003,7 +1024,7 @@ export default function TierListPage() {
     const selbstAngelegt = Boolean(
       entry.vonHand || entry.localOnly || entry.data?.createdBy,
     );
-    if (!selbstAngelegt && flaggenQuellenDa && !entry.tier
+    if (!selbstAngelegt && !entry.tier && flaggenGeklaert(entry)
         && flaggenZahl(entry) === 0) {
       return false;
     }
@@ -1028,59 +1049,29 @@ export default function TierListPage() {
     return artVon(entry) === mode;
   });
 
-  /**
-   * Der beste Platz aus den Power Rankings, den dieser Eintrag mitbringt.
-   *
-   * Bei einem Duo zaehlt der bessere der beiden - ein Duo ist so bekannt wie
-   * sein bekannterer Spieler. Wer gar nicht in der Rangliste steht, landet
-   * hinten.
-   */
-  const bestPlatz = useCallback((entry: any): number => {
-    const platz = (name?: string) => {
-      const k = gefaltet(namensSchluessel(String(name ?? '')));
-      return k && raenge[k] !== undefined ? raenge[k] : Number.MAX_SAFE_INTEGER;
-    };
-    if (entry?.isDuo || entry?.isTrio) {
-      return Math.min(platz(entry.data?.player1?.name), platz(entry.data?.player2?.name),
-        entry?.isTrio ? platz(entry.data?.player3?.name) : Number.MAX_SAFE_INTEGER);
-    }
-    return platz(entry?.data?.name);
-  }, [raenge]);
-
-  /** Die Region eines Eintrags - beim Duo die des Duos, sonst die des Spielers. */
-  const regionVon = (entry: any): string => String(
-    entry?.data?.region || entry?.data?.player1?.region
-    || entry?.data?.player2?.region || entry?.data?.player3?.region || '',
-  ).toUpperCase();
-
   /*
-   * Der Pool sortiert nach Koennen und Herkunft, nicht nach dem Alphabet.
+   * Die Reihenfolge im Pool (Betreiber, 30.11.2026): zuerst alle mit Foto, A-Z nach Namen, darunter alle ohne Foto, ebenfalls A-Z.
    *
-   * Vorher stand oben, was mit einer Ziffer anfaengt - "00 TURKI", "1992
-   * RX7", "112345ABCDE". Wer die Liste durchsieht, sucht aber die Namen, die
-   * er kennt. Der Betreiber dazu: "filtere nicht nach Buchstaben/Zahlen,
-   * sondern nach Stats, wer gerade der Beste ist bzw. das beste Duo, wen man
-   * am meisten kennt - und mach alle EU-Spieler zuerst, dann alle anderen."
+   * Davor ordnete der Pool nach Region und Power-Ranking-Platz (dafuer lud die Seite die ganze Rangliste, 146 KB).
    *
-   * Also in dieser Reihenfolge:
+   * "Mit Foto" heisst: die Kachel zeigt ein echtes Foto, nicht die Silhouette - entschieden mit derselben Suche wie die Kachel
+   * (lib/tierlistNamen, Feld b), aus den Daten und nicht aus dem Laden der Bilder, damit nichts springt. Ein Duo oder Trio
+   * zaehlt als "mit Foto", sobald mindestens einer ein Foto hat. Die Reihenfolge gilt auch ohne Fotos (Schalter aus) und fuer
+   * die Suche, die nur aus dieser Liste filtert.
    *
-   *   1. EU zuerst, dann alles andere.
-   *   2. Der Platz aus den Power Rankings - eine gemessene Groesse, taeglich
-   *      erneuert, nicht geschaetzt. "Sky + Scroll" steht damit ganz oben,
-   *      weil Scroll global Erster und Sky Dritter ist.
-   *   3. Wer dort nicht auftaucht, danach nach Namen - damit die Reihenfolge
-   *      wenigstens stabil bleibt.
+   * A-Z nach dem Namen, der auf der Kachel steht (gepflegt, sonst ohne Orgtag und Zierrat), ohne Zeichen davor, Gross und
+   * klein gleich, Ziffern vor Buchstaben (Intl.Collator, "2" vor "10").
    */
+  const hatFoto = (entry: any): boolean => namenVon(entry).some((n) => Boolean(info[n]?.b));
+  const sortierName = (entry: any): string => namenVon(entry)
+    .map((n) => anzeigeVon(n) || ohneZierrat(kernname(n)).trim() || n)
+    .join(' ')
+    .replace(/^[^\p{L}\p{N}]+/u, '');
   const filteredPoolEntries = filteredEntries
     .filter((entry: any) => !entry.tier)
-    .slice()
-    .sort((a: any, b: any) => {
-      const eu = (e: any) => (regionVon(e) === 'EU' ? 0 : 1);
-      if (eu(a) !== eu(b)) return eu(a) - eu(b);
-      const p = bestPlatz(a) - bestPlatz(b);
-      if (p !== 0) return p;
-      return getDisplayName(a.data).localeCompare(getDisplayName(b.data));
-    });
+    .map((entry: any) => ({ entry, foto: hatFoto(entry), name: sortierName(entry) }))
+    .sort((a, b) => (a.foto === b.foto ? 0 : a.foto ? -1 : 1) || SORTIERUNG.compare(a.name, b.name))
+    .map((x) => x.entry);
   const poolEntryCount = filteredPoolEntries.length;
 
   // Das Ziehen, Ablegen und das Klick-zurueck-in-den-Pool laufen jetzt ueber
@@ -1370,7 +1361,22 @@ export default function TierListPage() {
     (name: string, land: string) => { void landAktivRef.current(name, land); }, []);
 
   // Safe client-side render check after all hooks are executed
-  if (!isMounted) return null;
+  // Vor dem ersten Zeichnen im Browser das Geruest statt einer leeren Seite (30.11.2026) - Stufen und Pool stehen sofort.
+  if (!isMounted) return <TierlistGeruest />;
+
+  /*
+   * Laedt die Liste noch? Dann Platzhalter-Kacheln statt "Deine Tierlist ist noch leer".
+   *
+   * Der Hinweis stand vorher schon da, waehrend Pool und eigene Liste noch unterwegs waren (Betreiber, 30.11.2026: "es dauert
+   * bis zu 30 Sekunden, bis es normal laedt"). Jetzt erst, wenn der Pool da ist und - angemeldet - die Liste vom Konto.
+   */
+  const poolHatWas = mode === 'trio' ? Boolean(trioPool?.length)
+    : Boolean((mode === 'duo' ? soloDuoPool?.duo : soloDuoPool?.solo)?.length);
+  const laedtNoch = tierListState.entries.length === 0 && (
+    !soloDuoPool
+    // Der Pool ist da, aber noch nicht in die Liste uebernommen (das geschieht im naechsten Schritt).
+    || poolHatWas
+    || anmeldungLaedt || (!isGuest && !kontoGeprueft));
 
   return (
     <BilderAnbieter>
@@ -1495,7 +1501,8 @@ export default function TierListPage() {
            * Datenverlust ("Ich sehe einfach keinen einzigen Spieler in der
            * Tierlist, das ist ein Disaster").
            */
-          leerHinweis={tierListState.entries.length === 0
+          laedt={laedtNoch}
+          leerHinweis={tierListState.entries.length === 0 && !laedtNoch
             ? (isGuest
               ? 'Melde dich an, um deine Tierlist zu sehen'
               : 'Deine Tierlist ist noch leer - lege unten Spieler an')
@@ -1509,5 +1516,34 @@ export default function TierListPage() {
       </div>
     </div>
     </BilderAnbieter>
+  );
+}
+
+/*
+ * Das Geruest der Seite, solange sie im Browser noch nicht laeuft: die sieben Stufen und ein Pool aus Platzhaltern.
+ * Dieselben Klassen wie die echte Seite, damit beim Uebergang nichts springt.
+ */
+function TierlistGeruest() {
+  return (
+    <div className="tierlist-page new" aria-busy="true">
+      <div className="page-wrapper">
+        <div className="tierlist-panel">
+          <div className="tierlist-header" style={{ flexWrap: 'wrap', justifyContent: 'space-between', minHeight: 40 }} />
+          <div className="flex flex-col gap-3 w-full">
+            {TIER_KEYS.map((tier) => (
+              <div key={tier} className={`tier-row ${TIER_COLORS[tier]}`}>
+                <div className="tier-label">{TIER_LABELS_DEFAULT[tier]}</div>
+                <div className="tier-content" />
+                <div className="tier-count" />
+              </div>
+            ))}
+          </div>
+        </div>
+        <aside className="sidebar">
+          <div className="sidebar-card sidebar-search"><div className="tl-geruest-zeile" /></div>
+          <div className="sidebar-card sidebar-pool"><div className="duo-pool"><PoolPlatzhalter /></div></div>
+        </aside>
+      </div>
+    </div>
   );
 }
