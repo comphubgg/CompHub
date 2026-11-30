@@ -93,7 +93,7 @@ export default function AwardsHero({ a, naechst, phaseText, ersteKategorie }: { 
             <span className="schrift-anzeige awh-titel text-5xl sm:text-7xl"><span className="text-sky-400">COMP</span><span className="text-white">HUB</span></span>
           </div>
           <h1 className="schrift-anzeige awh-titel mt-2 text-5xl text-white sm:text-7xl">AWARDS <span className="text-sky-400">2026</span></h1>
-          <p className="mx-auto mt-5 max-w-xl text-base text-slate-200 sm:text-lg lg:mx-0">Celebrating the best of competitive Fortnite. The community votes - <b className="text-white">once per category, every day</b>.</p>
+          <p className="mx-auto mt-5 max-w-xl text-base text-slate-200 sm:text-lg lg:mx-0">Celebrating the best of competitive Fortnite: {a.kategorien.length} {a.kategorien.length === 1 ? 'award' : 'awards'}, voted by the community - <b className="text-white">once per category, every day</b>.</p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3 lg:justify-start">
             <a href="#categories" className="rounded-full bg-sky-500 px-7 py-3 text-sm font-bold text-white shadow-lg shadow-sky-500/25 transition hover:-translate-y-0.5 hover:bg-sky-400">Explore Awards →</a>
             {ersteKategorie && (
