@@ -7,7 +7,7 @@
 #   schnitt:      Zeilen "name adresse start dauer" - aus einem Twitch-/YouTube-VOD nur dieses Stueck holen (yt-dlp --download-sections), 720p H.264,
 #                 Vorschaubild -> awards-clip-<name>.mp4 und .jpg (start als Sekunden oder H:MM:SS, dauer in Sekunden, hoechstens 300)
 #   vorschau:     Zeilen "name adresse start dauer [schritt]" - nur zum Suchen: Standbilder alle <schritt> Sekunden (Vorgabe 5) als Kontaktbogen mit
-#                 VOD-Zeit, als Artefakt des Laufs (nicht im Release)
+#                 VOD-Zeit, im Vorab-Release "awards-vorschau" (nicht in "medien"; nach dem Suchen loeschen)
 # Ausgeliefert ueber /media/<datei> (lib/hiwMedien medienTyp).
 name: Awards-Medien
 on:
@@ -126,11 +126,13 @@ jobs:
           ls -la
       - name: Kontaktboegen
         if: inputs.vorschau != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: vorschau
-          path: /tmp/vorschau/
-          retention-days: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Eigenes Vorab-Release nur zum Suchen (Artefakte sind von manchen Rechnern aus nicht lesbar) - nach dem Schneiden wieder loeschen
+          ls /tmp/vorschau/*.jpg >/dev/null 2>&1 || exit 0
+          gh release view awards-vorschau -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create awards-vorschau -R "$GITHUB_REPOSITORY" --title "Awards-Vorschau" --notes "Kontaktboegen zum Suchen der Clips - wird wieder geloescht" --prerelease
+          gh release upload awards-vorschau -R "$GITHUB_REPOSITORY" /tmp/vorschau/*.jpg --clobber
       - name: Ablegen
         env:
           GH_TOKEN: ${{ github.token }}
