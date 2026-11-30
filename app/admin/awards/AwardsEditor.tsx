@@ -98,7 +98,8 @@ export default function AwardsEditor() {
     if (!awards) return;
     setSpeichert(true); setMeldung('');
     try {
-      const r = await fetch('/api/awards', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ awards }) });
+      // basis: der Stand, auf dem diese Aenderungen beruhen - hat jemand anders (oder ein zweiter Tab) inzwischen gespeichert, lehnt der Server ab.
+      const r = await fetch('/api/awards', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ awards, basis: awards.geaendert ?? null }) });
       const j = await r.json().catch(() => null);
       if (!j?.ok) { setMeldung(`Not saved: ${j?.error || `HTTP ${r.status}`}`); return; }
       setAwards(j.awards); setPhase(j.phase); setGeaendert(false); setMeldung('Saved.');
@@ -467,6 +468,72 @@ function KategorieZeile({ k, andereIds, offen, umschalten, idGeaendert, hoch, ru
 
 /* ------------------------------------------------------------------ Nominierter */
 
+/** Ein Vorschaubild aus dem gewaehlten Video schneiden (bei 40 % der Laenge), als JPEG - im Browser, ohne Server. */
+function vorschauAus(datei: File): Promise<Blob | null> {
+  return new Promise((fertig) => {
+    const v = document.createElement('video');
+    const url = URL.createObjectURL(datei);
+    const ende = (b: Blob | null) => { URL.revokeObjectURL(url); fertig(b); };
+    v.muted = true; v.preload = 'auto'; v.src = url;
+    v.onloadedmetadata = () => { v.currentTime = Math.max(0, (v.duration || 1) * 0.4); };
+    v.onseeked = () => {
+      const c = document.createElement('canvas');
+      c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext('2d')?.drawImage(v, 0, 0);
+      c.toBlob((b) => ende(b), 'image/jpeg', 0.85);
+    };
+    v.onerror = () => ende(null);
+    setTimeout(() => ende(null), 20_000);
+  });
+}
+
+/**
+ * Ein Video fuer einen Nominierten: als Datei (mp4, direkt an den Release "medien", mit Vorschaubild aus dem Video) oder als oeffentlicher
+ * Google-Drive-Link (der Ablauf awards-medien.yml wandelt es auf 720p um - ein paar Minuten, dann spielt es).
+ */
+function VideoHochladen({ name, fertig }: { name: string; fertig: (c: { url: string; titel: string; poster: string | null }) => void }) {
+  const [stand, setStand] = useState('');
+  const [drive, setDrive] = useState('');
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <label className={`${knopf} inline-flex cursor-pointer items-center`}>
+        {stand || '⬆ Upload video (mp4)'}
+        <input type="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" className="hidden" onChange={async (e) => {
+          const datei = e.target.files?.[0];
+          e.target.value = '';
+          if (!datei) return;
+          setStand('Preparing…');
+          let poster: string | null = null;
+          try {
+            const b = await vorschauAus(datei);
+            if (b) {
+              const f = new FormData(); f.append('datei', new File([b], 'vorschau.jpg', { type: 'image/jpeg' }));
+              const j = await (await fetch('/api/awards/hochladen', { method: 'POST', body: f })).json().catch(() => null);
+              if (j?.ok) poster = j.url;
+            }
+          } catch { /* ohne Vorschaubild */ }
+          setStand(`Uploading ${Math.round(datei.size / 1e6)} MB…`);
+          try {
+            const f = new FormData(); f.append('datei', datei);
+            const r = await fetch('/api/awards/video', { method: 'POST', body: f });
+            const j = await r.json().catch(() => null);
+            if (j?.ok) { fertig({ url: j.url, titel: datei.name.replace(/\.[^.]+$/, ''), poster }); setStand('Uploaded ✓ - press Save'); } else setStand(j?.error || `Failed (HTTP ${r.status})`);
+          } catch { setStand('Failed - try a Google Drive link'); }
+        }} />
+      </label>
+      <input value={drive} onChange={(e) => setDrive(e.target.value)} placeholder="…or public Google Drive link" className={`${feld} w-64 text-xs`} />
+      <button type="button" className={knopf} disabled={!drive.trim()} onClick={async () => {
+        setStand('Starting conversion…');
+        try {
+          const r = await fetch('/api/awards/video', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ drive, name }) });
+          const j = await r.json().catch(() => null);
+          if (j?.ok) { fertig({ url: j.url, titel: name, poster: j.poster ?? null }); setDrive(''); setStand('Converting (~5 min) - press Save; it plays once ready'); } else setStand(j?.error || `Failed (HTTP ${r.status})`);
+        } catch { setStand('Failed'); }
+      }}>Add from Drive</button>
+    </div>
+  );
+}
+
 function BildHochladen({ fertig }: { fertig: (url: string) => void }) {
   const [stand, setStand] = useState('');
   return (
@@ -587,7 +654,10 @@ function NominierterZeile({ n, kategorie, stimmen, gesamt, aendern, hoch, runter
                 <input value={c.poster ?? ''} onChange={(e) => clipAendern(i, (x) => ({ ...x, poster: e.target.value || null }))} placeholder="Poster image (optional)" className={`${feld} font-mono text-xs sm:col-span-4`} />
               </div>
             ))}
-            <button type="button" className={knopf} onClick={() => aendern((x) => ({ ...x, clips: [...x.clips, { url: '', titel: '', quelle: 'Twitch', poster: null }] }))}>+ Clip</button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className={knopf} onClick={() => aendern((x) => ({ ...x, clips: [...x.clips, { url: '', titel: '', quelle: 'Twitch', poster: null }] }))}>+ Clip (link)</button>
+              <VideoHochladen name={n.name} fertig={(c) => aendern((x) => ({ ...x, clips: [...x.clips, { url: c.url, titel: c.titel || n.name, quelle: 'Twitch', poster: c.poster }] }))} />
+            </div>
           </div>
           <p className="self-end text-xs text-slate-500 sm:col-span-2">{n.epicId ? <>Epic account <span className="font-mono">{n.epicId}</span></> : 'No Epic account linked'}</p>
         </div>

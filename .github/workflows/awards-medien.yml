@@ -1,0 +1,68 @@
+# CompHub Awards 2026 (Betreiber, 30.11.2026): Medien fuer die Awards im Release "medien" ablegen - gestartet vom Awards-Editor
+# (app/api/awards/video) oder von Hand.
+#   drive + name: ein Video aus einem oeffentlichen Google-Drive-Link holen, auf 720p H.264 (~5 Mbit/s, +faststart) umwandeln, Vorschaubild
+#                 schneiden -> awards-clip-<name>.mp4 und .jpg
+#   bilder:       Zeilen "name adresse" - Bilder (z. B. Twitch-Profilbilder) holen und als awards-bild-<name>.jpg ablegen
+# Ausgeliefert ueber /media/<datei> (lib/hiwMedien medienTyp).
+name: Awards-Medien
+on:
+  workflow_dispatch:
+    inputs:
+      drive:
+        description: 'Google-Drive-Datei-Id oder -Link (Video)'
+        required: false
+        default: ''
+      name:
+        description: 'Kurzname (a-z, 0-9, -) fuer das Video'
+        required: false
+        default: ''
+      bilder:
+        description: 'Bilder: je Zeile "name https://..."'
+        required: false
+        default: ''
+permissions:
+  contents: write
+jobs:
+  medien:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - name: Holen und umwandeln
+        env:
+          DRIVE: ${{ inputs.drive }}
+          NAME: ${{ inputs.name }}
+          BILDER: ${{ inputs.bilder }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/aus && cd /tmp/aus
+          if [ -n "$DRIVE" ]; then
+            id=$(printf '%s' "$DRIVE" | sed -E 's#.*(/d/|id=)([A-Za-z0-9_-]+).*#\2#')
+            name=$(printf '%s' "$NAME" | tr -cd 'a-z0-9-' | cut -c1-60)
+            [ -n "$id" ] && [ -n "$name" ] || { echo "Id oder Name fehlt"; exit 1; }
+            ffmpeg -hide_banner -loglevel error -nostdin -y -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 10 \
+              -i "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t" \
+              -vf "scale=-2:'min(720,ih)'" -c:v libx264 -preset medium -b:v 5M -maxrate 6M -bufsize 10M -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart "awards-clip-$name.mp4"
+            dauer=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "awards-clip-$name.mp4")
+            ffmpeg -hide_banner -loglevel error -y -ss "$(python3 -c "print(max(0.0, float('$dauer') * 0.4))")" -i "awards-clip-$name.mp4" -frames:v 1 -q:v 3 "awards-clip-$name.jpg"
+          fi
+          if [ -n "$BILDER" ]; then
+            printf '%s\n' "$BILDER" | while read -r bname adresse; do
+              bname=$(printf '%s' "$bname" | tr -cd 'a-z0-9-' | cut -c1-60)
+              [ -n "$bname" ] && [ -n "$adresse" ] || continue
+              case "$adresse" in https://*) ;; *) continue ;; esac
+              curl -sSL --max-time 60 -o "roh-$bname" "$adresse"
+              ffmpeg -hide_banner -loglevel error -y -i "roh-$bname" -vf "scale='min(600,iw)':-2" -q:v 3 "awards-bild-$bname.jpg"
+              rm -f "roh-$bname"
+            done
+          fi
+          ls -la
+      - name: Ablegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /tmp/aus
+          ls awards-* >/dev/null 2>&1 || { echo "Nichts abzulegen"; exit 0; }
+          gh release view medien -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create medien -R "$GITHUB_REPOSITORY" --title "Medien" --notes "Videos und Bilder fuer Posts" --prerelease
+          gh release upload medien -R "$GITHUB_REPOSITORY" awards-* --clobber

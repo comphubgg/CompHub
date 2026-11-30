@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { auszaehlen, enthuellt, liesAlleStimmen, naechsterSchritt, phaseVon, siegerVon, type Awards, type Kategorie, type Phase } from '@/lib/awards';
-import Countdown from './Countdown';
+import AwardsHero from './AwardsHero';
 import { PHASE_TEXT, nurTag, tagUndZeit, zeitraum } from './anzeige';
 import { awardsFuerAnfrage } from './fotos';
 
@@ -65,7 +65,7 @@ function Karte({ k, offen, siegerId, admin }: { k: Kategorie; offen: boolean; si
         <div className="mt-4 flex -space-x-3">
           {gesichter.map((n) => (
             // eslint-disable-next-line @next/next/no-img-element
-            <img key={n.id} src={n.bild as string} alt="" className="h-10 w-10 rounded-full border-2 border-slate-900 bg-slate-800 object-cover object-top" />
+            <img key={n.id} src={n.bild as string} alt="" suppressHydrationWarning className="h-10 w-10 rounded-full border-2 border-slate-900 bg-slate-800 object-cover object-top" />
           ))}
         </div>
       ) : null}
@@ -84,24 +84,12 @@ export default async function AwardsUebersicht() {
     try { gesamt = auszaehlen(await liesAlleStimmen(roh)).gesamt; } catch { gesamt = {}; }
   }
   return (
-    <main className="mx-auto max-w-6xl px-4 pb-24 pt-12 sm:px-6 sm:pt-16">
-      <header className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <p className="aw-kicker text-sm sm:text-base">Competitive Fortnite · Season 2026</p>
-          <h1 className="aw-anton mt-3 text-6xl leading-[0.95] sm:text-8xl">COMPHUB<br />AWARDS <span className="text-sky-400">2026</span></h1>
-          <p className="mt-5 max-w-xl text-base text-slate-300 sm:text-lg">
-            The year in competitive Fortnite, honoured. Every award is a <b className="text-sky-400">fan vote</b>: sign in and vote once per category - <b className="text-slate-100">every day</b> until {nurTag(a.phasen.abstimmung.ende ? new Date(Date.parse(a.phasen.abstimmung.ende) - 1).toISOString() : null)}.
-          </p>
-          <span className="mt-6 inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-sky-400/10 px-4 py-1.5 text-xs font-bold uppercase tracking-[0.18em] text-sky-300">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-sky-400" />{PHASE_TEXT[phase]}
-          </span>
-        </div>
-        {naechst ? <Countdown ziel={naechst.ziel} was={naechst.was} /> : null}
-      </header>
+    <>
+    <AwardsHero a={a} naechst={naechst} phaseText={PHASE_TEXT[phase]} ersteKategorie={a.kategorien[0]?.id ?? null} />
+    <main className="mx-auto max-w-6xl px-4 pb-24 pt-4 sm:px-6">
+      <section><Schritte a={a} phase={phase} /></section>
 
-      <section className="mt-12"><Schritte a={a} phase={phase} /></section>
-
-      <section className="mt-16">
+      <section id="categories" className="mt-16 scroll-mt-24">
         <h2 className="aw-kicker text-sm">Categories</h2>
         <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {a.kategorien.map((k) => {
@@ -124,5 +112,6 @@ export default async function AwardsUebersicht() {
         ))}
       </section>
     </main>
+    </>
   );
 }

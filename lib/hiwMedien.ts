@@ -21,6 +21,20 @@ export const MEDIEN: Record<string, string> = {
   'awards-shxrk-t3eny-vs-vico-malibuca-globals.jpg': 'image/jpeg',
 };
 
+/*
+ * Medien der CompHub Awards (Betreiber, 30.11.2026): Clips und Bilder, die der Editor oder der Ablauf awards-medien.yml am Release ablegt - ohne
+ * jede Datei einzeln in die Liste zu schreiben. Nur dieses Namensmuster, nichts anderes am Release.
+ */
+const AWARDS_MEDIEN = /^awards-[a-z0-9][a-z0-9-]{1,90}\.(mp4|jpg|webp|png)$/;
+const AWARDS_TYP: Record<string, string> = { mp4: 'video/mp4', jpg: 'image/jpeg', webp: 'image/webp', png: 'image/png' };
+
+/** Der Inhaltstyp einer ausgelieferten Datei - oder undefined, wenn es sie nicht gibt. */
+export function medienTyp(datei: string): string | undefined {
+  if (MEDIEN[datei]) return MEDIEN[datei];
+  const m = AWARDS_MEDIEN.exec(datei);
+  return m ? AWARDS_TYP[m[1]] : undefined;
+}
+
 export function medienQuelle(datei: string) {
   return `https://github.com/${REPO}/releases/download/medien/${encodeURIComponent(datei)}`;
 }

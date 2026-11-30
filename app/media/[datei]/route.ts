@@ -5,7 +5,7 @@
  * (206 Partial Content). Darum reicht diese Route den Abruf durch: die Range-Angabe des Browsers geht unveraendert an GitHub, Status, Laenge und
  * Content-Range kommen unveraendert zurueck, nur Inhaltstyp und Zwischenspeicher setzt sie selbst. Die Videos liegen bewusst nicht im Git (40-60 MB).
  *
- * Nur die Dateien der Liste - kein offener Durchgriff auf alles im Release.
+ * Nur die Dateien der Liste und die der Awards (awards-*.mp4/jpg/webp/png, lib/hiwMedien medienTyp) - kein offener Durchgriff auf alles im Release.
  *
  *   GET /media/hiw-match-replays.mp4      (Range: bytes=0- -> 206)
  *   HEAD /media/hiw-match-replays.mp4
@@ -14,10 +14,10 @@
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-import { MEDIEN, medienQuelle } from '@/lib/hiwMedien';
+import { medienQuelle, medienTyp } from '@/lib/hiwMedien';
 
 async function liefern(request: Request, datei: string, nurKopf: boolean) {
-  const typ = MEDIEN[datei];
+  const typ = medienTyp(datei);
   if (!typ) return new Response('Not found', { status: 404 });
   const range = request.headers.get('range');
   let r: Response;
