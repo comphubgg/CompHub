@@ -467,6 +467,22 @@ async function dienst() {
   try { vorfreunde = JSON.parse(await fs.readFile(VORFREUNDE_DATEI, 'utf8')) ?? {}; } catch { /* noch keine */ }
   // Nach einem Neustart: was mitten im Lauf war, faengt von vorn an (die Party des alten Laufs ist mit dem Prozess weg).
   for (const a of Object.values(auftraege)) if (L.OFFEN.has(a.zustand) && a.zustand !== 'wartet') { L.setzeZustand(a, 'wartet', 'service restarted'); a.bot = null; }
+  /*
+   * Der Status der Freunde (Sofort-Analyse der Creator-Sessions, lib/creatorSofort.ts, 30.11.2026): epicId -> { sessionId, seit, zuletzt, playlist, bot }.
+   * fnbr meldet ihn als "friend:presence" (EOS-Presence, FriendPresence.sessionId aus SessionIdAttributeKey). Nur im Speicher; POST /praesenz { ids }.
+   * Ungeprueft bis zur ersten echten Session mit verbundenen Bots - ohne Bots bleibt die Liste leer.
+   */
+  const praesenz = new Map();
+  const praesenzMerken = (b, p) => {
+    const id = String(p?.friend?.id ?? '').toLowerCase();
+    if (!HEX32.test(id)) return;
+    const sid = String(p?.sessionId ?? '').toLowerCase();
+    const neu = HEX32.test(sid) ? sid : null;
+    const alt = praesenz.get(id);
+    const jetzt = new Date().toISOString();
+    if ((alt?.sessionId ?? null) !== neu) log(`[bot ${b.nr}] Presence ${kurz(id)}: Match ${kurz(alt?.sessionId)} -> ${kurz(neu)}${p?.playlist ? ` (${String(p.playlist).slice(0, 40)})` : ''}`);
+    praesenz.set(id, { sessionId: neu, seit: neu ? (alt?.sessionId === neu ? alt.seit : jetzt) : null, zuletzt: jetzt, playlist: p?.playlist ? String(p.playlist).slice(0, 60) : null, bot: b.nr });
+  };
   let speichernUhr = null;
   const speichern = () => {
     if (speichernUhr) return;
@@ -579,6 +595,7 @@ async function dienst() {
         if (gesucht) p.accept().then(() => log(`[bot ${b.nr}] Anfrage von ${kurz(p.id)} angenommen`)).catch((e) => log(`[bot ${b.nr}] Anfrage von ${kurz(p.id)}: ${fehlerText(e)}`));
         else p.decline?.().then(() => log(`[bot ${b.nr}] Anfrage von ${kurz(p.id)} abgelehnt (nicht zugeteilt)`)).catch(() => {});
       });
+      c.on('friend:presence', (_vorher, nach) => { try { praesenzMerken(b, nach); } catch { /* nur Status */ } });
       c.on('party:member:joined', () => weiter());
       // Einladungen an den Bot: nur die eines Mitglieds des Teams, dessen Auftrag gerade auf den Beitritt wartet (Weg 'beitritt' - Fortnite schickt
       // eine Einladung, wenn der Spieler die Beitrittsanfrage annimmt oder den Bot selbst einlaedt). Alles andere bleibt liegen.
@@ -995,6 +1012,15 @@ async function dienst() {
       if (r.neu) log(`Vorab-Freundschaften: ${r.neu} neu gemeldet (${r.schon} schon bekannt)`);
       zuteilen(); speichern();
       return json(res, 200, { ok: true, ...r });
+    }
+    if (u.pathname === '/praesenz' && req.method === 'POST') {
+      const k = await koerper(req);
+      const raus = {};
+      for (const id of (Array.isArray(k?.ids) ? k.ids : []).slice(0, 5000)) {
+        const p = praesenz.get(String(id).replace(/-/g, '').toLowerCase());
+        if (p) raus[String(id).toLowerCase()] = p;
+      }
+      return json(res, 200, { spieler: raus });
     }
     if (u.pathname === '/vorfreunde/abfrage' && req.method === 'POST') {
       const k = await koerper(req);

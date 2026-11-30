@@ -19,6 +19,7 @@ import { karte, knopf, randKnopf, eingabe, datum } from '../../Teile';
 import SperrlisteTafel, { type SperrEintragSicht } from '@/app/components/SperrlisteTafel';
 import DropKarte from '@/app/components/drop/DropKarte';
 import type { DropKartenDaten } from '@/lib/dropFlaechen';
+import SofortSpiele from '@/app/components/sofort/SofortSpiele';
 
 interface Karte { id: string; titel: string; art: 'br' | 'reload'; rahmen: unknown }
 interface VAnmeldung { kontoId: string; epicId: string; epic: string; team: string; status: 'drin' | 'wartet' | 'abgelehnt'; zeit: number; drop: boolean }
@@ -272,6 +273,10 @@ function SessionVerwalten({ slug, v, d, senden, neu }: { slug: string; v: VSessi
         <h4 className="text-sm font-bold text-slate-200">Results</h4>
         <p className="mt-1 text-xs text-slate-500">After each game upload your replay of it (turn on Settings → Game → Record Replays; on PC the files are in %LOCALAPPDATA%\FortniteGame\Saved\Demos). Placements, elims and positions are read automatically - or enter them by hand.</p>
         {bereit === false && <p className="mt-1 text-xs text-amber-300">Replay reading is not available on the server right now - uploads wait until it is back (or enter results by hand).</p>}
+        {/* Sofort-Analyse (lib/creatorSofort): Match-ID je Spiel ab dem Start, automatische Auswertung, Ablage fuer das Replay als Rueckfall. */}
+        <div className="mt-2 overflow-hidden rounded-xl border border-zinc-800">
+          <SofortSpiele slug={slug} session={s.id} verwalter naechsteFrei={Array.from({ length: s.spieleZahl }, (_, i) => i + 1).find((nr) => !v.spiele.some((x) => x.nr === nr)) ?? null} nachUpload={() => { void neu(); }} />
+        </div>
         <ul className="mt-2 space-y-2">
           {Array.from({ length: s.spieleZahl }, (_, i) => i + 1).map((nr) => {
             const sp = v.spiele.find((x) => x.nr === nr);

@@ -134,6 +134,15 @@ export async function registerNode() {
     }
 
     /*
+     * Sofort-Analyse der Creator-Sessions (lib/creatorSofort, 30.11.2026): alle 10 s die Match-IDs laufender Sessions aus dem Status der Spieler bei den
+     * Bot-Konten, danach Epics Server-Replay laden und auswerten. Nur im Dienst "web" auf dem Server (wie oben); ohne laufende Session tut es nichts.
+     * Abschalten: CREATOR_SOFORT=aus (alles) oder CREATOR_SOFORT_IMPORT=aus (nur erkennen).
+     */
+    if (process.env.COMPHUB_VORRECHNEN !== '1' && process.env.XMPP_DIENST_URL && process.env.COMPHUB_KEIN_HINTERGRUND) {
+      setInterval(() => { void import('./lib/creatorSofort').then((m) => m.sofortTakt()).catch(() => {}); }, 10_000).unref?.();
+    }
+
+    /*
      * Bestenlisten vorbauen (Betreiber, 30.10.2026: "13 Sekunden?! Maximal 3 ... bei anderen Webseiten geht das schneller"). Die ganze Liste eines
      * Spieltags (bis 10.000 Plaetze, hundert Seiten bei Epic) zu holen dauert gut zehn Sekunden - das soll nie ein Besucher abwarten. Der Server haelt
      * deshalb selbst fertig auf der Platte (app/api/cup-leaderboard, ganz=1): jede laufende Liste hoechstens drei Minuten alt, jede in den letzten

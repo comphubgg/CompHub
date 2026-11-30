@@ -7,6 +7,9 @@
 #   flagge: steht im Server-Replay je Spieler ein Land oder eine Flagge?
 #           (16.11.2026) Alle Felder der Spielerzustaende und jeder Treffer
 #           auf country/flag/nation/locale/region/banner, aus einem Match.
+#   creator: Sofort-Analyse der Creator-Sessions (lib/creatorSofort, 30.11.2026) - liefert Epic zu einer Custom-Key-Match-Id ein Server-Replay,
+#           und wird daraus ein Creator-Spiel (derselbe Leser und dieselbe Wertung wie ein Upload, lib/creatorWertung kompaktAusReplay)?
+#           Gibt Metadaten (live, Laenge), Ladezeit, Lesezeit und je Team Platz/Elims aus. Nur lesen.
 
 name: Proben
 
@@ -14,11 +17,11 @@ on:
   workflow_dispatch:
     inputs:
       was:
-        description: 'seite, replay oder flagge'
+        description: 'seite, replay, flagge oder creator'
         required: true
         default: 'seite'
       match:
-        description: 'nur bei flagge: Match-Id'
+        description: 'nur bei flagge/creator: Match-Id'
         required: false
         default: ''
       fenster:
@@ -174,3 +177,55 @@ jobs:
             epic-flaggen.json
       - if: always()
         run: rm -f .env.local
+
+  creator:
+    if: inputs.was == 'creator' && inputs.match != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: npm ci --no-audit --no-fund
+      - name: Leser bauen
+        run: dotnet build tools/replay-voll -c Release -v q 2>&1 | tail -3
+      - name: Metadaten und Laden
+        env:
+          MATCH: ${{ inputs.match }}
+        run: |
+          node --input-type=module -e "
+          import fs from 'node:fs';
+          import { serverReplayStand, serverReplayLaden } from './lib/creatorSofortReplay.mjs';
+          const id = String(process.env.MATCH).toLowerCase().replace(/[^0-9a-f]/g, '');
+          const t0 = Date.now();
+          const m = await serverReplayStand(id).catch((e) => ({ fehler: e.message }));
+          console.log('METADATEN', JSON.stringify(m), (Date.now() - t0) + ' ms');
+          if (!m.da) process.exit(0);
+          const t1 = Date.now();
+          const b = await serverReplayLaden(id);
+          fs.writeFileSync('probe.replay', b);
+          console.log('GELADEN', b.length, 'Bytes in', (Date.now() - t1) + ' ms');
+          "
+      - name: Lesen wie ein Upload
+        run: |
+          [ -f probe.replay ] || exit 0
+          S=$(date +%s%3N)
+          REPLAY_SEKUNDEN=160 dotnet tools/replay-voll/bin/Release/net10.0/ReplayVollReplayReader.dll probe.replay > probe.json 2> probe.err || true
+          echo "GELESEN in $(( $(date +%s%3N) - S )) ms, $(wc -c < probe.json) Bytes"; tail -3 probe.err
+          node --input-type=module -e "
+          import fs from 'node:fs';
+          import { kompaktAusReplay } from './lib/creatorWertung.mjs';
+          const k = kompaktAusReplay(JSON.parse(fs.readFileSync('probe.json', 'utf8')));
+          const t = [...k.teams].sort((a, b) => (a.platz ?? 999) - (b.platz ?? 999));
+          console.log('CREATOR-SPIEL', JSON.stringify({ menschen: k.menschen, teams: k.teams.length, playlist: k.playlist ?? null, laengeSek: k.laengeSek ?? null,
+            landungen: (k.landungen ?? []).length, tode: (k.tode ?? []).length, zonen: (k.zonen ?? []).length,
+            mitEpicId: k.teams.reduce((a, x) => a + x.spieler.filter((s) => s.epicId).length, 0) }));
+          for (const x of t.slice(0, 5)) console.log('PLATZ', x.platz, x.spieler.map((s) => s.elims + ' Elims' + (s.schaden !== undefined ? ', ' + s.schaden + ' Schaden' : '')).join(' | '));
+          "
+

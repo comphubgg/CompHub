@@ -93,3 +93,10 @@ export async function lobbyVorfreundErneut(epicId: string): Promise<{ ok: boolea
 export async function lobbyVorfreundeEntfernen(quelle: string): Promise<{ ok: boolean; zahl?: number } | null> {
   return ruf<{ ok: boolean; zahl?: number }>('/vorfreunde/entfernen', { method: 'POST', body: JSON.stringify({ quelle }) });
 }
+
+/** Der Status (Presence) der Freunde der Lobby-Bots: epicId -> laufende Match-ID (lib/creatorSofort). null: Dienst nicht erreichbar. */
+export async function lobbyPraesenz(ids: string[]): Promise<Record<string, { sessionId: string | null; seit: string | null; playlist: string | null }> | null> {
+  if (!ids.length) return {};
+  const j = await ruf<{ spieler: Record<string, { sessionId: string | null; seit: string | null; playlist: string | null }> }>('/praesenz', { method: 'POST', body: JSON.stringify({ ids }) }, 3000);
+  return j?.spieler ?? null;
+}

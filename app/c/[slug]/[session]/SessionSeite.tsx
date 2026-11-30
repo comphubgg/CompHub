@@ -31,6 +31,7 @@ import TeamFlagge from '@/components/TeamFlagge';
 import EventStatistik, { type EventStatSpieler } from '@/app/components/event/EventStatistik';
 import EventPreise, { platzText, type EventPreis } from '@/app/components/event/EventPreise';
 import { knopf, randKnopf, eingabe, datum, HostedBadge, DropMap, EndKarte, type Drop, type Endkarte } from '../../Teile';
+import SofortSpiele from '@/app/components/sofort/SofortSpiele';
 
 type SpielSpieler = { name: string; elims: number; schaden: number | null; k: string | null; land: string | null; genommen?: number; treffer?: number; krit?: number; sturmSek?: number; strecke?: number };
 interface Antwort {
@@ -463,8 +464,11 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
           </div>
         );
       }
-      if (!d.spiele.length) return <p className="px-4 py-10 text-center text-sm text-slate-500">No matches played yet.</p>;
+      // Sofort-Analyse (lib/creatorSofort): erkannte Spiele mit Match-ID und Stand der Auswertung - zeigt nichts, solange nichts erkannt ist.
+      const sofort = <SofortSpiele slug={slug} session={session} />;
+      if (!d.spiele.length) return <>{sofort}<p className="px-4 py-10 text-center text-sm text-slate-500">No matches played yet.</p></>;
       return (
+        <>{sofort}
         <ul className="divide-y divide-zinc-800/70">
           {[...d.spiele].sort((a, b) => b.nr - a.nr).map((x) => {
             const sieger = x.teams.find((t) => t.platz === 1);
@@ -487,6 +491,7 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
             );
           })}
         </ul>
+        </>
       );
     }
     if (reiter === 'stats') {
