@@ -603,6 +603,27 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ type: 5, data: { flags: 64 } });
   }
 
+  /* ------------------------------------------------------- #epic-verification: "Verify with Epic Games" / "My verification" (lib/discord) */
+  if (id === 'verify:start' || id === 'verify:ich') {
+    if (!nutzer?.id) return nurFuerIhn('I could not tell who pressed that.');
+    const { verlinkeMarke, verknuepfungVon, verknuepfungMoeglich } = await import('@/lib/discordEpicKonto');
+    const da = await verknuepfungVon(nutzer.id).catch(() => null);
+    const marke = verlinkeMarke(nutzer.id);
+    if (!verknuepfungMoeglich() || !marke) return nurFuerIhn('Verification is not switched on yet - please try again later.');
+    const link = `https://www.thecomphub.com/api/auth/epic/authorize?discord=${encodeURIComponent(marke)}`;
+    if (id === 'verify:ich' && !da) return nurFuerIhn('You are not verified yet - press **Verify with Epic Games**.');
+    const embed = id === 'verify:ich'
+      ? { title: '🔐 Your verification', color: 0x22c55e, description: `You are verified as **${da!.displayName || 'your Epic account'}**.\n\nPlaying on a different Epic account now? Verify again - it replaces the old link (one Epic account per Discord account).` }
+      : { title: '🔐 Verify with Epic Games', color: 0x3b82f6, description: [
+        da ? `You are already verified as **${da.displayName || 'your Epic account'}** - verifying again replaces it.\n` : '',
+        'Press the button, sign in on the official Epic Games page and allow CompHub. Back here you get the **Verified** role and a DM.',
+        '',
+        '🔒 CompHub never sees your password - only your Epic id and display name. The link is personal, works once and for 10 minutes.',
+      ].filter((z, i) => i > 0 || z).join('\n') };
+    const knopf = { type: 2, style: 5, label: id === 'verify:ich' ? 'Verify a different account' : 'Verify with Epic Games', url: id === 'verify:ich' ? `${link}&anderes=1` : link };
+    return NextResponse.json({ type: 4, data: { embeds: [{ ...embed, footer: { text: 'CompHub · thecomphub.com' } }], components: [{ type: 1, components: [knopf] }], flags: 64, allowed_mentions: { parse: [] } } });
+  }
+
   /* ------------------------------------------------------- COMPHUB CUP: "✋ Raise hand" (#cup-support, lib/cupLobby.mjs) */
   if (id === 'cup:hand') {
     if (!nutzer?.id) return nurFuerIhn('I could not tell who pressed that.');
@@ -614,12 +635,15 @@ export async function POST(request: NextRequest) {
       // Das CompHub-Konto: Discord am Konto verknuepft, sonst ueber das per /link-account bei Epic bestaetigte Epic-Konto.
       let konto = await nachDienst('discord', discordId);
       if (!konto) { const v = await verknuepfungVon(discordId); if (v?.epicId) konto = await nachEpicId(v.epicId); }
-      if (!konto) return '✋ I could not find your CompHub account. Link Discord on https://www.thecomphub.com/cup (or use /link-account), then press again.';
-      // Ohne bestaetigtes Epic-Konto: zusaetzlich die rote "Verify first"-Nachricht mit Knopf (lib/lobbyNachrichten.mjs).
-      if (!konto.epicVerifiziert || !konto.epicId) {
-        const [{ nichtVerifiziertNachricht }, { cupEmbedNachricht }] = await Promise.all([import('@/lib/lobbyNachrichten.mjs'), import('@/lib/discord')]);
-        await cupEmbedNachricht(discordId, nichtVerifiziertNachricht()).catch(() => null);
-        return '✋ Your Epic account is not verified on CompHub yet - verify it on https://www.thecomphub.com/cup, then press again.';
+      // Ohne CompHub-Konto mit bestaetigtem Epic-Konto: die rote "Verify first"-Nachricht (lib/lobbyNachrichten.mjs) per DM, Knopf mit seinem
+      // persoenlichen Link (wie #epic-verification); die Antwort hier sagt dasselbe.
+      if (!konto || !konto.epicVerifiziert || !konto.epicId) {
+        const [{ nichtVerifiziertNachricht }, { cupEmbedNachricht }, { verlinkeMarke }] = await Promise.all([import('@/lib/lobbyNachrichten.mjs'), import('@/lib/discord'), import('@/lib/discordEpicKonto')]);
+        const marke = verlinkeMarke(discordId);
+        await cupEmbedNachricht(discordId, nichtVerifiziertNachricht(marke ? { link: `https://www.thecomphub.com/api/auth/epic/authorize?discord=${encodeURIComponent(marke)}` } : {})).catch(() => null);
+        return konto
+          ? '✋ Your Epic account is not verified yet - press **Verify with Epic Games** in #epic-verification (or verify on https://www.thecomphub.com/cup), then press again.'
+          : '✋ You are not verified - press **Verify with Epic Games** in #epic-verification, register on https://www.thecomphub.com/cup, then press again.';
       }
       const r = await cupHand(konto.id, { quelle: 'discord' });
       return handAntwort(r, Boolean((await lobbyStatus())?.aktiv));

@@ -45,6 +45,8 @@ export interface CupStand {
   benachrichtigt: Record<string, { art: 'dm' | 'chat' | 'mail'; stellung: 'drin' | 'warteliste'; zeit: number }>;
   /** Die Aushaenge in den Discord-Kanaelen (Name -> Kanal und Nachricht), damit ein zweiter Druck bearbeitet statt doppelt postet. */
   discord?: Record<string, { kanal: string; nachricht: string }>;
+  /** #epic-verification (lib/discord): Spitzname = Epic-Name nach der Verifizierung. */
+  verifizierung?: { spitzname?: boolean };
   /** Cup-Tag: gehobene Haende (Konto -> wann, woher) - lib/cupLobby.mjs. */
   haende?: Record<string, { zeit: number; quelle: 'seite' | 'discord' }>;
   /**
@@ -198,6 +200,7 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
         ohneBefoerdern: Boolean(s.lobby?.ohneBefoerdern),
         freundHinweise: s.lobby?.freundHinweise ?? {},
         sperrliste: await sperrlisteLesen('comphub'),
+        verifizierung: { spitzname: Boolean(s.verifizierung?.spitzname), gepostet: Boolean(s.discord?.['epic-verification']) },
         ergebnisGesendet: Object.keys(s.lobby?.ergebnis ?? {}).length,
         endeGesendet: Object.keys(s.lobby?.ende ?? {}).length,
       },
@@ -506,6 +509,25 @@ export async function cupLobbyEinstellen(e: { modus?: unknown; fristen?: unknown
     if (typeof e.ohneBefoerdern === 'boolean') s.lobby.ohneBefoerdern = e.ohneBefoerdern;
   });
   return { ok: true, text: 'Lobby settings saved.' };
+}
+
+/** Admin: #epic-verification posten (Kanal + Rolle "Verified" anlegen, wenn sie fehlen) und die Rechte des Bots pruefen. */
+export async function cupVerifizierungPosten(): Promise<{ ok: boolean; text: string }> {
+  const { verifizierungKanalPosten, verifizierungPruefen } = await import('@/lib/discord');
+  const s = await liesCup();
+  const r = await verifizierungKanalPosten(s.discord?.['epic-verification'] ?? null);
+  if (r.gemerkt && JSON.stringify(r.gemerkt) !== JSON.stringify(s.discord?.['epic-verification'])) await aendereCup((x) => { x.discord = { ...(x.discord ?? {}), 'epic-verification': r.gemerkt! }; });
+  const p = await verifizierungPruefen();
+  return { ok: r.ok && p.ok, text: [r.text, ...p.zeilen].join('\n') };
+}
+export async function cupVerifizierungPruefen(): Promise<{ ok: boolean; text: string }> {
+  const { verifizierungPruefen } = await import('@/lib/discord');
+  const p = await verifizierungPruefen();
+  return { ok: p.ok, text: p.zeilen.join('\n') };
+}
+export async function cupVerifizierungEinstellen(spitzname: boolean): Promise<{ ok: boolean; text: string }> {
+  await aendereCup((s) => { s.verifizierung = { ...(s.verifizierung ?? {}), spitzname }; });
+  return { ok: true, text: spitzname ? 'Verified players get their Epic name as server nickname.' : 'Nicknames stay as they are.' };
 }
 
 /** Admin: Sperrliste des CompHub Cups (lib/sperrliste.mjs) - sperren, entsperren, Spieler suchen. */

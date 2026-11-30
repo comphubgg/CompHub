@@ -181,6 +181,30 @@ cd /opt/comphub && docker compose exec -T lobby node scripts/lobby-dienst.mjs --
 
 Das Programm sagt an, wann du was klickst (Beitrittsanfrage annehmen, "Promote to Party Leader"). Am Ende: Screenshot der Tabelle schicken.
 
+## Epic-Verifizierung in Discord (#epic-verification)
+
+Auf /cup als Admin unter **Discord · Epic verification**: **Post #epic-verification**. Der Bot legt den Kanal (in COMPHUB CUP) und die Rolle
+**Verified** an, falls sie fehlen, und postet den Aushang mit **Verify with Epic Games** und **My verification**. Wer verifiziert ist, bekommt
+die Rolle und eine DM "Verified as <Epic-Name>". Ein Epic-Konto gehoert zu hoechstens einem Discord-Konto. Haekchen "Set server nickname to
+the Epic name" setzt den Spitznamen.
+
+Was du in Discord einstellen musst (Server-Einstellungen → Rollen):
+
+1. Die Rolle des CompHub-Bots braucht **Rollen verwalten** (Manage Roles); fuer den Spitznamen auch **Spitznamen verwalten** (Manage Nicknames);
+   fuer das Anlegen des Kanals **Kanaele verwalten** (Manage Channels).
+2. Die Rolle des Bots muss in der Liste **ueber** "Verified" stehen (hinziehen) - sonst darf er sie nicht vergeben.
+3. **Check bot permissions** auf /cup sagt dir genau, was noch fehlt.
+
+Wer ohne Verifizierung in Discord die Hand hebt, bekommt die rote Nachricht mit seinem persoenlichen Verify-Link.
+
+## Sperrliste und Freundesliste
+
+- **Ban list · CompHub Cup** (unten auf /cup): Spieler suchen (Epic-Name) oder Epic-Id einfuegen, Grund optional, **Ban** / **unban**. Gilt
+  nur fuer den CompHub Cup - jeder Creator hat unter /c/<slug>/manage seine eigene Liste. Gesperrte koennen sich nicht anmelden (neutrale
+  Absage), werden nicht ausgewaehlt, und der Bot setzt keinen Schluessel, solange einer in der Party sitzt.
+- Die Bots nehmen nur Freundschaftsanfragen ihrer zugeteilten Spieler an, alle anderen lehnen sie ab. Nach dem Cup: **Clean up bot friends**
+  (loest die Freundschaften mit den Cup-Spielern, ~0,6 s je Spieler, im Hintergrund).
+
 ## Wenn etwas nicht klappt
 
 | Was du siehst | Was es heisst | Was du tust |

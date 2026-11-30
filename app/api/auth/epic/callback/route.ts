@@ -13,7 +13,7 @@ import { merkeKonto } from '@/lib/eigeneAuswertung';
 import { vipAus } from '@/lib/vipCookie';
 import { zugangEpicSetzen } from '@/lib/vipZugaenge';
 import { vollstaendigeFreunde } from '@/lib/epicFreundeStatus';
-import { verknuepfeAusEpic, discordSeite } from '@/lib/discordEpicKonto';
+import { verknuepfeAusEpic, discordSeite, leseMarke } from '@/lib/discordEpicKonto';
 
 // Der Rueckweg von Epic Games - die Verknuepfung wird hier festgemacht.
 //
@@ -143,7 +143,17 @@ export async function GET(req: NextRequest) {
      * Seite, keine Freundesliste. Die Marke kommt aus dem Cookie, das authorize nur bei gueltiger Unterschrift gesetzt hat; geprueft wird sie hier erneut.
      */
     if (req.cookies.get('epic_oauth_art')?.value === 'discord') {
-      const r = await verknuepfeAusEpic(req.cookies.get('epic_discord')?.value ?? '', epicId, epicName);
+      const marke = req.cookies.get('epic_discord')?.value ?? '';
+      const discordId = leseMarke(marke)?.discordId ?? null;
+      const r = await verknuepfeAusEpic(marke, epicId, epicName);
+      // #epic-verification: Rolle "Verified", DM "Verified as ...", auf Wunsch Spitzname = Epic-Name (lib/discord nachEpicVerifizierung).
+      if (r.ok && discordId) {
+        try {
+          const { liesCup } = await import('@/lib/comphubCup');
+          const spitzname = Boolean((await liesCup()).verifizierung?.spitzname);
+          await (await import('@/lib/discord')).nachEpicVerifizierung(discordId, epicName, { spitzname });
+        } catch { /* die Verknuepfung steht trotzdem */ }
+      }
       return aufraeumen(discordSeite(r.ok ? 'ok' : r.grund, epicName));
     }
 

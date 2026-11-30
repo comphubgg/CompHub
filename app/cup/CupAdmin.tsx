@@ -107,6 +107,18 @@ export default function CupAdmin({ stand, neu }: { stand: Auskunft; neu: () => P
       {meldung && <pre className="mt-4 whitespace-pre-wrap rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-3 text-xs text-slate-200">{meldung}</pre>}
 
       {geschlossen && <LobbyTafel stand={stand} neu={neu} tu={tu} laeuft={laeuft} />}
+      <div className="mt-6 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 text-sm">
+        <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-sky-300">Discord · Epic verification</h3>
+        <p className="mt-1 text-[11px] text-slate-500">#epic-verification with &quot;Verify with Epic Games&quot; and &quot;My verification&quot;; verified players get the role &quot;Verified&quot; and a DM. The bot needs &quot;Manage Roles&quot;, and its role must be above &quot;Verified&quot;.</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" className={knopf} disabled={!!laeuft} onClick={() => void tu('verifizierung-posten')}>{a.lobby.verifizierung.gepostet ? 'Update #epic-verification' : 'Post #epic-verification'}</button>
+          <button type="button" className={knopf} disabled={!!laeuft} onClick={() => void tu('verifizierung-pruefen')}>Check bot permissions</button>
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            <input type="checkbox" checked={a.lobby.verifizierung.spitzname} disabled={!!laeuft} onChange={(e) => void tu('verifizierung-spitzname', { an: e.target.checked })} className="accent-sky-500" />
+            Set server nickname to the Epic name (needs &quot;Manage Nicknames&quot;)
+          </label>
+        </div>
+      </div>
       <div className="mt-6">
         <SperrlisteTafel titel="Ban list · CompHub Cup" liste={a.lobby.sperrliste} senden={async (was, daten) => {
           const r = await fetch('/api/comphub-cup/admin', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ was, ...daten }) });

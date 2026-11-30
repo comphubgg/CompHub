@@ -4392,3 +4392,120 @@ export async function cupEmbedNachricht(discordId: string, inhalt: { embeds: unk
   }
   return letzterStatus === 401 ? 'token' : null;
 }
+
+/* ------------------------------------------------------ Epic-Verifizierung in Discord (#epic-verification, Rolle "Verified") */
+/*
+ * Betreiber, 30.11.2026: "wie Server mit Yunite". Ein Aushang in #epic-verification (Admin-Knopf auf /cup; der Kanal entsteht in COMPHUB CUP, wenn
+ * er fehlt) mit zwei Knoepfen:
+ *   "Verify with Epic Games" (verify:start) -> nur fuer ihn eine Antwort mit seinem persoenlichen Link (lib/discordStats verknuepfenAnleitung: unterschriebene
+ *     Marke, 10 Minuten, einmal) -> offizielle Epic-Anmeldung der Seite -> app/api/auth/epic/callback speichert Discord-Id <-> Epic-Id (lib/discordEpicKonto,
+ *     je Epic-Konto hoechstens ein Discord-Konto und umgekehrt) und ruft nachEpicVerifizierung: Rolle "Verified", DM "Verified as <Epic-Name>",
+ *     auf Wunsch der Spitzname = Epic-Name.
+ *   "My verification" (verify:ich) -> mit welchem Epic-Konto er verknuepft ist, Knopf zum Neu-Verknuepfen (anderes Konto).
+ * Discord-Rechte: der Bot braucht "Manage Roles" (fuer den Spitznamen "Manage Nicknames"), und seine Rolle muss in der Rollenliste UEBER "Verified"
+ * stehen - verifizierungPruefen() sagt dem Admin genau, was fehlt.
+ */
+export const VERIFIZIERT_ROLLE = 'Verified';
+export const VERIFIZIERUNG_KANAL = 'epic-verification';
+const RECHT_ADMIN = BigInt(0x8);
+const RECHT_ROLLEN = BigInt(0x10000000);
+const RECHT_SPITZNAME = BigInt(0x8000000);
+
+async function rolleVerifiziert(anlegen: boolean): Promise<{ id: string; position: number } | null> {
+  const rollen = await ruf(`/guilds/${SERVER}/roles`, 'GET');
+  const l = Array.isArray(rollen) ? (rollen as Array<{ id: string; name: string; position: number }>) : [];
+  const da = l.find((r) => r.name.toLowerCase() === VERIFIZIERT_ROLLE.toLowerCase());
+  if (da) return { id: da.id, position: da.position };
+  if (!anlegen) return null;
+  const neu = await ruf(`/guilds/${SERVER}/roles`, 'POST', { name: VERIFIZIERT_ROLLE, color: 0x22c55e, hoist: false, mentionable: false, permissions: '0' }) as { id?: string; position?: number } | null;
+  return neu?.id ? { id: neu.id, position: neu.position ?? 1 } : null;
+}
+
+/** Was der Bot darf - fuer die Admin-Tafel: { ok, zeilen } mit genau dem, was in Discord fehlt. */
+export async function verifizierungPruefen(): Promise<{ ok: boolean; zeilen: string[] }> {
+  if (!discordDa()) return { ok: false, zeilen: ['No Discord bot token on the server.'] };
+  const ich = await ruf('/users/@me', 'GET') as { id?: string } | null;
+  if (!ich?.id) return { ok: false, zeilen: [letzterStatus === 401 ? CUP_TOKEN_FEHLT : `Discord did not answer (${letzterStatus}).`] };
+  const [mitglied, rollenRoh] = await Promise.all([ruf(`/guilds/${SERVER}/members/${ich.id}`, 'GET'), ruf(`/guilds/${SERVER}/roles`, 'GET')]);
+  const rollen = Array.isArray(rollenRoh) ? (rollenRoh as Array<{ id: string; name: string; position: number; permissions: string }>) : [];
+  const meine = new Set(((mitglied as { roles?: string[] } | null)?.roles ?? []));
+  const botRollen = rollen.filter((r) => meine.has(r.id) || r.id === SERVER);
+  let rechte = BigInt(0);
+  for (const r of botRollen) rechte |= BigInt(r.permissions || '0');
+  const admin = (rechte & RECHT_ADMIN) !== BigInt(0);
+  const hoechste = Math.max(0, ...botRollen.filter((r) => r.id !== SERVER).map((r) => r.position));
+  const verifiziert = rollen.find((r) => r.name.toLowerCase() === VERIFIZIERT_ROLLE.toLowerCase());
+  const zeilen: string[] = [];
+  let ok = true;
+  if (!admin && (rechte & RECHT_ROLLEN) === BigInt(0)) { ok = false; zeilen.push('✗ The bot lacks "Manage Roles" - Server Settings → Roles → (bot role) → enable Manage Roles.'); } else zeilen.push('✓ Manage Roles');
+  if (!admin && (rechte & RECHT_SPITZNAME) === BigInt(0)) zeilen.push('• No "Manage Nicknames" - only needed if nicknames should become the Epic name.'); else zeilen.push('✓ Manage Nicknames');
+  if (!verifiziert) zeilen.push(`• Role "${VERIFIZIERT_ROLLE}" does not exist yet - it is created with the first verification (or when you post the channel).`);
+  else if (verifiziert.position >= hoechste) { ok = false; zeilen.push(`✗ The bot's role is BELOW "${VERIFIZIERT_ROLLE}" - Server Settings → Roles: drag the bot's role above "${VERIFIZIERT_ROLLE}".`); } else zeilen.push(`✓ Bot role is above "${VERIFIZIERT_ROLLE}"`);
+  return { ok, zeilen };
+}
+
+/** Der Aushang in #epic-verification (anlegen, wenn er fehlt; ein zweiter Druck bearbeitet ihn). gemerkt: { kanal, nachricht } oder null. */
+export async function verifizierungKanalPosten(gemerkt: { kanal: string; nachricht: string } | null): Promise<{ ok: boolean; text: string; gemerkt: { kanal: string; nachricht: string } | null }> {
+  if (!discordDa()) return { ok: false, text: 'No Discord bot token on the server.', gemerkt };
+  const kanaele = await alleKanaele();
+  if (!kanaele.length) return { ok: false, text: letzterStatus === 401 ? CUP_TOKEN_FEHLT : `Discord did not answer (${letzterStatus}).`, gemerkt };
+  const kategorie = kanaele.find((k) => k.type === 4 && namensKern(k.name).replace(/[^a-z0-9]+/g, ' ').trim() === 'comphub cup');
+  let kanal = kanaele.find((k) => k.type === 0 && (gleich(k.name, VERIFIZIERUNG_KANAL) || namensKern(k.name).endsWith(VERIFIZIERUNG_KANAL)))?.id ?? null;
+  if (!kanal) {
+    kanal = idAus(await ruf(`/guilds/${SERVER}/channels`, 'POST', { name: VERIFIZIERUNG_KANAL, type: 0, ...(kategorie ? { parent_id: kategorie.id } : {}), topic: 'Verify your Epic Games account - needed for cups and customs.' }));
+    if (!kanal) return { ok: false, text: `Could not create #${VERIFIZIERUNG_KANAL} (${letzterStatus}) - does the bot have "Manage Channels"?`, gemerkt };
+  }
+  await rolleVerifiziert(true);
+  const inhalt = {
+    embeds: [{
+      title: '🔐 Verify your Epic Games account',
+      color: 0x3b82f6,
+      description: [
+        'To play CompHub cups and customs, link your **Epic Games** account once.',
+        '',
+        '**1.** Press **Verify with Epic Games** - you get a personal link (only you see it).',
+        '**2.** Sign in with Epic Games on the official Epic page and allow CompHub.',
+        `**3.** Done: you get the **${VERIFIZIERT_ROLLE}** role and a DM from CompHub.`,
+        '',
+        '🔒 CompHub never sees your password - only your Epic account id and display name (public info). One Epic account per Discord account.',
+        'Changed accounts? **My verification** → verify again.',
+      ].join('\n'),
+      footer: { text: 'CompHub · thecomphub.com' },
+    }],
+    components: [{ type: 1, components: [
+      { type: 2, style: 3, label: 'Verify with Epic Games', custom_id: 'verify:start', emoji: { name: '✅' } },
+      { type: 2, style: 2, label: 'My verification', custom_id: 'verify:ich' },
+    ] }],
+    allowed_mentions: { parse: [] },
+  };
+  if (gemerkt?.kanal === kanal && idAus(await ruf(`/channels/${kanal}/messages/${gemerkt.nachricht}`, 'PATCH', inhalt))) {
+    return { ok: true, text: `#${VERIFIZIERUNG_KANAL}: updated.`, gemerkt };
+  }
+  const id = idAus(await ruf(`/channels/${kanal}/messages`, 'POST', inhalt));
+  if (!id) return { ok: false, text: `#${VERIFIZIERUNG_KANAL}: Discord refused the post (${letzterStatus}).`, gemerkt };
+  await ruf(`/channels/${kanal}/pins/${id}`, 'PUT');
+  return { ok: true, text: `#${VERIFIZIERUNG_KANAL}: posted.`, gemerkt: { kanal, nachricht: id } };
+}
+
+/**
+ * Nach der Epic-Anmeldung (app/api/auth/epic/callback, Weg "discord"): Rolle "Verified", DM "Verified as <Epic-Name>", auf Wunsch der Spitzname.
+ * Scheitert die Rolle (Rechte/Reihenfolge), steht es in der DM nicht - der Admin sieht es unter verifizierungPruefen.
+ */
+export async function nachEpicVerifizierung(discordId: string, epicName: string, { spitzname = false } = {}): Promise<{ rolle: boolean; dm: boolean; spitzname: boolean | null }> {
+  if (!discordDa() || !/^\d{5,25}$/.test(discordId)) return { rolle: false, dm: false, spitzname: null };
+  const rolle = await rolleVerifiziert(true);
+  let rolleOk = false;
+  if (rolle) { await ruf(`/guilds/${SERVER}/members/${discordId}/roles/${rolle.id}`, 'PUT'); rolleOk = letzterStatus === 204 || letzterStatus === 200; }
+  let nick: boolean | null = null;
+  if (spitzname && epicName) { await ruf(`/guilds/${SERVER}/members/${discordId}`, 'PATCH', { nick: epicName.slice(0, 32) }); nick = letzterStatus === 200 || letzterStatus === 204; }
+  const dm = await direktnachricht(discordId, {
+    embeds: [{
+      title: '✅ Verified',
+      color: 0x22c55e,
+      description: `You are verified as **${epicName || 'your Epic account'}**.${rolleOk ? ` You now have the **${VERIFIZIERT_ROLLE}** role.` : ''}\n\nYou can raise your hand and play CompHub cups and customs. Changed accounts? Use **My verification** in #${VERIFIZIERUNG_KANAL}.`,
+      footer: { text: 'CompHub · thecomphub.com' },
+    }],
+    allowed_mentions: { parse: [] },
+  });
+  return { rolle: rolleOk, dm, spitzname: nick };
+}

@@ -105,7 +105,14 @@ export async function verknuepfungVon(discordId: string): Promise<{ epicId: stri
   return e ? { epicId: e.epicId, displayName: e.displayName } : null;
 }
 
-export type VerknuepfenErgebnis = { ok: true; ersetzt: boolean } | { ok: false; grund: 'aus' | 'marke' | 'verbraucht' | 'speichern' };
+export type VerknuepfenErgebnis = { ok: true; ersetzt: boolean } | { ok: false; grund: 'aus' | 'marke' | 'verbraucht' | 'speichern' | 'vergeben' };
+
+/** Mit welchem Discord-Konto ist dieses Epic-Konto verknuepft? (je Epic-Konto hoechstens eines) */
+async function discordVonEpic(epicId: string): Promise<string | null> {
+  const roh = await speicher.lies(dateiE(epicId)).catch(() => null);
+  if (!roh) return null;
+  try { const j = JSON.parse(roh.toString('utf8')) as { e?: string }; return (j.e ? entschluesseln<{ discordId: string }>(j.e)?.discordId : null) ?? null; } catch { return null; }
+}
 
 /**
  * Aus dem Rueckweg von Epic (app/api/auth/epic/callback, epic_oauth_art=discord): die Marke pruefen und discordId -> epicId speichern.
@@ -115,6 +122,9 @@ export async function verknuepfeAusEpic(marke: string, epicId: string, displayNa
   if (!verknuepfungMoeglich()) return { ok: false, grund: 'aus' };
   const m = leseMarke(marke);
   if (!m || !/^[0-9a-f]{32}$/.test(epicId)) return { ok: false, grund: 'marke' };
+  // Ein Epic-Konto gehoert hoechstens zu einem Discord-Konto (und umgekehrt: der neue Eintrag ersetzt den alten dieses Discord-Kontos).
+  const anderer = await discordVonEpic(epicId);
+  if (anderer && anderer !== m.discordId) return { ok: false, grund: 'vergeben' };
   if (!(await markeVerbrauchen(m.nonce).catch(() => false))) return { ok: false, grund: 'verbraucht' };
   const alt = await liesEintrag(m.discordId).catch(() => null);
   const e: Eintrag = { discordId: m.discordId, epicId, displayName: displayName.slice(0, 60), seit: new Date().toISOString() };
@@ -153,12 +163,13 @@ export async function probeAblage(): Promise<string> {
 }
 
 /** Die einfache Seite nach /link-account (Discord): ob es geklappt hat - englisch wie der Bot. */
-export function discordSeite(stand: 'ok' | 'aus' | 'marke' | 'verbraucht' | 'speichern', name: string): NextResponse {
+export function discordSeite(stand: 'ok' | 'aus' | 'marke' | 'verbraucht' | 'speichern' | 'vergeben', name: string): NextResponse {
   const text: Record<typeof stand, [string, string]> = {
-    ok: ['Epic account linked', `${name ? `Linked to <b>${name.replace(/[<>&"]/g, '')}</b>. ` : ''}You can close this tab and use <code>/stats</code> in Discord.`],
+    ok: ['Epic account linked', `${name ? `Verified as <b>${name.replace(/[<>&"]/g, '')}</b>. ` : ''}You can close this tab - back in Discord you have the Verified role and a DM from CompHub.`],
     aus: ['Linking is not available', 'Linking accounts is not switched on yet. Please try again later.'],
     marke: ['Link expired', 'This link is only valid for 10 minutes. Run <code>/link-account</code> in Discord again.'],
     verbraucht: ['Link already used', 'This link was already used. Run <code>/link-account</code> in Discord again if you want to link another account.'],
+    vergeben: ['Epic account already linked', 'This Epic account is already linked to another Discord account. One Epic account per Discord account - unlink it there first (<code>/unlink-account</code>) or write in #cup-support.'],
     speichern: ['Something went wrong', 'Your account could not be saved just now. Please run <code>/link-account</code> again in a minute.'],
   };
   const [titel, satz] = text[stand];
