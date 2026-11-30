@@ -63,7 +63,7 @@ export default function AwardsBanner() {
           </p>
           <p className="mt-1 text-sm text-slate-300">
             {abstimmung
-              ? `${s.kategorien ?? ''} categories · one vote per category per day · signed-in users only`
+              ? `${s.kategorien ? `${s.kategorien} ${s.kategorien === 1 ? 'category' : 'categories'} · ` : ''}one vote per category per day · signed-in users only`
               : s.naechster?.was ?? 'See the winners'}
           </p>
         </div>
