@@ -4,6 +4,7 @@ import { t } from "@/app/lib/i18n";
 import { holeDienst } from '@/lib/dienstZugaenge';
 import { rueckwegVon } from '@/lib/oeffentlicheAdresse';
 import { sitzungsDomain } from '@/lib/cookieDomain';
+import { merkeVerknuepfen } from '@/lib/dienstVerknuepfen';
 
 /*
  * Bei jeder Anfrage neu ausfuehren.
@@ -51,6 +52,8 @@ export async function GET(req: NextRequest) {
     });
   }
   // Fuer die ganze Domain: der Rueckweg kommt ueber thecomphub.com ohne www (lib/oeffentlicheAdresse).
+  // Twitch an das angemeldete Konto haengen (?zweck=verknuepfen&zurueck=/cup) - lib/dienstVerknuepfen.
+  merkeVerknuepfen(req, response, 'twitch');
   response.cookies.set("twitch_oauth_state", state, {
     ...sitzungsDomain(req),
     httpOnly: true,

@@ -1,0 +1,40 @@
+import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
+import { kontoAus, nachId } from '@/lib/konten';
+import { istAdminAnfrage } from '@/lib/adminPruefung';
+import { cupAuskunft, cupAnmelden, cupAbstimmen, cupZurueckziehen } from '@/lib/comphubCup';
+
+/*
+ * COMPHUB CUP #1 (/cup) - lib/comphubCup.ts.
+ *
+ *   GET                                         -> Zaehler, Stand, die eigene Anmeldung (Admin: die ganze Liste)
+ *   POST { was: 'anmelden', mitspieler, bedingungen } -> anmelden oder Mitspieler aendern (Konto + bestaetigtes Epic-Konto)
+ *   POST { was: 'stimme', modus }               -> abstimmen / Stimme aendern
+ *   POST { was: 'zurueckziehen' }               -> abmelden
+ */
+
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+
+async function ich() {
+  const id = kontoAus((await cookies()).get('streamer_dashboard_konto')?.value);
+  const k = id ? await nachId(id) : null;
+  return k && !k.gesperrt ? k : null;
+}
+
+export async function GET() {
+  const [k, admin] = await Promise.all([ich(), istAdminAnfrage()]);
+  return NextResponse.json(await cupAuskunft(k, admin), { headers: { 'Cache-Control': 'no-store' } });
+}
+
+export async function POST(request: Request) {
+  const k = await ich();
+  if (!k) return NextResponse.json({ ok: false, fehler: 'Please sign in to your CompHub account first.' }, { status: 401 });
+  const koerper = await request.json().catch(() => ({})) as Record<string, unknown>;
+  const was = String(koerper.was ?? '');
+  const r = was === 'anmelden' ? await cupAnmelden(k, { mitspieler: koerper.mitspieler, bedingungen: koerper.bedingungen })
+    : was === 'stimme' ? await cupAbstimmen(k, String(koerper.modus ?? ''))
+      : was === 'zurueckziehen' ? await cupZurueckziehen(k)
+        : { ok: false, fehler: 'Unknown action.' };
+  return NextResponse.json({ ...r, stand: await cupAuskunft(k, await istAdminAnfrage()) }, { status: r.ok ? 200 : 400 });
+}

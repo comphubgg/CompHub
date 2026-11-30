@@ -20,11 +20,13 @@ import { sichtbarerTakt, geteilterAbruf, vergissAbruf } from '@/app/lib/takt';
  * heraus - fuer alle ausser dem Admin, der ihn weiterhin sieht, mit einer
  * kleinen Marke daneben.
  */
-const navItems = [
+const navItems: Array<{ href: string; label: string; schluessel: string; gold?: boolean }> = [
   { href: '/', label: 'Home', schluessel: 'home' },
   { href: '/streams', label: 'Streams', schluessel: 'streams' },
   { href: '/power-rankings', label: 'Rankings', schluessel: 'rankings' },
   { href: '/events', label: 'Events', schluessel: 'events' },
+  // Der erste offizielle CompHub-Cup (Betreiber, 30.11.2026): golden und etwas groesser, gleich neben Events.
+  { href: '/cup', label: 'CompHub Cup', schluessel: 'cup', gold: true },
   { href: '/statistics', label: 'Statistiken', schluessel: 'statistiken' },
   // Prognosen und Archiv stehen bewusst nicht in der Leiste - der Betreiber:
   // "Prediction und Archiv soll oben in der Taskleiste nicht sein." Das
@@ -314,14 +316,17 @@ export default function MainHeader({ sektionenAnfang }: {
                         : eigen === 'offline' ? t('Offline — nur du siehst das hier')
                         : undefined}
                       aria-current={istAktiv(pathname, item.href) ? 'page' : undefined}
-                      className={`flex items-center gap-1.5 px-[0.9rem] py-2.5
+                      className={item.gold
+                        ? `flex items-center gap-1.5 px-[0.9rem] py-2.5 text-[1.05rem] font-extrabold tracking-tight transition ${
+                          istAktiv(pathname, item.href) ? 'text-amber-300' : 'text-amber-400 hover:text-amber-300'}`
+                        : `flex items-center gap-1.5 px-[0.9rem] py-2.5
                                   text-[0.95rem] font-semibold transition ${
                         istAktiv(pathname, item.href)
                           ? 'text-slate-100'
                           : 'text-slate-400 hover:text-slate-100'
                       }`}
                     >
-                      <T>{item.label}</T>
+                      {item.gold ? <span>🏆 {item.label}</span> : <T>{item.label}</T>}
                       {eigen !== 'online' && (
                         <span aria-hidden
                           className={`h-1.5 w-1.5 rounded-full ${eigen === 'standby'
@@ -440,10 +445,10 @@ export default function MainHeader({ sektionenAnfang }: {
                 onClick={() => setMenueOffen(false)}
                 aria-current={istAktiv(pathname, item.href) ? 'page' : undefined}
                 className={`flex items-center gap-2 rounded-lg px-3 py-3 text-base
-                            transition ${istAktiv(pathname, item.href)
+                            transition ${item.gold ? 'font-extrabold text-amber-400' : ''} ${istAktiv(pathname, item.href)
                     ? 'bg-zinc-800 text-slate-100'
                     : 'text-slate-300 active:bg-zinc-900'}`}>
-                <T>{item.label}</T>
+                {item.gold ? <span className="text-amber-400">🏆 {item.label}</span> : <T>{item.label}</T>}
                 {eigen !== 'online' && (
                   <span aria-hidden
                     className={`h-1.5 w-1.5 rounded-full ${eigen === 'standby'

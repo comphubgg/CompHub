@@ -12,6 +12,7 @@ import { geraetAus, geraetText } from '@/lib/geraet';
 import { schickeAlarm } from '@/lib/discord';
 import { holeDienst } from '@/lib/dienstZugaenge';
 import { rueckwegVon } from '@/lib/oeffentlicheAdresse';
+import { verknuepfeMitSitzung, vergissVerknuepfen, willVerknuepfen } from '@/lib/dienstVerknuepfen';
 
 // Der Rueckweg von Twitch.
 //
@@ -165,6 +166,14 @@ export async function GET(req: NextRequest) {
       return fertig;
     }
     if (!nutzer?.id) return zurueck(req, '/sign-in?fehler=profil');
+
+    // An das angemeldete Konto haengen statt anmelden (COMPHUB CUP: Streams am Cup-Tag) - lib/dienstVerknuepfen.
+    if (willVerknuepfen(req, 'twitch')) {
+      const fertig = zurueck(req, await verknuepfeMitSitzung(req, 'twitch', nutzer.id, nutzer.login || nutzer.display_name || ''));
+      vergissVerknuepfen(req, fertig, 'twitch');
+      fertig.cookies.set('twitch_oauth_state', '', { path: '/', maxAge: 0 });
+      return fertig;
+    }
 
     /*
      * Ein VIP-Schluessel wird mit Twitch bestaetigt (app/components/VipFenster): kein Konto anlegen, nur pruefen, ob das Twitch-Konto das ist,

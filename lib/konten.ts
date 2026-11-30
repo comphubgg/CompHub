@@ -48,6 +48,8 @@ export interface Konto {
   passwort?: string;
   /** Verknuepfte Anmeldedienste, je Dienst die dortige Konto-Id. */
   dienste?: { twitch?: string; discord?: string; google?: string };
+  /** Der Name beim Dienst, wenn er ueber "verknuepfen" an ein bestehendes Konto kam (lib/dienstVerknuepfen) - z. B. der Twitch-Login fuer die Streams am Cup-Tag. */
+  dienstNamen?: { twitch?: string; discord?: string };
   /** Ist die Adresse bestaetigt? */
   bestaetigt: boolean;
   /** Der offene Bestaetigungsschluessel, solange sie es nicht ist. */

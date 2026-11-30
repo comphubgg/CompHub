@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { holeDienst } from '@/lib/dienstZugaenge';
 import { rueckwegVon } from '@/lib/oeffentlicheAdresse';
 import { sitzungsDomain } from '@/lib/cookieDomain';
+import { merkeVerknuepfen } from '@/lib/dienstVerknuepfen';
 
 // Der Hinweg zu Discord.
 //
@@ -48,6 +49,8 @@ export async function GET(req: NextRequest) {
   const antwort = NextResponse.redirect(
     `https://discord.com/api/oauth2/authorize?${params.toString()}`);
   // Fuer www und die Domain ohne www - der Rueckweg kommt ohne www an.
+  // Discord an das angemeldete Konto haengen (?zweck=verknuepfen&zurueck=/cup) - lib/dienstVerknuepfen.
+  merkeVerknuepfen(req, antwort, 'discord');
   antwort.cookies.set('discord_oauth_state', state, {
     ...sitzungsDomain(req),
     httpOnly: true,

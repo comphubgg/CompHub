@@ -1,0 +1,43 @@
+import { NextResponse } from 'next/server';
+import { istAdminAnfrage } from '@/lib/adminPruefung';
+import {
+  cupSchliessen, cupWiederOeffnen, cupAuswahlSetzen, cupEntfernen, cupEinstellen, cupBenachrichtigen, cupKanaeleAushaengen,
+} from '@/lib/comphubCup';
+
+/*
+ * COMPHUB CUP #1 - die Admin-Knoepfe auf /cup (nur Admin, serverseitig geprueft).
+ *
+ *   { was: 'schliessen', modus? }        "500 reached": Abstimmung zu, Modus fest, Auswahl nach Anmelde-Reihenfolge, Meldung in #cup-announcements
+ *   { was: 'oeffnen' }                   Abstimmung wieder auf (Auswahl verfaellt)
+ *   { was: 'auswahl', schluessel, drin } ein Team hinein / heraus
+ *   { was: 'entfernen', id }             eine Anmeldung loeschen
+ *   { was: 'einstellen', cupTag?, karte? } Cup-Tag-Bereiche freischalten, Link der Drop Map
+ *   { was: 'benachrichtigen' }           alle: drin oder Warteliste (Discord-DM, sonst E-Mail)
+ *   { was: 'kanaele' }                   die Aushaenge in die Kanaele der Kategorie COMPHUB CUP
+ */
+
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+// Benachrichtigen schickt bis zu ein paar hundert Nachrichten mit Pausen dazwischen.
+export const maxDuration = 300;
+
+export async function POST(request: Request) {
+  if (!await istAdminAnfrage()) return NextResponse.json({ ok: false, text: 'not allowed' }, { status: 403 });
+  const k = await request.json().catch(() => ({})) as Record<string, unknown>;
+  try {
+    const r = k.was === 'schliessen' ? await cupSchliessen(k.modus ? String(k.modus) : undefined)
+      : k.was === 'oeffnen' ? await cupWiederOeffnen()
+        : k.was === 'auswahl' ? await cupAuswahlSetzen(String(k.schluessel ?? ''), k.drin === true)
+          : k.was === 'entfernen' ? await cupEntfernen(String(k.id ?? ''))
+            : k.was === 'einstellen' ? await cupEinstellen({
+              ...(typeof k.cupTag === 'boolean' ? { cupTag: k.cupTag } : {}),
+              ...(typeof k.karte === 'string' ? { karte: k.karte } : {}),
+            })
+              : k.was === 'benachrichtigen' ? await cupBenachrichtigen()
+                : k.was === 'kanaele' ? await cupKanaeleAushaengen()
+                  : { ok: false, text: 'Unknown action.' };
+    return NextResponse.json(r, { status: r.ok ? 200 : 207 });
+  } catch (e) {
+    return NextResponse.json({ ok: false, text: (e as Error).message }, { status: 500 });
+  }
+}

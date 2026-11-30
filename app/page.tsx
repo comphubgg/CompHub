@@ -15,6 +15,7 @@ import Rollzahl from '@/app/components/Rollzahl';
 import Lieblinge from '@/app/components/Lieblinge';
 import LiveDemnaechst from '@/app/components/LiveDemnaechst';
 import KopfSuche from '@/app/components/KopfSuche';
+import CupBanner from '@/app/components/CupBanner';
 
 /** Ein Platz in der Preisgeldliste der Startseite. */
 interface Geldplatz {
@@ -382,6 +383,9 @@ export default function Startseite() {
             {/* Der Weg auf den Server - Updates, Support, Zugang per Knopf. */}
             <DiscordKnopf art="rand" />
           </div>
+
+          {/* Der erste offizielle CompHub-Cup (Betreiber, 30.11.2026) - gross angekuendigt, fuehrt auf /cup. */}
+          <CupBanner />
         </div>
 
         {/* --------------------------------------------------- Die Zahlen */}

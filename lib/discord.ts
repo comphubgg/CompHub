@@ -6,6 +6,7 @@ import { willkommen, WILLKOMMEN_MARKE, STATS_BEFEHLE } from './discordVorlagen.m
 import { alleZugaenge } from './vipZugaenge';
 import { MARKE } from './marke';
 import { pruefeAnfrage, kanaeleAus, BEISPIEL, X_KONTO } from './vipFormular.mjs';
+import { kanalTexte, CUP_KANAELE } from './cupAnmeldung.mjs';
 
 /*
  * Zugangsschluessel nach Discord schicken.
@@ -4284,4 +4285,93 @@ export async function proPanel(): Promise<{ ok: boolean; kanal?: string }> {
   ablage['pro:panel'] = { kanal, ...(nachricht ? { nachricht } : {}) };
   await schreibe(ablage);
   return { ok: true, kanal };
+}
+
+/* ============================================================ COMPHUB CUP #1 (Kategorie "COMPHUB CUP") */
+
+/*
+ * Die Webseite ist die Mitte (Betreiber, 30.11.2026): Anmeldung, Abstimmung und Auswahl laufen auf /cup (lib/comphubCup.ts).
+ * Discord bekommt nur die Aushaenge in den Kanaelen, die der Betreiber selbst angelegt hat (#cup-information ... #cup-support),
+ * die Meldung bei "500 reached" in #cup-announcements und die DMs an die Angemeldeten. Texte: lib/cupAnmeldung.mjs.
+ *
+ * Wird der Bot abgewiesen (401: Token falsch oder zurueckgesetzt), hoert jeder Weg hier sofort auf und sagt es - der
+ * Betreiber muss den neuen Token in den Einstellungen des Servers eintragen.
+ */
+
+export const CUP_TOKEN_FEHLT = 'Discord rejected the bot token (401). Set the new DISCORD_BOT_TOKEN in the server settings, then press again.';
+
+/** Die Kanaele der Kategorie COMPHUB CUP (Name -> Id) und #rules - oder der Grund, warum nicht. */
+async function cupKanaele(): Promise<{ ok: true; kanal: Record<string, string> } | { ok: false; text: string }> {
+  if (!discordDa()) return { ok: false, text: 'No Discord bot token on the server.' };
+  const kanaele = await alleKanaele();
+  if (!kanaele.length) return { ok: false, text: letzterStatus === 401 ? CUP_TOKEN_FEHLT : `Discord did not answer (${letzterStatus || 'no connection'}) - try again in a minute.` };
+  const kategorie = kanaele.find((k) => k.type === 4 && namensKern(k.name).replace(/[^a-z0-9]+/g, ' ').trim() === 'comphub cup');
+  const kanal: Record<string, string> = {};
+  for (const n of CUP_KANAELE) {
+    // Erst in der Kategorie, dann auf dem ganzen Server; Emoji oder Trennzeichen vorne zaehlen nicht (namensKern).
+    const passt = (k: RoherKanal) => (k.type === 0 || k.type === 5) && (gleich(k.name, n) || namensKern(k.name).endsWith(n));
+    const treffer = kanaele.find((k) => passt(k) && kategorie && k.parent_id === kategorie.id) ?? kanaele.find(passt);
+    if (treffer) kanal[n] = treffer.id;
+  }
+  const regeln = kanaele.find((k) => k.type === 0 && /(^|-)rules$/.test(namensKern(k.name)));
+  if (regeln) kanal.rules = regeln.id;
+  return { ok: true, kanal };
+}
+
+/**
+ * Die Aushaenge in jeden Cup-Kanal: ein zweiter Druck bearbeitet die gemerkte Nachricht (kein Doppelpost), fehlt sie, kommt sie neu
+ * und wird angepinnt. Pingt niemanden. gemerkt: { [kanal]: { kanal, nachricht } } aus der Cup-Ablage - kommt geaendert zurueck.
+ */
+export async function cupKanaelePosten(gemerkt: Record<string, { kanal: string; nachricht: string }>): Promise<{
+  ok: boolean; zeilen: string[]; gemerkt: Record<string, { kanal: string; nachricht: string }>;
+}> {
+  const gefunden = await cupKanaele();
+  if (!gefunden.ok) return { ok: false, zeilen: [gefunden.text], gemerkt };
+  const texte = kanalTexte({ kanal: gefunden.kanal, einladung: (await einladung()) ?? '' });
+  const zeilen: string[] = [];
+  const neu = { ...gemerkt };
+  let ok = true;
+  for (const n of CUP_KANAELE) {
+    const kanal = gefunden.kanal[n];
+    if (!kanal) { zeilen.push(`#${n}: channel not found in COMPHUB CUP - create it and press again`); ok = false; continue; }
+    const inhalt = { ...texte[n as keyof typeof texte], allowed_mentions: { parse: [] } };
+    const alt = gemerkt[n]?.kanal === kanal ? gemerkt[n].nachricht : '';
+    if (alt && idAus(await ruf(`/channels/${kanal}/messages/${alt}`, 'PATCH', inhalt))) { zeilen.push(`#${n}: updated`); continue; }
+    if (letzterStatus === 401) return { ok: false, zeilen: [...zeilen, CUP_TOKEN_FEHLT], gemerkt: neu };
+    const id = idAus(await ruf(`/channels/${kanal}/messages`, 'POST', inhalt));
+    if (!id) {
+      zeilen.push(`#${n}: Discord refused the post (${letzterStatus}) - does the bot have "Send Messages" and "Embed Links" there?`);
+      ok = false;
+      if (letzterStatus === 401) return { ok: false, zeilen: [...zeilen, CUP_TOKEN_FEHLT], gemerkt: neu };
+      continue;
+    }
+    neu[n] = { kanal, nachricht: id };
+    await anpinnen(kanal, id);
+    zeilen.push(`#${n}: posted and pinned`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return { ok, zeilen, gemerkt: neu };
+}
+
+/** Die Meldung "Cup is ON" in #cup-announcements (mit @everyone, wenn der Bot das darf). */
+export async function cupAnkuendigen(text: string): Promise<{ ok: boolean; text: string }> {
+  const gefunden = await cupKanaele();
+  if (!gefunden.ok) return gefunden;
+  const kanal = gefunden.kanal['cup-announcements'];
+  if (!kanal) return { ok: false, text: '#cup-announcements not found.' };
+  const ok = Boolean(idAus(await ruf(`/channels/${kanal}/messages`, 'POST', { content: `@everyone\n${text}`, allowed_mentions: { parse: ['everyone'] } })));
+  return { ok, text: ok ? 'Posted in #cup-announcements.' : letzterStatus === 401 ? CUP_TOKEN_FEHLT : `#cup-announcements refused the post (${letzterStatus}).` };
+}
+
+/**
+ * Eine Nachricht an ein Mitglied: DM, und nimmt es keine an, in seinen Chat unter "Chats" (nachrichtAnMitglied).
+ * 'dm' | 'chat' | 'token' (401 - alles Weitere sinnlos) | null (nicht erreichbar, z. B. nicht auf dem Server).
+ */
+export async function cupNachricht(discordId: string, text: string): Promise<'dm' | 'chat' | 'token' | null> {
+  if (!discordDa()) return null;
+  if (await direktnachricht(discordId, { content: text, allowed_mentions: { parse: [] } })) return 'dm';
+  if (letzterStatus === 401) return 'token';
+  const chat = await nachrichtAnMitglied(discordId, text).catch(() => ({ ok: false }));
+  if (chat.ok) return 'chat';
+  return letzterStatus === 401 ? 'token' : null;
 }

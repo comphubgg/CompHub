@@ -9,6 +9,7 @@ import { ergaenzeAusDienst } from '@/lib/kontoErgaenzen';
 import { ueberHttps } from '@/lib/vipCookie';
 import { holeDienst } from '@/lib/dienstZugaenge';
 import { rueckwegVon } from '@/lib/oeffentlicheAdresse';
+import { verknuepfeMitSitzung, vergissVerknuepfen, willVerknuepfen } from '@/lib/dienstVerknuepfen';
 
 // Der Rueckweg von Discord.
 //
@@ -140,6 +141,14 @@ export async function GET(req: NextRequest) {
       email?: string; verified?: boolean; avatar?: string | null;
     };
     if (!nutzer.id) return zurueck(req, '/sign-in?fehler=profil');
+
+    // An das angemeldete Konto haengen statt anmelden (COMPHUB CUP: DM bei der Auswahl) - lib/dienstVerknuepfen.
+    if (willVerknuepfen(req, 'discord')) {
+      const fertig = zurueck(req, await verknuepfeMitSitzung(req, 'discord', nutzer.id, nutzer.username || nutzer.global_name || ''));
+      vergissVerknuepfen(req, fertig, 'discord');
+      fertig.cookies.set('discord_oauth_state', '', { path: '/', maxAge: 0 });
+      return fertig;
+    }
     if (!nutzer.email) return zurueck(req, '/sign-in?fehler=keine-email');
     if (nutzer.verified === false) {
       return zurueck(req, '/sign-in?fehler=email-unbestaetigt');
