@@ -75,7 +75,7 @@ jobs:
 
       - name: Rechnen
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           node scripts/daten-sync.mjs --herunterladen --nur epic-auth.json 2>&1 | tail -1
           node --max-old-space-size=6000 scripts/spieler-kreis.mjs
           # Die wichtigen Spieler fuer /admin/flaggen (spieler-kreis/_wichtig.json) - nach dem Kreis, der den Ordner neu anlegt.

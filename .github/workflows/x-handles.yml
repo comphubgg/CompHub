@@ -43,7 +43,7 @@ jobs:
           node-version: '22'
       - name: Ernten
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           mkdir -p aus
           MODUS="${{ inputs.modus || 'anwenden' }}"
           ARGS="--sammeln --entdecken --konten"

@@ -39,7 +39,7 @@ jobs:
 
       - name: Changelog
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           if grep -q '^ANTHROPIC_API_KEY=' .env.local; then
             npm install --silent --no-audit --no-fund --prefix "$RUNNER_TEMP/sdk" @anthropic-ai/sdk && export ANTHROPIC_SDK_ORT="$RUNNER_TEMP/sdk"
           fi

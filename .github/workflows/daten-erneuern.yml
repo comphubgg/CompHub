@@ -111,7 +111,7 @@ jobs:
         # Ein einziges Geheimnis mit dem Inhalt von .env.local - so kann beim
         # Einrichten kein einzelner Schluessel vergessen werden. Ausgegeben
         # wird davon nichts.
-        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
 
       # Holen und Sichern getrennt, nicht als ein Schritt.
       #

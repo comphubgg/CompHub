@@ -107,7 +107,7 @@ jobs:
         env:
           EPIC_SCHADEN_MINUTEN: '3'
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           node scripts/daten-sync.mjs --herunterladen --nur epic-auth.json 2>&1 | tail -1
           node scripts/epic-schaden-holen.mjs 2>&1 | tail -12
           rm -f .env.local

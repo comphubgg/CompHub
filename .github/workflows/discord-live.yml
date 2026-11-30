@@ -40,7 +40,7 @@ jobs:
 
       - name: Live melden
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           set +e
           node scripts/live-discord.mjs
           rc=$?
@@ -58,7 +58,7 @@ jobs:
           # Zu jedem seit einer halben Stunde beendeten Spieltag den fertigen Ergebnis-Post anlegen (lib/ergebnisPosts) - alle zehn Minuten.
           GEHEIM_E=$(printf '%s' "${{ secrets.ENV_LOCAL }}" | grep '^CRON_SECRET=' | cut -d= -f2- | tr -d '"\r')
           # Ohne CRON_SECRET in der Umgebung gilt der Bot-Schluessel - die Seite nimmt beide (app/api/cron/*).
-          [ -z "$GEHEIM_E" ] && GEHEIM_E=$(printf '%s' "${{ secrets.ENV_LOCAL }}" | grep '^DISCORD_BOT_TOKEN=' | cut -d= -f2- | tr -d '"\r')
+          [ -z "$GEHEIM_E" ] && GEHEIM_E="${{ secrets.DISCORD_BOT_TOKEN }}"; [ -z "$GEHEIM_E" ] && GEHEIM_E=$(printf '%s' "${{ secrets.ENV_LOCAL }}" | grep '^DISCORD_BOT_TOKEN=' | cut -d= -f2- | tr -d '"\r')
           curl -s -w ' [Ergebnis-Posts: %{http_code}]' -m 150 -H "Authorization: Bearer $GEHEIM_E" "https://www.thecomphub.com/api/cron/ergebnis-posts" || true
           echo
           # Neue Cups im Katalog als Beitrag mit Grafik nach #news (lib/newsPosts) - alle zehn Minuten.
@@ -90,7 +90,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
-          GEHEIM=$(printf '%s' "${{ secrets.ENV_LOCAL }}" | grep '^DISCORD_BOT_TOKEN=' | cut -d= -f2- | tr -d '"\r')
+          GEHEIM="${{ secrets.DISCORD_BOT_TOKEN }}"; [ -z "$GEHEIM" ] && GEHEIM=$(printf '%s' "${{ secrets.ENV_LOCAL }}" | grep '^DISCORD_BOT_TOKEN=' | cut -d= -f2- | tr -d '"\r')
           curl -s -w ' [Discord-Server: %{http_code}]' -m 90 -H "Authorization: Bearer $GEHEIM" "https://www.thecomphub.com/api/cron/discord-gilden" || true
           echo
 
@@ -111,7 +111,7 @@ jobs:
           ALTER=$(( ( $(date -u +%s) - $(date -u -d "$LETZT" +%s) ) / 3600 ))
           echo "Letzter erfolgreicher Datenlauf: $LETZT (vor $ALTER Stunden)"
           if [ "$ALTER" -ge 6 ]; then
-            printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+            printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
             node scripts/discord-update.mjs --ziel alarm --art behoben --titel "Datenlauf steht seit $ALTER Stunden" --text "Der stuendliche Lauf Daten erneuern war zuletzt am $LETZT erfolgreich. Seitdem kommen keine neuen Statistiken auf die Seite. Schau bei GitHub unter Actions nach dem Schritt, der scheitert." || true
             rm -f .env.local
           fi

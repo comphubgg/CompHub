@@ -33,7 +33,7 @@ jobs:
         run: npm ci --omit=optional
 
       - name: Zugangsdaten
-        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
 
       - name: Epic-Anmeldung
         run: node scripts/daten-sync.mjs --herunterladen --nur epic-auth.json 2>&1 | tail -2

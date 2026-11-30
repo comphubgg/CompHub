@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - name: Schluessel
-        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
       - name: Loeschen
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

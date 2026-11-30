@@ -91,7 +91,7 @@ jobs:
       - name: Meldung nach Discord
         if: steps.hoch.outputs.erzeugt == 'true'
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           titel=$(python -c "import json,glob; print(json.load(open(sorted(glob.glob('tiktok-out/*.json'))[-1]))['titel'])")
           node scripts/discord-update.mjs --ziel admin --art neu --titel "TikTok-Video von heute ist fertig" --text "$titel - zum Herunterladen und Hochladen: https://www.thecomphub.com/admin/tiktok" 2>&1 | tail -1
           rm -f .env.local

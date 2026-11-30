@@ -28,7 +28,7 @@ jobs:
       - name: Auftrag holen
         id: auftrag
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           SCHLUESSEL=$(grep '^DISCORD_BOT_TOKEN=' .env.local | cut -d= -f2- | tr -d '"\r')
           rm -f .env.local
           mkdir -p bisher

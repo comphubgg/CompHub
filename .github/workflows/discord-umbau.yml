@@ -61,7 +61,7 @@ jobs:
       - name: Umbau
         if: inputs.modus == 'plan' || inputs.modus == 'anwenden' || inputs.modus == 'loeschen'
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           set +e
           ARGS=""
           [ "${{ inputs.modus }}" = "anwenden" ] && ARGS="--anwenden"
@@ -75,7 +75,7 @@ jobs:
       - name: Changelog
         if: startsWith(inputs.modus, 'updates')
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           # Das Anthropic-SDK nur, wenn ein Schluessel da ist - es ist keine Abhaengigkeit des Projekts.
           if grep -q '^ANTHROPIC_API_KEY=' .env.local; then
             npm install --silent --no-audit --no-fund --prefix "$RUNNER_TEMP/sdk" @anthropic-ai/sdk && export ANTHROPIC_SDK_ORT="$RUNNER_TEMP/sdk"
@@ -93,7 +93,7 @@ jobs:
         env:
           LINKS: ${{ inputs.links }}
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           set +e
           ARGS=""
           [ "${{ inputs.modus }}" = "tweets" ] && ARGS="--anwenden"
@@ -110,7 +110,7 @@ jobs:
           TEXT: ${{ inputs.text }}
           NACHRICHT: ${{ inputs.links }}
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           set +e
           ARGS=""
           [ "${{ inputs.modus }}" = "notiz-posten" ] && ARGS="--anwenden"
@@ -123,7 +123,7 @@ jobs:
       - name: Chats ordnen
         if: startsWith(inputs.modus, 'chats')
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           set +e
           ARGS=""
           [ "${{ inputs.modus }}" = "chats-ordnen" ] && ARGS="--anwenden"

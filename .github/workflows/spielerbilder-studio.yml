@@ -40,7 +40,7 @@ jobs:
           # Das Archiv (comphub-daten) mit dem Schluessel aus ENV_LOCAL, wie socials-finden.yml (lib/ablageGitDaten).
           COMPHUB_ABLAGE: github
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           ARGS=""
           [ "${{ inputs.modus }}" = "probe" ] && ARGS="--probe"
           [ -n "${{ inputs.nur }}" ] && ARGS="$ARGS --nur ${{ inputs.nur }}"

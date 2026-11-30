@@ -60,7 +60,7 @@ jobs:
         run: dotnet build tools/replay-voll -c Release -v q 2>&1 | tail -3
 
       - name: Zugangsdaten
-        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
 
       - name: Epic-Anmeldung
         run: node scripts/daten-sync.mjs --herunterladen --nur epic-auth.json 2>&1 | tail -2
@@ -142,7 +142,7 @@ jobs:
 
       - name: Wie auf dem Server (web.env aus den Zugangsdaten, wie scripts/server-einrichten.sh)
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> env.local; fi
           sed -e 's/\r$//' -e '/^\s*#/d' -e '/^\s*$/d' -e 's/^export //' \
               -e "s/^\([A-Za-z_][A-Za-z0-9_]*\)=\"\(.*\)\"$/\1=\2/" \
               -e "s/^\([A-Za-z_][A-Za-z0-9_]*\)='\(.*\)'$/\1=\2/" env.local > web.env

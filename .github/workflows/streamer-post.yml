@@ -23,7 +23,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium && sudo apt-get install -y fonts-inter >/dev/null
-      - run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+      - run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
       - name: Daten
         env:
           STREAMER: ${{ inputs.streamer }}

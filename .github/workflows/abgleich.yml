@@ -27,7 +27,7 @@ jobs:
       - name: Abhängigkeiten
         run: npm ci --omit=optional
       - name: Zugangsdaten
-        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'

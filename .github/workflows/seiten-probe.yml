@@ -25,7 +25,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Umgebung
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > roh.env
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > roh.env; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' roh.env; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> roh.env; fi
           grep -E '^[A-Za-z_][A-Za-z0-9_]*=' roh.env | sed -E 's/^([^=]+)="(.*)"\s*$/\1=\2/' > app.env
           rm roh.env
       - name: Starten

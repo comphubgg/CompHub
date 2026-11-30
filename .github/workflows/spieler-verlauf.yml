@@ -95,7 +95,7 @@ jobs:
 
       - name: Rechnen
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           node scripts/daten-sync.mjs --herunterladen --nur epic-auth.json 2>&1 | tail -1 || true
           NAMEN_MINUTEN=40 node --max-old-space-size=12000 scripts/spieler-verlauf.mjs ${{ steps.art.outputs.voll == 'true' && '--voll' || '' }}
           rm -f .env.local data/epic-auth.json

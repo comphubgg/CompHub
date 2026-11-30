@@ -64,7 +64,7 @@ jobs:
           # Das Archiv (comphub-daten) mit dem Token aus ENV_LOCAL, wie scripts/socials-finden.mjs (lib/ablageGitDaten).
           COMPHUB_ABLAGE: github
         run: |
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           mkdir -p aus
           MODUS="${{ inputs.modus || 'anwenden' }}"
           MIN="${{ inputs.minuten || '300' }}"
@@ -88,7 +88,7 @@ jobs:
           COMPHUB_ABLAGE: github
         run: |
           [ "${{ inputs.modus || 'anwenden' }}" = "anwenden" ] || { echo "nur Plan - übersprungen"; exit 0; }
-          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+          printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
           mkdir -p aus
           set +e
           node scripts/namen-saeubern.mjs --anwenden > aus/namen.json

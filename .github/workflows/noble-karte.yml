@@ -28,7 +28,7 @@ jobs:
       - name: Daten
         run: node --experimental-strip-types scripts/noble-karte-daten.mjs "${{ inputs.windowId }}" tools/posts/karte-daten.js "${{ inputs.titel }}" "${{ inputs.beginn }}"
       - name: Zugang
-        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local
+        run: printf '%s' "${{ secrets.ENV_LOCAL }}" > .env.local; T_DC="${{ secrets.DISCORD_BOT_TOKEN }}"; if [ -n "$T_DC" ]; then sed -i '/^DISCORD_BOT_TOKEN=/d' .env.local; printf '\nDISCORD_BOT_TOKEN=%s\n' "$T_DC" >> .env.local; fi
       - name: Namen wie auf der Kartenseite
         run: node scripts/karte-namen.cjs tools/posts/karte-daten.js
       - name: Kartenbild (Insel aus der Ablage, sonst Epics Karte)
