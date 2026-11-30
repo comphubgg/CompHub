@@ -4,8 +4,9 @@ import { kontoAus, nachId } from '@/lib/konten';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import {
   creatorAuskunft, sessionAuskunft, darfCreator, creatorNach, kartenWahl, creatorAendern, sessionAnlegen, sessionAendern, sessionLoeschen,
-  qualiSetzen, anmelden, abmelden, dropSetzen, entscheiden, spielManuell, spielLoeschen, sessionsVon,
+  qualiSetzen, anmelden, abmelden, dropSetzen, entscheiden, spielManuell, spielLoeschen, sessionsVon, creatorSperrliste, creatorSperre, creatorEntsperren,
 } from '@/lib/creator';
+import { epicNamenSuche } from '@/lib/konten';
 import { STANDARD_PLATZ, STANDARD_ELIM, MODI } from '@/lib/creatorWertung.mjs';
 
 /*
@@ -15,7 +16,8 @@ import { STANDARD_PLATZ, STANDARD_ELIM, MODI } from '@/lib/creatorWertung.mjs';
  *   GET ?slug=&session=              -> eine Session: Teams, Drop Map, Leaderboard, Spiele mit Endkarte, eigene Anmeldung (Creator: alles)
  *   GET ?slug=&verwalten=1           -> fuer /c/<slug>/manage: Karten zur Wahl, Vorgaben, alle Sessions (nur Creator/Admin)
  *   POST { slug, session, was, ... } -> Spieler: anmelden, abmelden, drop. Creator: profil, session-neu, session-aendern, session-loeschen,
- *                                       anmeldung, quali, manuell, spiel-loeschen.
+ *                                       anmeldung, quali, manuell, spiel-loeschen, sperre { epicId, name, grund }, entsperren { epicId },
+ *                                       epic-suche { q } (Sperrliste NUR dieses Creators).
  */
 
 export const dynamic = 'force-dynamic';
@@ -58,6 +60,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       ok: true, creator: c, karten: await kartenWahl(), vorgabe: { platz: STANDARD_PLATZ, elim: STANDARD_ELIM }, modi: MODI,
       sessions: await Promise.all(sessions.sort((a, b) => b.beginn - a.beginn).map(async (s) => (await sessionAuskunft(slug, s.id, k, true))!)),
+      sperrliste: await creatorSperrliste(slug),
       admin,
     }, { headers: nie });
   }
@@ -96,6 +99,9 @@ export async function POST(request: Request) {
             : was === 'quali' ? await qualiSetzen(slug, session, { ids: e.ids, vonSession: e.vonSession, topN: e.topN, ersetzen: e.ersetzen })
               : was === 'manuell' ? await spielManuell(slug, session, Number(e.nr), e.teams)
                 : was === 'spiel-loeschen' ? await spielLoeschen(slug, session, Number(e.nr))
+                  : was === 'sperre' ? await creatorSperre(slug, { epicId: e.epicId, name: e.name, grund: e.grund }, k?.name ?? 'creator')
+                    : was === 'entsperren' ? await creatorEntsperren(slug, String(e.epicId ?? ''))
+                      : was === 'epic-suche' ? { ok: true, treffer: await epicNamenSuche(String(e.q ?? '')) }
                   : { ok: false, fehler: 'Unknown action.' };
   return NextResponse.json(r, { status: r.ok ? 200 : 400, headers: nie });
 }

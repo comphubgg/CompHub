@@ -8,8 +8,11 @@ import {
 import { handSetzen, teamVon, auftraegeBauen, vorfreundeMeldungen, freundHinweiseFaellig, lobbyNachrichtenFaellig } from '@/lib/cupLobby.mjs';
 import { spielerSicht, OFFEN, vorfreundText, freundHinweisText, beitrittSchritte, fristenPruefen, MODI as LOBBY_MODI } from '@/lib/lobbyAuftraege.mjs';
 import { auswahlNachricht, schluesselNachricht, problemNachricht, ergebnisNachricht, endeNachricht, freundNachricht, regelnPruefen } from '@/lib/lobbyNachrichten.mjs';
+import { sperrlisteLesen, sperrlisteSetzen, sperrlisteEntfernen } from '@/lib/sperrlisten';
+import { istGesperrt, gesperrteVon, sperrIds, SPERR_ABSAGE } from '@/lib/sperrliste.mjs';
+import { epicNamenSuche } from '@/lib/konten';
 import {
-  lobbyStatus, lobbyAuftraege, lobbySchicken, lobbyAbbrechen, lobbyVorfreunde, lobbyVorfreundeMelden, lobbyVorfreundErneut, type LobbyAuftrag, type LobbyAuftragNeu, type LobbyVorfreund,
+  lobbyStatus, lobbyAuftraege, lobbySchicken, lobbyAbbrechen, lobbyVorfreunde, lobbyVorfreundeMelden, lobbyVorfreundErneut, lobbyVorfreundeEntfernen, type LobbyAuftrag, type LobbyAuftragNeu, type LobbyVorfreund,
 } from '@/lib/lobbyDienst';
 
 /*
@@ -194,6 +197,7 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
         regeln: s.lobby?.regeln ?? '',
         ohneBefoerdern: Boolean(s.lobby?.ohneBefoerdern),
         freundHinweise: s.lobby?.freundHinweise ?? {},
+        sperrliste: await sperrlisteLesen('comphub'),
         ergebnisGesendet: Object.keys(s.lobby?.ergebnis ?? {}).length,
         endeGesendet: Object.keys(s.lobby?.ende ?? {}).length,
       },
@@ -208,6 +212,8 @@ function kontoFuerCup(k: Konto) {
 }
 
 export async function cupAnmelden(k: Konto, felder: { mitspieler?: unknown; bedingungen?: unknown }): Promise<{ ok: boolean; fehler?: string; neu?: boolean }> {
+  // Sperrliste des CompHub Cups: neutrale Absage.
+  if (istGesperrt(await sperrlisteLesen('comphub'), k.epicId)) return { ok: false, fehler: SPERR_ABSAGE };
   let ergebnis: { ok: boolean; fehler?: string; neu?: boolean } = { ok: false };
   await aendereCup((s) => {
     const alt = s.anmeldungen[k.id];
@@ -236,6 +242,10 @@ export async function cupAbstimmen(k: Konto, modus: string): Promise<{ ok: boole
 
 /** Hand heben / senken (Cup-Tag, nur ausgewaehlte Spieler) - von /cup und vom Discord-Knopf "Raise hand". */
 export async function cupHand(kontoId: string, { runter = false, quelle = 'seite' as 'seite' | 'discord' } = {}): Promise<{ ok: boolean; fehler?: string }> {
+  if (!runter) {
+    const k = await nachId(kontoId);
+    if (k && istGesperrt(await sperrlisteLesen('comphub'), k.epicId)) return { ok: false, fehler: SPERR_ABSAGE };
+  }
   let ergebnis: { ok: boolean; fehler?: string } = { ok: false };
   await aendereCup((s) => { ergebnis = handSetzen(s, kontoId, { runter, quelle }); });
   return ergebnis;
@@ -251,6 +261,7 @@ export async function cupZurueckziehen(k: Konto): Promise<{ ok: boolean }> {
 /** "500 reached": Abstimmung zu, Modus fest (der mit den meisten Stimmen oder der gewaehlte), Auswahl nach Anmelde-Reihenfolge. */
 export async function cupSchliessen(gewaehlt?: string): Promise<{ ok: boolean; text: string; modus?: Modus }> {
   let ergebnis: { ok: boolean; text: string; modus?: Modus } = { ok: false, text: '' };
+  const sperre = await sperrlisteLesen('comphub');
   await aendereCup((s) => {
     if (s.phase === 'geschlossen') { ergebnis = { ok: false, text: 'The vote is already closed.' }; return; }
     const z = auszaehlen(s.anmeldungen);
@@ -259,7 +270,8 @@ export async function cupSchliessen(gewaehlt?: string): Promise<{ ok: boolean; t
     s.phase = 'geschlossen';
     s.modus = modus;
     s.geschlossen = Date.now();
-    s.auswahl = ersteAuswahl(teamsBilden(s.anmeldungen, modus), modus);
+    // Teams mit einem gesperrten Spieler kommen nicht in die Auswahl.
+    s.auswahl = ersteAuswahl(teamsBilden(s.anmeldungen, modus).filter((t) => !gesperrteVon(sperre, t.spieler.map((x: CupEintrag) => x.epicId)).length), modus);
     s.benachrichtigt = {};
     ergebnis = { ok: true, text: `Vote closed: ${MODI[modus].name}. ${s.auswahl.length} ${modus === 'solo' ? 'players' : 'teams'} selected by sign-up order.`, modus };
   });
@@ -283,16 +295,18 @@ export async function cupWiederOeffnen(): Promise<{ ok: boolean; text: string }>
 /** Ein Team hinein- oder herausnehmen (der Admin passt die Auswahl an). */
 export async function cupAuswahlSetzen(schluessel: string, drin: boolean): Promise<{ ok: boolean; text: string }> {
   let text = '';
+  const sperre = drin ? await sperrlisteLesen('comphub') : {};
   await aendereCup((s) => {
     if (!s.modus) { text = 'Close the vote first.'; return; }
-    const da = teamsBilden(s.anmeldungen, s.modus).some((t) => t.schluessel === schluessel);
-    if (!da) { text = 'That team no longer exists (someone changed or withdrew) - reload.'; return; }
+    const team = teamsBilden(s.anmeldungen, s.modus).find((t) => t.schluessel === schluessel);
+    if (!team) { text = 'That team no longer exists (someone changed or withdrew) - reload.'; return; }
+    if (drin && gesperrteVon(sperre, team.spieler.map((x: CupEintrag) => x.epicId)).length) { text = 'This team has a banned player - not selectable (unban first).'; return; }
     s.auswahl = s.auswahl.filter((x) => x !== schluessel);
     if (drin) s.auswahl.push(schluessel);
     text = drin ? 'Team added.' : 'Team removed.';
   });
   if (drin && text === 'Team added.') await vorfreundeMeldenCup();
-  return { ok: !/first|no longer/.test(text), text };
+  return { ok: !/first|no longer|banned/.test(text), text };
 }
 
 /** Alle ausgewaehlten Spieler beim Lobby-Dienst fuer die Vorab-Freundschaft melden (bekannte behalten ihren Bot). Scheitert es, meldet die Admin-Tafel nach. */
@@ -313,7 +327,8 @@ export async function cupLobbyDispatch(e: { schluessel?: string; nur?: unknown }
   const ids = Object.entries(s.lobby?.auftraege ?? {});
   const stand = await lobbyAuftraege(ids.map(([, id]) => id));
   const laufend = ids.filter(([, id]) => stand[id] && OFFEN.has(stand[id].zustand)).map(([team]) => team);
-  const b = auftraegeBauen(s, { nur, schluessel, runde: s.lobby?.runde ?? 1, laufend, modus: s.lobby?.modus ?? 'beitritt', fristen: s.lobby?.fristen ?? {} });
+  const gesperrt = sperrIds(await sperrlisteLesen('comphub')) as string[];
+  const b = auftraegeBauen(s, { nur, schluessel, runde: s.lobby?.runde ?? 1, laufend, modus: s.lobby?.modus ?? 'beitritt', fristen: s.lobby?.fristen ?? {}, gesperrt });
   if (!b.ok) return { ok: false, text: b.fehler ?? 'Not possible.' };
   if (!b.auftraege.length) return { ok: false, text: nur === 'haende' ? 'No raised hands (outside teams already being handled).' : 'No selected team to send (all already running?).' };
   const r = await lobbySchicken(b.auftraege.map((x) => x.auftrag) as LobbyAuftragNeu[]);
@@ -338,6 +353,7 @@ export async function cupLobbyDispatch(e: { schluessel?: string; nur?: unknown }
       `Sent ${r.angenommen.length} team${r.angenommen.length === 1 ? '' : 's'} to the lobby bots.`,
       fehler.length ? `Not sent: ${fehler.map(([id, f]) => `${id} (${f})`).join(', ')}.` : '',
       b.ohneEpic.length ? `Without verified Epic id (skipped): ${b.ohneEpic.join(', ')}.` : '',
+      b.gesperrteTeams?.length ? `Banned player in team (skipped): ${b.gesperrteTeams.join(', ')}.` : '',
     ].filter(Boolean).join(' '),
   };
 }
@@ -490,6 +506,25 @@ export async function cupLobbyEinstellen(e: { modus?: unknown; fristen?: unknown
     if (typeof e.ohneBefoerdern === 'boolean') s.lobby.ohneBefoerdern = e.ohneBefoerdern;
   });
   return { ok: true, text: 'Lobby settings saved.' };
+}
+
+/** Admin: Sperrliste des CompHub Cups (lib/sperrliste.mjs) - sperren, entsperren, Spieler suchen. */
+export async function cupSperre(e: { epicId?: unknown; name?: unknown; grund?: unknown }): Promise<{ ok: boolean; text: string }> {
+  return sperrlisteSetzen('comphub', e, 'admin');
+}
+export async function cupEntsperren(epicId: string): Promise<{ ok: boolean; text: string }> {
+  return sperrlisteEntfernen('comphub', epicId);
+}
+export async function cupEpicSuche(q: string): Promise<{ ok: boolean; text: string; treffer: Array<{ epicId: string; epicName: string }> }> {
+  const treffer = await epicNamenSuche(q);
+  return { ok: true, text: `${treffer.length} found`, treffer };
+}
+
+/** Admin nach dem Cup: "Clean up bot friends" - die Bots loesen die Freundschaften mit den Cup-Spielern (Platz unter Epics 1000er-Grenze). */
+export async function cupBotFreundeAufraeumen(): Promise<{ ok: boolean; text: string }> {
+  const r = await lobbyVorfreundeEntfernen('cup');
+  if (!r) return { ok: false, text: 'The lobby service is not reachable.' };
+  return { ok: r.ok, text: `The bots remove ${r.zahl ?? 0} cup friendships in the background (about ${Math.ceil(((r.zahl ?? 0) * 0.6) / 60)} min).` };
 }
 
 /** Spieler auf /cup: "Send again" - der Bot schickt die Freundschaftsanfrage neu (nach dem Einschalten der Anfragen in Epic). */

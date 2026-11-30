@@ -39,14 +39,19 @@ export function attrappe(zugang) {
   const c = new EventEmitter();
   c.user = { self: { id: zugang.accountId, displayName: `CompHubBot${String(zugang.accountId).slice(0, 2)}` } };
   c.friend = {
-    list: new Sammlung(), pendingList: new Sammlung(),
+    list: new Sammlung(), pendingList: new Sammlung(), abgelehnt: [],
+    async remove(id) { await epic(); c.friend.list.delete(id); c.emit('friend:removed', { id }); },
     async add(id) {
       await epic();
       if (c.friend.list.has(id)) throw fehler('DuplicateFriendshipError', 'dup');
       if (id.startsWith('b10c')) {
         // Wie Epic: errors.com.epicgames.friends.cannot_friend_due_to_target_settings. Der Spieler liest die Nachricht und fuegt den Bot selbst hinzu.
         setTimeout(() => {
-          const anfrage = { id, direction: 'INCOMING', async accept() { c.friend.pendingList.delete(id); c.friend.list.set(id, { id }); c.emit('friend:added', { id }); } };
+          const anfrage = {
+            id, direction: 'INCOMING',
+            async accept() { c.friend.pendingList.delete(id); c.friend.list.set(id, { id }); c.emit('friend:added', { id }); },
+            async decline() { c.friend.pendingList.delete(id); },
+          };
           c.friend.pendingList.set(id, anfrage);
           c.emit('friend:request', anfrage);
         }, MS);
@@ -112,7 +117,11 @@ export function attrappe(zugang) {
     }, EINLADUNG_MS);
   };
   c.party = undefined;
-  c.login = async () => { await new Promise((r) => setTimeout(r, 300)); };
+  c.login = async () => {
+    await new Promise((r) => setTimeout(r, 300));
+    // LOBBY_ATTRAPPE_FREMDER: ein nicht zugeteilter Spieler schickt jedem Bot gleich nach der Anmeldung eine Anfrage.
+    if (process.env.LOBBY_ATTRAPPE_FREMDER) setTimeout(() => fremdeAnfrage(c, process.env.LOBBY_ATTRAPPE_FREMDER), 200);
+  };
   c.logout = async () => {};
   c.createParty = async () => {
     await epic(3);
@@ -141,4 +150,10 @@ export function attrappe(zugang) {
     };
   };
   return c;
+}
+
+/** Test: ein Fremder (nicht zugeteilt) schickt dem Bot eine Freundschaftsanfrage - der Bot muss sie ablehnen. */
+export function fremdeAnfrage(c, id) {
+  const anfrage = { id, direction: 'INCOMING', async accept() { c.friend.list.set(id, { id }); c.emit('friend:added', { id }); }, async decline() { c.friend.abgelehnt.push(id); } };
+  c.emit('friend:request', anfrage);
 }

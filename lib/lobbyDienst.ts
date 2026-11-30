@@ -88,3 +88,8 @@ export async function lobbyVorfreunde(ids: string[]): Promise<Record<string, Lob
 export async function lobbyVorfreundErneut(epicId: string): Promise<{ ok: boolean; fehler?: string } | null> {
   return ruf<{ ok: boolean; fehler?: string }>('/vorfreunde/erneut', { method: 'POST', body: JSON.stringify({ epicId }) });
 }
+
+/** "Clean up bot friends": die Freundschaften einer Quelle ('cup', 'creator:<slug>') loesen. null: Dienst nicht erreichbar. */
+export async function lobbyVorfreundeEntfernen(quelle: string): Promise<{ ok: boolean; zahl?: number } | null> {
+  return ruf<{ ok: boolean; zahl?: number }>('/vorfreunde/entfernen', { method: 'POST', body: JSON.stringify({ quelle }) });
+}

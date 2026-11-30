@@ -138,6 +138,7 @@ export default function LobbyTafel({ stand, neu, tu, laeuft }: {
           <button type="button" className={knopf} disabled={!!laeuft} onClick={() => void tu('freund-erinnern', {}, "Send a reminder to every selected player who is not friends with their bot yet? (once per player)")}>Remind players who aren&apos;t friends yet</button>
           <button type="button" className={knopf} disabled={!!laeuft} title={`sent to ${l.ergebnisGesendet} so far`} onClick={() => void tu('ergebnis', {}, 'Send "Follow your results" (leaderboard button) to all selected players? Once per player.')}>Send &quot;track your results&quot;</button>
           <button type="button" className={knopf} disabled={!!laeuft} title={`sent to ${l.endeGesendet} so far`} onClick={() => void tu('ende', {}, 'Send "Event finished" (final leaderboard) to all selected players? Once per player.')}>Send &quot;event finished&quot;</button>
+          <button type="button" className={`${knopf} hover:border-rose-400 hover:text-rose-300`} disabled={!!laeuft} onClick={() => void tu('bot-freunde-aufraeumen', {}, 'After the cup: the bots remove their friendships with all cup players (frees space under Epic\'s 1000-friend limit). Players need a new friend request for the next cup. Continue?')}>Clean up bot friends</button>
         </div>
       )}
 

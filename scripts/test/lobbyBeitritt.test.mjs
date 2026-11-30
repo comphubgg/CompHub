@@ -33,7 +33,7 @@ test('Weg "beitritt": Anfrage/direkt, Befoerderung, Schluessel, Rueckgabe, Rueck
     ...process.env, LOBBY_ATTRAPPE: '1', LOBBY_ATTRAPPE_MS: '300', LOBBY_ATTRAPPE_EINLADUNG_MS: '400', LOBBY_ATTRAPPE_BEFOERDERN_MS: '600', LOBBY_ATTRAPPE_LATENZ_MS: '20',
     COMPHUB_DATEN: daten, LOBBY_DIENST_PORT: String(port), LOBBY_DIENST_HOST: '127.0.0.1',
     LOBBY_ANMELDE_ABSTAND_MS: '20', LOBBY_VORFREUND_ABSTAND_S: '0.05', LOBBY_VORFREUND_LUECKE_MS: '20',
-    LOBBY_LEITER_S: '2', LOBBY_LEITER_BR_S: '1', LOBBY_NACHKONTROLLE_MS: '500', LOBBY_BEITRITT_S: '5', LOBBY_FREUND_S: '5',
+    LOBBY_ATTRAPPE_FREMDER: '7'.repeat(32), LOBBY_LEITER_S: '2', LOBBY_LEITER_BR_S: '1', LOBBY_NACHKONTROLLE_MS: '500', LOBBY_BEITRITT_S: '5', LOBBY_FREUND_S: '5',
   };
   for (let i = 1; i <= 11; i++) env[`LOBBY_BOT_${i}`] = JSON.stringify({ accountId: `${String(i).padStart(2, '0')}${'e'.repeat(30)}`, deviceId: `d${i}`, secret: 'nicht-echt' });
   const p = spawn(process.execPath, [DIENST], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -131,7 +131,14 @@ test('Weg "beitritt": Anfrage/direkt, Befoerderung, Schluessel, Rueckgabe, Rueck
   assert.match(v1.botName, /^CompHubBot/);
   await bis(async () => (await ruf('/vorfreunde/abfrage', { ids: [blockiert] })).spieler[blockiert]?.zustand === 'ja', 10_000, 'Spieler fuegt den Bot selbst hinzu, Bot nimmt an');
   assert.match(protokoll, /Anfrage von b10c00\.\. angenommen/);
+  // Freundesliste nur fuer Zugeteilte: die Anfrage eines Fremden lehnt jeder Bot ab.
+  assert.match(protokoll, /Anfrage von 777777\.\. abgelehnt \(nicht zugeteilt\)/);
+  assert.doesNotMatch(protokoll, /Anfrage von 777777\.\. angenommen/);
   // "Send again": nur fuer bekannte, nicht schon befreundete Spieler.
   assert.equal((await ruf('/vorfreunde/erneut', { epicId: blockiert })).ok, false);
   assert.equal((await ruf('/vorfreunde/erneut', { epicId: fremderSpieler })).ok, false);
+  // "Clean up bot friends" nach dem Event: Freundschaft geloest, Eintrag weg.
+  assert.deepEqual(await ruf('/vorfreunde/entfernen', { quelle: 'cup' }), { ok: true, zahl: 1 });
+  await bis(async () => !(await ruf('/vorfreunde/abfrage', { ids: [blockiert] })).spieler[blockiert], 5000, 'Eintrag entfernt');
+  await bis(async () => /Bot-Freunde aufgeraeumt \(cup\): 1/.test(protokoll), 5000, 'aufgeraeumt');
 });

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import {
   cupSchliessen, cupWiederOeffnen, cupAuswahlSetzen, cupEntfernen, cupEinstellen, cupBenachrichtigen, cupKanaeleAushaengen,
-  cupLobbyDispatch, cupLobbyAbbrechen, cupHandRunter, cupLobbyEinstellen, cupLobbyNachrichten, cupErgebnisNachricht,
+  cupLobbyDispatch, cupLobbyAbbrechen, cupHandRunter, cupLobbyEinstellen, cupLobbyNachrichten, cupErgebnisNachricht, cupBotFreundeAufraeumen, cupSperre, cupEntsperren, cupEpicSuche,
 } from '@/lib/comphubCup';
 
 /*
@@ -20,6 +20,8 @@ import {
  *   { was: 'hand-runter', id }           die Hand eines Spielers senken
  *   { was: 'lobby-einstellen', modus?, fristen?, regeln?, ohneBefoerdern? }  Weg der Lobby-Bots, Fristen je Schritt, Regeln fuer die "Key is set"-DM
  *   { was: 'freund-erinnern' }           "Remind players who aren't friends yet" (einmal je Spieler)
+ *   { was: 'sperre', epicId, name?, grund? } / { was: 'entsperren', epicId } / { was: 'epic-suche', q }   Sperrliste des CompHub Cups
+ *   { was: 'bot-freunde-aufraeumen' }    nach dem Cup: die Bots loesen die Freundschaften mit den Cup-Spielern
  *   { was: 'ergebnis' | 'ende' }         "Track your results" / "Event finished" an alle ausgewaehlten Spieler (je einmal)
  */
 
@@ -48,6 +50,10 @@ export async function POST(request: Request) {
                         : k.was === 'lobby-einstellen' ? await cupLobbyEinstellen({ modus: k.modus, fristen: k.fristen, regeln: k.regeln, ohneBefoerdern: k.ohneBefoerdern })
                           : k.was === 'freund-erinnern' ? await cupLobbyNachrichten({ erinnern: true })
                             : k.was === 'ergebnis' || k.was === 'ende' ? await cupErgebnisNachricht(k.was)
+                              : k.was === 'bot-freunde-aufraeumen' ? await cupBotFreundeAufraeumen()
+                                : k.was === 'sperre' ? await cupSperre({ epicId: k.epicId, name: k.name, grund: k.grund })
+                                  : k.was === 'entsperren' ? await cupEntsperren(String(k.epicId ?? ''))
+                                    : k.was === 'epic-suche' ? await cupEpicSuche(String(k.q ?? ''))
                         : { ok: false, text: 'Unknown action.' };
     return NextResponse.json(r, { status: r.ok ? 200 : 207 });
   } catch (e) {

@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { teamsAusAnmeldungen, platzPunkteLesen, wertungText } from '@/lib/creatorWertung.mjs';
 import { karte, knopf, randKnopf, eingabe, datum } from '../../Teile';
+import SperrlisteTafel, { type SperrEintragSicht } from '@/app/components/SperrlisteTafel';
 
 interface Karte { id: string; titel: string; art: 'br' | 'reload'; rahmen: unknown }
 interface VAnmeldung { kontoId: string; epicId: string; epic: string; team: string; status: 'drin' | 'wartet' | 'abgelehnt'; zeit: number; drop: boolean }
@@ -33,6 +34,7 @@ interface Daten {
   ok: boolean; fehler?: string; admin: boolean;
   creator: { slug: string; name: string; bio: string; avatar: string | null; banner: string | null; twitch: string | null; socials: Record<string, string>; unlisted: boolean; demo?: boolean };
   karten: Karte[]; vorgabe: { platz: number[]; elim: number }; sessions: VSession[];
+  sperrliste?: Record<string, SperrEintragSicht>;
 }
 
 const SOCIALS: Array<[string, string]> = [['x', 'X'], ['youtube', 'YouTube'], ['tiktok', 'TikTok'], ['instagram', 'Instagram'], ['discord', 'Discord invite'], ['website', 'Website']];
@@ -336,6 +338,13 @@ export default function Verwalten({ slug }: { slug: string }) {
           <div className="mt-4"><SessionForm karten={d.karten} vorgabe={d.vorgabe} senden={(f) => senden({ was: 'session-neu', felder: f })} /></div>
           <p className="mt-3 text-xs text-slate-500">New sessions start with sign-ups closed - open them when you are ready.</p>
         </section>
+
+        <SperrlisteTafel titel={`Ban list · ${d.creator.name}`} liste={d.sperrliste ?? {}} senden={async (was, daten) => {
+          const r = await fetch('/api/creator', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug, was, ...daten }) });
+          const j = await r.json().catch(() => null);
+          if (was !== 'epic-suche') await holen();
+          return j ? { ...j, text: j.text ?? j.fehler } : null;
+        }} />
 
         <section className="space-y-4">
           <h2 className="schrift-anzeige text-2xl font-extrabold">Sessions ({d.sessions.length})</h2>

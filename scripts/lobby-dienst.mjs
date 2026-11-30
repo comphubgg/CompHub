@@ -408,6 +408,7 @@ async function probeSpieler() {
  *        zusammen hoechstens alle LOBBY_VORFREUND_LUECKE_MS (2000) ms, bei Drosselung mit wachsender Pause - eine Freundschaftsanfrage. Am Spieltag
  *        nimmt der Dispatch zuerst diesen Bot. Stand in <daten>/lobby-vorfreunde.json.
  *   POST /vorfreunde/abfrage { ids: [epicId] }  -> { spieler: { epicId: { bot, botName, zustand, grund, geaendert } } }
+ *   POST /vorfreunde/entfernen { quelle }  -> { ok, zahl }  "Clean up bot friends" nach dem Event (Freundschaften loesen, Eintraege loeschen)
  *   POST /vorfreunde/erneut { epicId }  -> { ok, fehler?, zustand }  "Send again" des Spielers (lib/lobbyAuftraege.mjs vorfreundErneut)
  * Fristen (Standard je 30 s wie Yunite; ein Auftrag kann eigene mitbringen, fristen { freund, beitritt, leiter } aus dem Admin): LOBBY_FREUND_S auf die
  * Annahme der Freundschaftsanfrage, LOBBY_BEITRITT_S auf den Beitritt (Beitrittsanfrage annehmen bzw. Einladung in die Bot-Party annehmen),
@@ -569,10 +570,14 @@ async function dienst() {
       c.on('friend:added', (f) => { b.freunde.add(f.id); const e = vorfreunde[f.id]; if (e?.bot === b.nr) vorSetzen(e, 'ja'); weiter(); });
       c.on('friend:removed', (f) => { b.freunde.delete(f.id); const e = vorfreunde[f.id]; if (e?.bot === b.nr && e.zustand === 'ja') vorSetzen(e, 'nein', 'removed the bot as friend'); });
       c.on('friend:request:declined', (p) => { const e = vorfreunde[p?.id]; if (e?.bot === b.nr && e.zustand === 'anfrage') vorSetzen(e, 'nein', 'declined the friend request'); });
-      // Wer selbst eine Anfrage an den Bot schickt und in einem offenen Auftrag steht (oder diesem Bot vorab zugeteilt ist), wird angenommen.
+      // Freundesliste nur fuer die Zugeteilten (Betreiber, 30.11.2026): wer diesem Bot vorab zugeteilt ist (ausgewaehlt im Cup / angenommen bei einer
+      // Creator-Session) oder in einem offenen Auftrag dieses Bots steht, wird angenommen; die anderen Bot-Konten auch (Proben). Alle anderen
+      // Anfragen lehnt der Bot ab - die 1000er-Liste bleibt fuer die Spieler frei.
       c.on('friend:request', (p) => {
-        const gesucht = vorfreunde[p.id]?.bot === b.nr || Object.values(auftraege).some((a) => L.OFFEN.has(a.zustand) && a.mitglieder.some((m) => m.epicId === p.id));
+        const gesucht = vorfreunde[p.id]?.bot === b.nr || zugaenge.some((z) => z.accountId === p.id)
+          || Object.values(auftraege).some((a) => a.bot === b.nr && L.OFFEN.has(a.zustand) && a.mitglieder.some((m) => m.epicId === p.id));
         if (gesucht) p.accept().then(() => log(`[bot ${b.nr}] Anfrage von ${kurz(p.id)} angenommen`)).catch((e) => log(`[bot ${b.nr}] Anfrage von ${kurz(p.id)}: ${fehlerText(e)}`));
+        else p.decline?.().then(() => log(`[bot ${b.nr}] Anfrage von ${kurz(p.id)} abgelehnt (nicht zugeteilt)`)).catch(() => {});
       });
       c.on('party:member:joined', () => weiter());
       // Einladungen an den Bot: nur die eines Mitglieds des Teams, dessen Auftrag gerade auf den Beitritt wartet (Weg 'beitritt' - Fortnite schickt
@@ -999,6 +1004,27 @@ async function dienst() {
         if (e) raus[e.epicId] = L.vorfreundOeffentlich({ ...e, botName: e.bot !== null ? (bots.get(e.bot)?.name ?? e.botName) : e.botName });
       }
       return json(res, 200, { spieler: raus });
+    }
+    if (u.pathname === '/vorfreunde/entfernen' && req.method === 'POST') {
+      // "Clean up bot friends": nach dem Event die Freundschaften dieser Quelle (z. B. 'cup') loesen und die Eintraege loeschen - verteilt
+      // (ein Abruf je 600 ms), im Hintergrund. Spieler, die noch in einer anderen Quelle stehen, bleiben (ein Eintrag je Epic-Id).
+      const k = await koerper(req);
+      const quelle = String(k?.quelle ?? '').trim();
+      if (!quelle) return json(res, 400, { ok: false, fehler: 'quelle fehlt' });
+      const weg = Object.values(vorfreunde).filter((e) => e.quelle === quelle);
+      void (async () => {
+        for (const e of weg) {
+          const bot = e.bot !== null ? bots.get(e.bot) : null;
+          if (bot?.c && bot.freunde.has(e.epicId)) {
+            try { await bot.c.friend.remove(e.epicId); bot.freunde.delete(e.epicId); } catch (err) { log(`[bot ${bot.nr}] Freund ${kurz(e.epicId)} entfernen: ${fehlerText(err)}`); }
+            await warte(600);
+          }
+          delete vorfreunde[e.epicId];
+        }
+        log(`Bot-Freunde aufgeraeumt (${quelle}): ${weg.length}`);
+        speichern();
+      })();
+      return json(res, 200, { ok: true, zahl: weg.length });
     }
     if (u.pathname === '/vorfreunde/erneut' && req.method === 'POST') {
       const k = await koerper(req);

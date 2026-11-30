@@ -378,6 +378,10 @@ async function vorfreundMelden(slug: string, s: CreatorSession | undefined, a: A
 export async function anmelden(slug: string, id: string, k: Konto, felder: { team?: unknown }): Promise<{ ok: boolean; fehler?: string; status?: string }> {
   const tn = teamName(felder.team);
   if (tn.fehler) return { ok: false, fehler: tn.fehler };
+  // Sperrliste DIESES Creators (lib/sperrliste.mjs) - neutrale Absage. Gilt nur hier, nicht bei anderen Creators oder beim CompHub Cup.
+  const { sperrlisteLesen } = await import('@/lib/sperrlisten');
+  const { istGesperrt, SPERR_ABSAGE } = await import('@/lib/sperrliste.mjs');
+  if (istGesperrt(await sperrlisteLesen(`creator-${slug}`), k.epicId)) return { ok: false, fehler: SPERR_ABSAGE };
   let fuerBot: { s: CreatorSession; a: Anmeldung } | null = null;
   const r = await aendereSessions(slug, (liste) => {
     const s = liste.find((x) => x.id === id);
@@ -413,12 +417,15 @@ export async function abmelden(slug: string, id: string, k: Konto): Promise<{ ok
 /** Der Creator entscheidet ueber eine Anmeldung (Freigabe-Modus, Warteliste): drin, wartet, abgelehnt - oder entfernen. */
 export async function entscheiden(slug: string, id: string, kontoId: string, status: string): Promise<{ ok: boolean; fehler?: string }> {
   let fuerBot: { s: CreatorSession; a: Anmeldung } | null = null;
+  const { sperrlisteLesen } = await import('@/lib/sperrlisten');
+  const sperre = status === 'drin' ? await sperrlisteLesen(`creator-${slug}`) : {};
   const r = await aendereSessions(slug, (liste) => {
     const s = liste.find((x) => x.id === id);
     const a = s?.anmeldungen[kontoId];
     if (!s || !a) return { ok: false, fehler: 'Unknown sign-up.' };
     if (status === 'entfernen') { delete s.anmeldungen[kontoId]; return { ok: true }; }
     if (!['drin', 'wartet', 'abgelehnt'].includes(status)) return { ok: false, fehler: 'Unknown status.' };
+    if (status === 'drin' && sperre[epicIdNorm(a.epicId)]) return { ok: false, fehler: 'This player is on your ban list - unban first.' };
     a.status = status as Anmeldung['status'];
     fuerBot = { s, a };
     return { ok: true };
@@ -599,4 +606,20 @@ export async function sessionAuskunft(slug: string, id: string, k: Konto | null,
       zugang: s.zugang, plaetze: s.plaetze, karte: s.karte, beendet: Boolean(s.beendet),
     } : null,
   };
+}
+
+/* ------------------------------------------------------------ Sperrliste des Creators (lib/sperrliste.mjs, lib/sperrlisten.ts) */
+
+export async function creatorSperrliste(slug: string) {
+  const { sperrlisteLesen } = await import('@/lib/sperrlisten');
+  return sperrlisteLesen(`creator-${slug}`);
+}
+export async function creatorSperre(slug: string, e: { epicId?: unknown; name?: unknown; grund?: unknown }, von: string): Promise<{ ok: boolean; fehler?: string; text?: string }> {
+  const { sperrlisteSetzen } = await import('@/lib/sperrlisten');
+  const r = await sperrlisteSetzen(`creator-${slug}`, e, von);
+  return r.ok ? r : { ok: false, fehler: r.text, text: r.text };
+}
+export async function creatorEntsperren(slug: string, epicId: string): Promise<{ ok: boolean; text?: string }> {
+  const { sperrlisteEntfernen } = await import('@/lib/sperrlisten');
+  return sperrlisteEntfernen(`creator-${slug}`, epicId);
 }

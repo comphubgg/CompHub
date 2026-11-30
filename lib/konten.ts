@@ -333,6 +333,17 @@ export async function nachDienst(
 }
 
 /** Das Konto, an dem diese Epic-Konto-Id haengt - oder keines. */
+/** Bekannte, bestaetigte Epic-Konten nach Name (Sperrlisten: "Spieler suchen") - hoechstens n, ohne weitere Kontodaten. */
+export async function epicNamenSuche(q: string, n = 10): Promise<Array<{ epicId: string; epicName: string }>> {
+  const t = q.trim().toLowerCase();
+  if (t.length < 2) return [];
+  return (await liesZumNachsehen())
+    .filter((k) => k.epicVerifiziert && k.epicId && k.epicName && k.epicName.toLowerCase().includes(t))
+    .sort((a, b) => Number(b.epicName!.toLowerCase() === t) - Number(a.epicName!.toLowerCase() === t) || a.epicName!.length - b.epicName!.length)
+    .slice(0, n)
+    .map((k) => ({ epicId: k.epicId!.replace(/-/g, '').toLowerCase(), epicName: k.epicName! }));
+}
+
 export async function nachEpicId(epicId: string): Promise<Konto | null> {
   const id = epicId.replace(/-/g, '').toLowerCase();
   if (!id) return null;
