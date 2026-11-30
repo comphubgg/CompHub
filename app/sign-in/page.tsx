@@ -142,6 +142,12 @@ export default function Anmelden({ start = 'anmelden' }: {
     e.preventDefault();
     setLaeuft(true); setFehler(''); setHinweis('');
     try {
+      // Mindestzeit der Bot-Huerde (3 s ab Seitenaufruf, app/api/konto): wer mit Passwort-Manager schneller ist, wartet hier kurz,
+      // statt "That was too fast" zu sehen (Betreiber 30.11.2026). Bots, die direkt an die Schnittstelle schicken, haelt das weiter auf.
+      if (reiter === 'registrieren') {
+        const rest = seit + 3500 - Date.now();
+        if (rest > 0) await new Promise((ok) => setTimeout(ok, rest));
+      }
       const r = await fetch('/api/konto', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
