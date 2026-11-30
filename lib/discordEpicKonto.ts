@@ -87,6 +87,15 @@ async function markeVerbrauchen(nonce: string): Promise<boolean> {
   return true;
 }
 
+/** Pruefen und verbrauchen (fuer die Wege ausser Epic: CompHub-Konto, Twitch) - die Discord-Id oder der Grund. */
+export async function markeEinloesen(marke: string): Promise<{ discordId: string } | { grund: 'aus' | 'marke' | 'verbraucht' }> {
+  if (!verknuepfungMoeglich()) return { grund: 'aus' };
+  const m = leseMarke(marke);
+  if (!m) return { grund: 'marke' };
+  if (!(await markeVerbrauchen(m.nonce).catch(() => false))) return { grund: 'verbraucht' };
+  return { discordId: m.discordId };
+}
+
 /* ------------------------------------------------------------------ Ablage */
 
 const dateiD = (discordId: string) => `${ORDNER}/d-${kennung('d', discordId)}.json`;
@@ -146,6 +155,49 @@ export async function trennen(discordId: string): Promise<{ ok: boolean; war: bo
   return { ok: true, war: true, displayName: e.displayName };
 }
 
+/* ------------------------------------------------------------------ Twitch (#connect-account, "Link your Twitch") */
+/*
+ * Discord-Id -> Twitch-Konto, genauso verschluesselt wie Epic (t-<HMAC der Discord-Id>, w-<HMAC der Twitch-Id> fuer "je Twitch-Konto ein Discord-Konto").
+ * Hat der Discord-Nutzer ein CompHub-Konto, haengt lib/discordVerbinden Twitch zusaetzlich dort an (Watch-Party am Cup-Tag, Creator-Seiten).
+ */
+export interface TwitchEintrag { discordId: string; twitchId: string; login: string; name: string; seit: string }
+const dateiT = (discordId: string) => `${ORDNER}/t-${kennung('d', `t:${discordId}`)}.json`;
+const dateiW = (twitchId: string) => `${ORDNER}/w-${kennung('e', `w:${twitchId}`)}.json`;
+
+export async function twitchVon(discordId: string): Promise<TwitchEintrag | null> {
+  if (!verknuepfungMoeglich() || !discordId) return null;
+  const roh = await speicher.lies(dateiT(discordId)).catch(() => null);
+  if (!roh) return null;
+  try { const j = JSON.parse(roh.toString('utf8')) as { e?: string }; return j.e ? entschluesseln<TwitchEintrag>(j.e) : null; } catch { return null; }
+}
+
+export async function discordVonTwitch(twitchId: string): Promise<string | null> {
+  if (!verknuepfungMoeglich()) return null;
+  const roh = await speicher.lies(dateiW(twitchId)).catch(() => null);
+  if (!roh) return null;
+  try { const j = JSON.parse(roh.toString('utf8')) as { e?: string }; return (j.e ? entschluesseln<{ discordId: string }>(j.e)?.discordId : null) ?? null; } catch { return null; }
+}
+
+/** Speichern (ersetzt eine fruehere Twitch-Verknuepfung dieses Discord-Kontos). */
+export async function twitchSpeichern(e: Omit<TwitchEintrag, 'seit'>): Promise<boolean> {
+  if (!verknuepfungMoeglich()) return false;
+  const alt = await twitchVon(e.discordId);
+  const voll: TwitchEintrag = { ...e, login: e.login.slice(0, 40), name: e.name.slice(0, 60), seit: new Date().toISOString() };
+  try {
+    await speicher.schreib(dateiT(e.discordId), Buffer.from(JSON.stringify({ v: 1, e: verschluesseln(voll) })));
+    await speicher.schreib(dateiW(e.twitchId), Buffer.from(JSON.stringify({ v: 1, e: verschluesseln({ discordId: e.discordId }) })));
+  } catch { return false; }
+  if (alt && alt.twitchId !== e.twitchId) await speicher.loesche(dateiW(alt.twitchId)).catch(() => null);
+  return true;
+}
+
+export async function twitchTrennen(discordId: string): Promise<TwitchEintrag | null> {
+  const e = await twitchVon(discordId);
+  await speicher.loesche(dateiT(discordId)).catch(() => null);
+  if (e) await speicher.loesche(dateiW(e.twitchId)).catch(() => null);
+  return e;
+}
+
 /** Nur fuer die Probe: verschluesselt schreiben, lesen, loeschen - mit einer Probe-Kennung. */
 export async function probeAblage(): Promise<string> {
   if (!verknuepfungMoeglich()) return 'aus (kein LINK_SECRET / AUTH_COOKIE_SECRET / DISCORD_CLIENT_SECRET)';
@@ -167,16 +219,22 @@ export function discordSeite(stand: 'ok' | 'aus' | 'marke' | 'verbraucht' | 'spe
   const text: Record<typeof stand, [string, string]> = {
     ok: ['Epic account linked', `${name ? `Verified as <b>${name.replace(/[<>&"]/g, '')}</b>. ` : ''}You can close this tab - back in Discord you have the Verified role and a DM from CompHub.`],
     aus: ['Linking is not available', 'Linking accounts is not switched on yet. Please try again later.'],
-    marke: ['Link expired', 'This link is only valid for 10 minutes. Run <code>/link-account</code> in Discord again.'],
-    verbraucht: ['Link already used', 'This link was already used. Run <code>/link-account</code> in Discord again if you want to link another account.'],
-    vergeben: ['Epic account already linked', 'This Epic account is already linked to another Discord account. One Epic account per Discord account - unlink it there first (<code>/unlink-account</code>) or write in #cup-support.'],
+    marke: ['Link expired', 'This link is only valid for 10 minutes. Press <b>Verify with Epic Games</b> in #connect-account (or run <code>/link-account</code>) again.'],
+    verbraucht: ['Link already used', 'This link was already used. Press <b>Verify with Epic Games</b> in #connect-account again if you want to link another account.'],
+    vergeben: ['Epic account already linked', 'This Epic account is already linked to another Discord account. One Epic account per Discord account - unlink it there first (<b>My account</b> in #connect-account, or <code>/unlink-account</code>) or ask a moderator on the CompHub Discord.'],
     speichern: ['Something went wrong', 'Your account could not be saved just now. Please run <code>/link-account</code> again in a minute.'],
   };
   const [titel, satz] = text[stand];
+  return ergebnisSeite(stand === 'ok', titel, satz);
+}
+
+/** Die einfache Ergebnisseite nach einem Link aus Discord (Epic, CompHub-Konto, Twitch) - englisch wie der Bot. satz ist HTML (nur eigene Texte). */
+export function ergebnisSeite(ok: boolean | 'frage', titel: string, satz: string, extra = ''): NextResponse {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${titel} · CompHub</title>`
     + '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0f17;color:#e5e7eb;font:16px/1.5 system-ui,sans-serif}'
-    + 'main{max-width:420px;padding:32px;text-align:center}h1{font-size:22px;margin:0 0 12px;color:#fff}code{background:#1f2937;padding:1px 6px;border-radius:4px}'
-    + `.z{font-size:40px;margin-bottom:8px}</style></head><body><main><div class="z">${stand === 'ok' ? '✅' : '⚠️'}</div><h1>${titel}</h1><p>${satz}</p></main></body></html>`;
-  return new NextResponse(html, { status: stand === 'ok' ? 200 : 400, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    + 'main{max-width:440px;padding:32px;text-align:center}h1{font-size:22px;margin:0 0 12px;color:#fff}code{background:#1f2937;padding:1px 6px;border-radius:4px}'
+    + 'a.k{display:block;margin:12px 0 0;padding:12px 16px;border-radius:10px;background:#5865f2;color:#fff;text-decoration:none;font-weight:600}a.k.z{background:#1f2937}'
+    + `.z{font-size:40px;margin-bottom:8px}</style></head><body><main><div class="z">${ok === 'frage' ? '🔗' : ok ? '✅' : '⚠️'}</div><h1>${titel}</h1><p>${satz}</p>${extra}</main></body></html>`;
+  return new NextResponse(html, { status: ok === false ? 400 : 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
 }
 

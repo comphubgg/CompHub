@@ -146,12 +146,10 @@ export async function GET(req: NextRequest) {
       const marke = req.cookies.get('epic_discord')?.value ?? '';
       const discordId = leseMarke(marke)?.discordId ?? null;
       const r = await verknuepfeAusEpic(marke, epicId, epicName);
-      // #epic-verification: Rolle "Verified", DM "Verified as ...", auf Wunsch Spitzname = Epic-Name (lib/discord nachEpicVerifizierung).
+      // #connect-account: Rolle "Verified", DM "Verified as ...", auf Wunsch Spitzname = Epic-Name (lib/discordVerbinden nachEpicVerifizierung).
       if (r.ok && discordId) {
         try {
-          const { liesCup } = await import('@/lib/comphubCup');
-          const spitzname = Boolean((await liesCup()).verifizierung?.spitzname);
-          await (await import('@/lib/discord')).nachEpicVerifizierung(discordId, epicName, { spitzname });
+          await (await import('@/lib/discordVerbinden')).nachEpicVerifizierung(discordId, epicName);
         } catch { /* die Verknuepfung steht trotzdem */ }
       }
       return aufraeumen(discordSeite(r.ok ? 'ok' : r.grund, epicName));

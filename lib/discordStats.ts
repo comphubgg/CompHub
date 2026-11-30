@@ -369,7 +369,7 @@ export function besterTreffer<T extends Treffer>(q: string, t: T[]): T | null {
 }
 
 /** Welches Konto ist gemeint? Die Suche der Seite, dann alle Epic-Namen, die CompHub kennt, dann Epic selbst. */
-async function kontoFinden(q: string): Promise<{ epicId: string; name: string } | null | 'fehler'> {
+export async function kontoFinden(q: string): Promise<{ epicId: string; name: string } | null | 'fehler'> {
   if (/^[0-9a-f]{32}$/i.test(q)) return { epicId: q.toLowerCase(), name: (await bekannterName(q).catch(() => null)) ?? q.slice(0, 8) };
   const t = await nochmal(() => sucheGemerkt(q));
   const genau = besterTreffer(q, t ?? []);

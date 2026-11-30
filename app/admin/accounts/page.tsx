@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import OrgWahl from './OrgWahl';
 import CreatorWahl from './CreatorWahl';
+import DiscordVerbinden from './DiscordVerbinden';
 import Link from 'next/link';
 import T from '@/app/components/T';
 import SeitenKopf from '@/app/components/SeitenKopf';
@@ -1258,6 +1259,10 @@ ${k.name}`)) return;
         </p>
 
         <VipZugaenge />
+
+        <section className="mb-6 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
+          <DiscordVerbinden />
+        </section>
 
         <div className="mb-2 flex flex-wrap gap-1.5" role="tablist" aria-label={t('Konten filtern')}>
           {FILTER.map((x) => (

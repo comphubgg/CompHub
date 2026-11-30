@@ -332,6 +332,13 @@ export async function nachDienst(
   return (await liesZumNachsehen()).find((k) => k.dienste?.[dienst] === fremdeId) ?? null;
 }
 
+/** Alle Konten mit verknuepftem Discord (lib/discordVerbinden "Sync roles") - nur, was fuer die Rollen zaehlt. */
+export async function kontenMitDiscord(): Promise<Array<{ id: string; name: string; discordId: string; epicVerifiziert: boolean; twitch: boolean }>> {
+  return (await liesZumNachsehen())
+    .filter((k) => k.dienste?.discord && !k.gesperrt)
+    .map((k) => ({ id: k.id, name: k.name, discordId: k.dienste!.discord!, epicVerifiziert: Boolean(k.epicVerifiziert && k.epicId), twitch: Boolean(k.dienste?.twitch) }));
+}
+
 /** Das Konto, an dem diese Epic-Konto-Id haengt - oder keines. */
 /** Bekannte, bestaetigte Epic-Konten nach Name (Sperrlisten: "Spieler suchen") - hoechstens n, ohne weitere Kontodaten. */
 export async function epicNamenSuche(q: string, n = 10): Promise<Array<{ epicId: string; epicName: string }>> {

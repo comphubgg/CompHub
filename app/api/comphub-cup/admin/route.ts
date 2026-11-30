@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import {
   cupSchliessen, cupWiederOeffnen, cupAuswahlSetzen, cupEntfernen, cupEinstellen, cupBenachrichtigen, cupKanaeleAushaengen,
-  cupLobbyDispatch, cupLobbyAbbrechen, cupHandRunter, cupLobbyEinstellen, cupLobbyNachrichten, cupErgebnisNachricht, cupBotFreundeAufraeumen, cupSperre, cupEntsperren, cupEpicSuche, cupVerifizierungPosten, cupVerifizierungPruefen, cupVerifizierungEinstellen,
+  cupLobbyDispatch, cupLobbyAbbrechen, cupHandRunter, cupLobbyEinstellen, cupLobbyNachrichten, cupErgebnisNachricht, cupBotFreundeAufraeumen, cupSperre, cupEntsperren, cupEpicSuche,
 } from '@/lib/comphubCup';
 
 /*
@@ -21,7 +21,6 @@ import {
  *   { was: 'lobby-einstellen', modus?, fristen?, regeln?, ohneBefoerdern? }  Weg der Lobby-Bots, Fristen je Schritt, Regeln fuer die "Key is set"-DM
  *   { was: 'freund-erinnern' }           "Remind players who aren't friends yet" (einmal je Spieler)
  *   { was: 'sperre', epicId, name?, grund? } / { was: 'entsperren', epicId } / { was: 'epic-suche', q }   Sperrliste des CompHub Cups
- *   { was: 'verifizierung-posten' | 'verifizierung-pruefen' | 'verifizierung-spitzname', an }   #epic-verification in Discord
  *   { was: 'bot-freunde-aufraeumen' }    nach dem Cup: die Bots loesen die Freundschaften mit den Cup-Spielern
  *   { was: 'ergebnis' | 'ende' }         "Track your results" / "Event finished" an alle ausgewaehlten Spieler (je einmal)
  */
@@ -55,9 +54,6 @@ export async function POST(request: Request) {
                                 : k.was === 'sperre' ? await cupSperre({ epicId: k.epicId, name: k.name, grund: k.grund })
                                   : k.was === 'entsperren' ? await cupEntsperren(String(k.epicId ?? ''))
                                     : k.was === 'epic-suche' ? await cupEpicSuche(String(k.q ?? ''))
-                                      : k.was === 'verifizierung-posten' ? await cupVerifizierungPosten()
-                                        : k.was === 'verifizierung-pruefen' ? await cupVerifizierungPruefen()
-                                          : k.was === 'verifizierung-spitzname' ? await cupVerifizierungEinstellen(k.an === true)
                         : { ok: false, text: 'Unknown action.' };
     return NextResponse.json(r, { status: r.ok ? 200 : 207 });
   } catch (e) {

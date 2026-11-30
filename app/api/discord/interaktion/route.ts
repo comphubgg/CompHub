@@ -12,7 +12,7 @@ import {
   zugangFormular, zugangAnfrage, zugangEntscheiden, darfEntscheiden, vipEntwurf,
   anfrageAusNachricht, zugangChat, zugangNachricht, zugangLoeschen, zugangStufe,
   chatErstellen, nachrichtAnMitglied, dmsSpiegeln, alsCompHub, vorlagenText, zeitraumVon, VORLAGEN,
-  type KnopfNachricht, proPanel, proPanelInhalt,
+  type KnopfNachricht, proPanel, proPanelInhalt, discordIntern,
 } from '@/lib/discord';
 import { verknuepfungVon } from '@/lib/discordEpicKonto';
 import {
@@ -96,6 +96,24 @@ export async function GET() {
   });
 }
 
+/**
+ * Eine verzoegerte Antwort (Typ 5) nachtragen. Lehnt Discord sie ab (z. B. ein Bild, das es nicht laden will), ohne Bilder, notfalls ein Satz -
+ * sonst bliebe "is thinking..." stehen.
+ */
+async function nachtragen(appId: string | undefined, token: string | undefined, inhalt: Antwort): Promise<void> {
+  if (!appId || !token) return;
+  const schick = (x: Antwort) => fetch(`https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: '', embeds: [], components: [], ...x, allowed_mentions: { parse: [] } }),
+  }).catch(() => null);
+  const r = await schick(inhalt);
+  if (r && !r.ok) {
+    console.error(`[discord] Nachtrag abgelehnt (HTTP ${r.status}) ${(await r.text().catch(() => '')).slice(0, 300)}`);
+    const r2 = await schick({ ...inhalt, embeds: (inhalt.embeds ?? []).map((e) => ({ ...e, thumbnail: undefined })) });
+    if (r2 && !r2.ok) await schick({ content: 'The answer could not be shown here - please open thecomphub.com.', components: inhalt.components });
+  }
+}
+
 /** Eine Antwort, die nur der sieht, der gedrueckt hat. */
 const nurFuerIhn = (text: string) => NextResponse.json({
   type: 4, data: { content: text, flags: 64 },
@@ -173,6 +191,15 @@ export async function POST(request: NextRequest) {
   // Typ 1: Discord klopft nur an.
   if (d.type === 1) return NextResponse.json({ type: 1 });
 
+  /*
+   * Rollen nachziehen (lib/discordVerbinden): wer auf CompHub schon ein Konto mit Discord (oder Epic/Twitch) hat, bekommt bei der naechsten
+   * Interaktion mit dem Bot "CompHub Account" usw. - nach der Antwort, hoechstens alle 30 Minuten je Person.
+   */
+  if (d.member?.user?.id && d.guild_id === discordIntern.SERVER) {
+    const wer = d.member.user.id; const hat = d.member.roles ?? [];
+    after(async () => { try { await (await import('@/lib/discordVerbinden')).rollenBeiInteraktion(wer, hat); } catch { /* beim naechsten Mal */ } });
+  }
+
   /* ------------------------------------- /stats, /cup, /help (oeffentlich, #check-stats) */
   /*
    * Vorschlaege beim Tippen (Typ 4): muessen innerhalb von drei Sekunden da sein - lib/discordStats gibt sich
@@ -213,7 +240,23 @@ export async function POST(request: NextRequest) {
     if (befehl === 'link-account') {
       return NextResponse.json({ type: 4, data: { ...(await verknuepfenAnleitung(nutzer)), flags: 64, allowed_mentions: { parse: [] } } });
     }
-    // Erst bestaetigen ("CompHub is thinking ...", nur fuer den Fragenden), dann die Antwort nachtragen - sie bleibt ephemer.
+    /*
+     * /stats ohne cup: das Fortnite-Profil (lib/discordProfil, Betreiber 30.11.2026) - ueberall, fuer alle sichtbar, mit only_me nur fuer ihn.
+     * Erst bestaetigen (Typ 5, Discord gibt drei Sekunden), dann nachtragen. Je Nutzer eine Anfrage in 10 Sekunden.
+     */
+    if (befehl === 'stats' && !opt.cup) {
+      const { wartenNoch, profilAntwort } = await import('@/lib/discordProfil');
+      const warten = wartenNoch(nutzer);
+      if (warten) return nurFuerIhn(`⏳ One stats lookup every 10 seconds - try again in ${warten}s.`);
+      after(async () => {
+        await nachtragen(d.application_id, d.token, await profilAntwort(nutzer, opt.player ?? '').catch((e) => {
+          console.error('[discord] /stats Profil gescheitert:', (e as Error).message);
+          return { content: 'Something went wrong while loading the stats - please try again in a minute.' };
+        }));
+      });
+      return NextResponse.json({ type: 5, data: opt.only_me === 'true' ? { flags: 64 } : {} });
+    }
+    // Mit cup: ein Cup ausfuehrlich - erst bestaetigen ("CompHub is thinking ...", nur fuer den Fragenden), dann die Antwort nachtragen - sie bleibt ephemer.
     after(async () => {
       let antwort: Antwort;
       try {
@@ -603,25 +646,43 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ type: 5, data: { flags: 64 } });
   }
 
-  /* ------------------------------------------------------- #epic-verification: "Verify with Epic Games" / "My verification" (lib/discord) */
-  if (id === 'verify:start' || id === 'verify:ich') {
+  /* ------------------------------------------------------- #connect-account (lib/discordVerbinden): CompHub-Konto, Epic, Twitch, My account, My stats */
+  if (['konto:verbinden', 'verify:start', 'verify:ich', 'twitch:start', 'twitch:weg', 'konto:ich', 'konto:stats'].includes(id)) {
     if (!nutzer?.id) return nurFuerIhn('I could not tell who pressed that.');
-    const { verlinkeMarke, verknuepfungVon, verknuepfungMoeglich } = await import('@/lib/discordEpicKonto');
-    const da = await verknuepfungVon(nutzer.id).catch(() => null);
-    const marke = verlinkeMarke(nutzer.id);
+    const wer = nutzer.id;
+    const nurIhm = (inhalt: { embeds?: unknown[]; components?: unknown[]; content?: string }) => NextResponse.json({ type: 4, data: { ...inhalt, flags: 64, allowed_mentions: { parse: [] } } });
+    const V = await import('@/lib/discordVerbinden');
+    if (id === 'konto:verbinden') return nurIhm(await V.kontoStartAntwort(wer));
+    if (id === 'twitch:start') return nurIhm(await V.twitchStartAntwort(wer));
+    if (id === 'konto:ich' || id === 'verify:ich') return nurIhm(await V.meinKontoAntwort(wer));
+    if (id === 'twitch:weg') {
+      const weg = await V.twitchLoesen(wer).catch(() => null);
+      return nurFuerIhn(weg ? `Twitch **${weg}** unlinked - from Discord and your CompHub account. Link it again any time with **Link your Twitch**.` : 'You have no Twitch linked.');
+    }
+    if (id === 'konto:stats') {
+      const { wartenNoch, profilAntwort } = await import('@/lib/discordProfil');
+      const warten = wartenNoch(wer);
+      if (warten) return nurFuerIhn(`⏳ One stats lookup every 10 seconds - try again in ${warten}s.`);
+      after(async () => { await nachtragen(d.application_id, d.token, await profilAntwort(wer, '').catch(() => ({ content: 'Something went wrong while loading your stats - please try again in a minute.' }))); });
+      return NextResponse.json({ type: 5, data: { flags: 64 } });
+    }
+    // verify:start - "Verify with Epic Games"
+    const { verlinkeMarke, verknuepfungVon: epicVon, verknuepfungMoeglich } = await import('@/lib/discordEpicKonto');
+    const da = await epicVon(wer).catch(() => null);
+    const marke = verlinkeMarke(wer);
     if (!verknuepfungMoeglich() || !marke) return nurFuerIhn('Verification is not switched on yet - please try again later.');
-    const link = `https://www.thecomphub.com/api/auth/epic/authorize?discord=${encodeURIComponent(marke)}`;
-    if (id === 'verify:ich' && !da) return nurFuerIhn('You are not verified yet - press **Verify with Epic Games**.');
-    const embed = id === 'verify:ich'
-      ? { title: '🔐 Your verification', color: 0x22c55e, description: `You are verified as **${da!.displayName || 'your Epic account'}**.\n\nPlaying on a different Epic account now? Verify again - it replaces the old link (one Epic account per Discord account).` }
-      : { title: '🔐 Verify with Epic Games', color: 0x3b82f6, description: [
-        da ? `You are already verified as **${da.displayName || 'your Epic account'}** - verifying again replaces it.\n` : '',
-        'Press the button, sign in on the official Epic Games page and allow CompHub. Back here you get the **Verified** role and a DM.',
-        '',
-        '🔒 CompHub never sees your password - only your Epic id and display name. The link is personal, works once and for 10 minutes.',
-      ].filter((z, i) => i > 0 || z).join('\n') };
-    const knopf = { type: 2, style: 5, label: id === 'verify:ich' ? 'Verify a different account' : 'Verify with Epic Games', url: id === 'verify:ich' ? `${link}&anderes=1` : link };
-    return NextResponse.json({ type: 4, data: { embeds: [{ ...embed, footer: { text: 'CompHub · thecomphub.com' } }], components: [{ type: 1, components: [knopf] }], flags: 64, allowed_mentions: { parse: [] } } });
+    return nurIhm({
+      embeds: [{
+        title: '🔐 Verify with Epic Games', color: 0x3b82f6, footer: { text: 'CompHub · thecomphub.com' },
+        description: [
+          da ? `You are already verified as **${da.displayName || 'your Epic account'}** - verifying again replaces it.\n` : '',
+          `Press the button, sign in on the official Epic Games page and allow CompHub. Back here you get the **${V.VERIFIZIERT_ROLLE}** role and a DM.`,
+          '',
+          '🔒 CompHub never sees your password - only your Epic id and display name. The link is personal, works once and for 10 minutes.',
+        ].filter((z, i) => i > 0 || z).join('\n'),
+      }],
+      components: [{ type: 1, components: [{ type: 2, style: 5, label: da ? 'Verify a different account' : 'Verify with Epic Games', url: `${V.epicLink(marke)}${da ? '&anderes=1' : ''}` }] }],
+    });
   }
 
   /* ------------------------------------------------------- COMPHUB CUP: "✋ Raise hand" (#cup-support, lib/cupLobby.mjs) */
@@ -636,14 +697,14 @@ export async function POST(request: NextRequest) {
       let konto = await nachDienst('discord', discordId);
       if (!konto) { const v = await verknuepfungVon(discordId); if (v?.epicId) konto = await nachEpicId(v.epicId); }
       // Ohne CompHub-Konto mit bestaetigtem Epic-Konto: die rote "Verify first"-Nachricht (lib/lobbyNachrichten.mjs) per DM, Knopf mit seinem
-      // persoenlichen Link (wie #epic-verification); die Antwort hier sagt dasselbe.
+      // persoenlichen Link (wie #connect-account); die Antwort hier sagt dasselbe.
       if (!konto || !konto.epicVerifiziert || !konto.epicId) {
         const [{ nichtVerifiziertNachricht }, { cupEmbedNachricht }, { verlinkeMarke }] = await Promise.all([import('@/lib/lobbyNachrichten.mjs'), import('@/lib/discord'), import('@/lib/discordEpicKonto')]);
         const marke = verlinkeMarke(discordId);
         await cupEmbedNachricht(discordId, nichtVerifiziertNachricht(marke ? { link: `https://www.thecomphub.com/api/auth/epic/authorize?discord=${encodeURIComponent(marke)}` } : {})).catch(() => null);
         return konto
-          ? '✋ Your Epic account is not verified yet - press **Verify with Epic Games** in #epic-verification (or verify on https://www.thecomphub.com/cup), then press again.'
-          : '✋ You are not verified - press **Verify with Epic Games** in #epic-verification, register on https://www.thecomphub.com/cup, then press again.';
+          ? '✋ Your Epic account is not verified yet - press **Verify with Epic Games** in #connect-account (or verify on https://www.thecomphub.com/cup), then press again.'
+          : '✋ You are not verified - press **Connect CompHub account** and **Verify with Epic Games** in #connect-account, register on https://www.thecomphub.com/cup, then press again.';
       }
       const r = await cupHand(konto.id, { quelle: 'discord' });
       return handAntwort(r, Boolean((await lobbyStatus())?.aktiv));

@@ -4,6 +4,7 @@ import { holeDienst } from '@/lib/dienstZugaenge';
 import { rueckwegVon } from '@/lib/oeffentlicheAdresse';
 import { sitzungsDomain } from '@/lib/cookieDomain';
 import { merkeVerknuepfen } from '@/lib/dienstVerknuepfen';
+import { leseMarke } from '@/lib/discordEpicKonto';
 
 // Der Hinweg zu Discord.
 //
@@ -51,6 +52,19 @@ export async function GET(req: NextRequest) {
   // Fuer www und die Domain ohne www - der Rueckweg kommt ohne www an.
   // Discord an das angemeldete Konto haengen (?zweck=verknuepfen&zurueck=/cup) - lib/dienstVerknuepfen.
   merkeVerknuepfen(req, antwort, 'discord');
+  /*
+   * "Connect CompHub account" aus #connect-account (app/api/discord/verbinden, lib/discordVerbinden): ?verbinden=<unterschriebene Marke>. Nur eine
+   * gueltige Marke stellt den Rueckweg auf "verbinden" um; sonst wird ein liegengebliebener Merker weggeraeumt.
+   */
+  const marke = req.nextUrl.searchParams.get('verbinden') ?? '';
+  const art = { ...sitzungsDomain(req), httpOnly: true, sameSite: 'lax' as const, secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 600 };
+  if (marke && leseMarke(marke)) {
+    antwort.cookies.set('discord_oauth_art', 'verbinden-discord', art);
+    antwort.cookies.set('discord_verbinden', marke, art);
+  } else if (req.cookies.get('discord_oauth_art')?.value === 'verbinden-discord') {
+    antwort.cookies.set('discord_oauth_art', '', { ...sitzungsDomain(req), path: '/', maxAge: 0 });
+    antwort.cookies.set('discord_verbinden', '', { ...sitzungsDomain(req), path: '/', maxAge: 0 });
+  }
   antwort.cookies.set('discord_oauth_state', state, {
     ...sitzungsDomain(req),
     httpOnly: true,

@@ -5,6 +5,7 @@ import { holeDienst } from '@/lib/dienstZugaenge';
 import { rueckwegVon } from '@/lib/oeffentlicheAdresse';
 import { sitzungsDomain } from '@/lib/cookieDomain';
 import { merkeVerknuepfen } from '@/lib/dienstVerknuepfen';
+import { leseMarke } from '@/lib/discordEpicKonto';
 
 /*
  * Bei jeder Anfrage neu ausfuehren.
@@ -54,6 +55,20 @@ export async function GET(req: NextRequest) {
   // Fuer die ganze Domain: der Rueckweg kommt ueber thecomphub.com ohne www (lib/oeffentlicheAdresse).
   // Twitch an das angemeldete Konto haengen (?zweck=verknuepfen&zurueck=/cup) - lib/dienstVerknuepfen.
   merkeVerknuepfen(req, response, 'twitch');
+  /*
+   * "Link your Twitch" aus #connect-account (lib/discordVerbinden): ?discord=<unterschriebene Marke>. Nur eine gueltige Marke stellt den Rueckweg auf
+   * "discord" um (Twitch an die Discord-Id und das CompHub-Konto, kein Anmelden); sonst wird ein liegengebliebener Merker weggeraeumt.
+   */
+  const marke = req.nextUrl.searchParams.get('discord') ?? '';
+  const dom = sitzungsDomain(req);
+  if (marke && leseMarke(marke)) {
+    const art = { ...dom, httpOnly: true, sameSite: 'lax' as const, secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 600 };
+    response.cookies.set('twitch_oauth_art', 'discord', art);
+    response.cookies.set('twitch_discord', marke, art);
+  } else if (req.cookies.get('twitch_oauth_art')?.value === 'discord') {
+    response.cookies.set('twitch_oauth_art', '', { ...dom, path: '/', maxAge: 0 });
+    response.cookies.set('twitch_discord', '', { ...dom, path: '/', maxAge: 0 });
+  }
   response.cookies.set("twitch_oauth_state", state, {
     ...sitzungsDomain(req),
     httpOnly: true,

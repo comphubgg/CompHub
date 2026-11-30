@@ -142,6 +142,62 @@ export async function GET(req: NextRequest) {
     };
     if (!nutzer.id) return zurueck(req, '/sign-in?fehler=profil');
 
+    /*
+     * "Connect CompHub account" aus #connect-account (app/api/discord/verbinden): dieselbe Anmeldung wie sonst (Konto mit diesem Discord, sonst
+     * dieselbe Adresse, sonst neu) - aber nur, wenn das angemeldete Discord-Konto das aus der Marke ist. Danach Rolle "CompHub Account" und DM
+     * (lib/discordVerbinden nachKontoVerbunden), angemeldet ist er auf der Seite auch.
+     */
+    if (req.cookies.get('discord_oauth_art')?.value === 'verbinden-discord') {
+      const { leseMarke, markeEinloesen, ergebnisSeite } = await import('@/lib/discordEpicKonto');
+      const marke = req.cookies.get('discord_verbinden')?.value ?? '';
+      const m = leseMarke(marke);
+      const aufraeumen = (r: NextResponse) => {
+        for (const n of ['discord_oauth_art', 'discord_verbinden', 'discord_oauth_state']) r.cookies.set(n, '', { ...sitzungsDomain(req), path: '/', maxAge: 0 });
+        return r;
+      };
+      if (!m) return aufraeumen(ergebnisSeite(false, 'Link expired', 'This link is only valid for 10 minutes and works once. Press <b>Connect CompHub account</b> in #connect-account again.'));
+      if (m.discordId !== nutzer.id) {
+        return aufraeumen(ergebnisSeite(false, 'Different Discord account',
+          'You signed in with a different Discord account than the one that pressed the button. Sign in with the same Discord account, or log out of Discord in this browser first.'));
+      }
+      let konto = await nachDienst('discord', nutzer.id);
+      if (!konto) {
+        if (!nutzer.email || nutzer.verified === false) {
+          return aufraeumen(ergebnisSeite(false, 'No verified email on Discord',
+            'Discord did not share a verified email address, so no CompHub account can be created. Verify your email on Discord - or sign in on thecomphub.com with your existing account and press the button again.'));
+        }
+        const vorhanden = await nachEmail(nutzer.email);
+        if (vorhanden) konto = await verknuepfe(vorhanden.id, 'discord', nutzer.id);
+      }
+      if (!konto) {
+        const ergebnis = await anlegen({
+          email: nutzer.email!,
+          name: nutzer.global_name || nutzer.username || nutzer.email!.split('@')[0],
+          dienst: { art: 'discord', id: nutzer.id },
+        });
+        if ('fehler' in ergebnis) return aufraeumen(ergebnisSeite(false, 'Something went wrong', 'Your CompHub account could not be created just now. Please try again in a minute.'));
+        konto = ergebnis.konto;
+      }
+      if (konto.gesperrt) return aufraeumen(ergebnisSeite(false, 'Account locked', 'This CompHub account is locked.'));
+      const e = await markeEinloesen(marke);
+      if ('grund' in e) return aufraeumen(ergebnisSeite(false, 'Link already used', 'Press <b>Connect CompHub account</b> in #connect-account again for a new link.'));
+      await merkeAnmeldung(konto.id);
+      await ergaenzeAusDienst(konto.id, {
+        netz: 'discord',
+        name: nutzer.username || nutzer.global_name,
+        bildUrl: nutzer.avatar ? `https://cdn.discordapp.com/avatars/${nutzer.id}/${nutzer.avatar}.png?size=256` : undefined,
+      });
+      try { await (await import('@/lib/discordVerbinden')).nachKontoVerbunden(nutzer.id, konto); } catch { /* die Verbindung steht trotzdem */ }
+      const fertig = aufraeumen(ergebnisSeite(true, 'Connected to CompHub',
+        `Connected to <b>${konto.name.replace(/[<>&"]/g, '')}</b>. You can close this tab - back in Discord you have the CompHub Account role and a DM.`,
+        '<a class="k z" href="/account">Open my CompHub account</a>'));
+      altesHostCookieWeg(fertig, req, COOKIE);
+      fertig.cookies.set(COOKIE, sitzungFuer(konto.id), {
+        ...sitzungsDomain(req), httpOnly: true, sameSite: 'lax', path: '/', secure: ueberHttps(req), maxAge: SITZUNG_TAGE * 24 * 3600,
+      });
+      return fertig;
+    }
+
     // An das angemeldete Konto haengen statt anmelden (COMPHUB CUP: DM bei der Auswahl) - lib/dienstVerknuepfen.
     if (willVerknuepfen(req, 'discord')) {
       const fertig = zurueck(req, await verknuepfeMitSitzung(req, 'discord', nutzer.id, nutzer.username || nutzer.global_name || ''));

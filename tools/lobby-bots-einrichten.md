@@ -181,19 +181,22 @@ cd /opt/comphub && docker compose exec -T lobby node scripts/lobby-dienst.mjs --
 
 Das Programm sagt an, wann du was klickst (Beitrittsanfrage annehmen, "Promote to Party Leader"). Am Ende: Screenshot der Tabelle schicken.
 
-## Epic-Verifizierung in Discord (#epic-verification)
+## Konto verbinden in Discord (#connect-account)
 
-Auf /cup als Admin unter **Discord · Epic verification**: **Post #epic-verification**. Der Bot legt den Kanal (in COMPHUB CUP) und die Rolle
-**Verified** an, falls sie fehlen, und postet den Aushang mit **Verify with Epic Games** und **My verification**. Wer verifiziert ist, bekommt
-die Rolle und eine DM "Verified as <Epic-Name>". Ein Epic-Konto gehoert zu hoechstens einem Discord-Konto. Haekchen "Set server nickname to
-the Epic name" setzt den Spitznamen.
+Seit 30.11.2026 allgemein, nicht nur fuer den Cup (lib/discordVerbinden). Auf **/admin/accounts** unter **Discord · #connect-account**
+(von /cup verlinkt): **Post #connect-account**. Der Bot nimmt den Kanal mit der gemerkten Id, sonst #connect-account, sonst benennt er das
+alte #epic-verification um (und schiebt es neben #welcome) - der alte Aushang wird bearbeitet, nicht doppelt gepostet. Vier Aushaenge:
+**Connect CompHub account** (Rolle "CompHub Account"), **Verify with Epic Games** (Rolle "Verified"), **Link your Twitch** (Rolle "Streamer",
+abschaltbar) und **My account** / **My stats**. Fehlende Rollen legt der Bot an. **Sync roles** gibt jedem Konto mit verknuepftem Discord die
+Rolle "CompHub Account" (dazu Verified/Streamer); sonst bekommt man sie bei der naechsten Interaktion mit dem Bot. **Register commands**
+meldet /stats (mit `only_me`), /cup, /help, /link-account, /unlink-account und /comphub neu an.
 
 Was du in Discord einstellen musst (Server-Einstellungen → Rollen):
 
 1. Die Rolle des CompHub-Bots braucht **Rollen verwalten** (Manage Roles); fuer den Spitznamen auch **Spitznamen verwalten** (Manage Nicknames);
-   fuer das Anlegen des Kanals **Kanaele verwalten** (Manage Channels).
-2. Die Rolle des Bots muss in der Liste **ueber** "Verified" stehen (hinziehen) - sonst darf er sie nicht vergeben.
-3. **Check bot permissions** auf /cup sagt dir genau, was noch fehlt.
+   fuer das Anlegen/Umbenennen des Kanals **Kanaele verwalten** (Manage Channels).
+2. Die Rolle des Bots muss in der Liste **ueber** "CompHub Account", "Verified" und "Streamer" stehen (hinziehen) - sonst darf er sie nicht vergeben.
+3. **Check bot permissions** sagt dir genau, was noch fehlt. Fuer **Sync roles** hilft der "Server Members Intent" (wie bei den Willkommens-DMs).
 
 Wer ohne Verifizierung in Discord die Hand hebt, bekommt die rote Nachricht mit seinem persoenlichen Verify-Link.
 
