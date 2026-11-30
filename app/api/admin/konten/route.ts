@@ -69,6 +69,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, konten: await alleKonten() });
   }
 
+  /*
+   * Der Creator, den ein Konto pflegt (Creator-Seiten, lib/creator): eigener Weg wie die Org. Nur ein Creator, den es gibt; leer nimmt das Recht weg.
+   */
+  if (koerper.aktion === 'creator') {
+    const slug = String(koerper.creator ?? '').trim().toLowerCase();
+    if (slug) {
+      const { creatorNach } = await import('@/lib/creator');
+      if (!(await creatorNach(slug))) return NextResponse.json({ fehler: 'unbekannter Creator' }, { status: 400 });
+    }
+    const k = await aendern(id, { creator: slug || undefined });
+    if (!k) return NextResponse.json({ fehler: 'nicht gefunden' }, { status: 404 });
+    return NextResponse.json({ ok: true, konten: await alleKonten() });
+  }
+
   const roh = koerper.rolle;
   if (roh !== null && roh !== 'admin' && roh !== 'manager' && roh !== 'pro') {
     return NextResponse.json({ fehler: 'unbekannte Rolle' }, { status: 400 });

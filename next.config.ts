@@ -151,6 +151,11 @@ const nextConfig: NextConfig = {
         // Die entfernten kleinen Fassungen (17.11.2026): ihre alten Adressen fuehren auf den Platzhalter statt auf ein kaputtes Bild.
         { source: '/spielerbilder-klein/:datei', destination: '/api/spielerbild/hochladen?datei=:datei' },
         { source: '/spielerbilder-mini/:datei', destination: '/api/spielerbild/hochladen?datei=:datei' },
+        /*
+         * Creator-Seiten (lib/creator, 30.11.2026): thecomphub.com/<slug> zeigt /c/<slug> - als "fallback" erst, wenn keine Seite, keine Datei
+         * und keine dynamische Route passt, so kann ein Creator nie eine bestehende Adresse verdecken. Unbekannte Namen geben dort 404.
+         */
+        { source: '/:slug([a-z0-9][a-z0-9-]{1,30}[a-z0-9])', destination: '/c/:slug' },
       ],
     };
   },

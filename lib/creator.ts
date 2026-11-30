@@ -1,0 +1,570 @@
+import crypto from 'crypto';
+import { aendereJson, liesJson } from '@/lib/ablage';
+import type { Konto } from '@/lib/konten';
+import { orteAus, type P } from '@/lib/dropFormen';
+import { formenAusStellen } from '@/lib/dropKarte';
+import { BR_RAHMEN, type Rahmen } from '@/lib/zonenKarte';
+import { RELOAD_INSELN } from '@/app/replays/inselKarten';
+import {
+  MODI, STANDARD_PLATZ, STANDARD_ELIM, ZUGAENGE, slugPruefen, wertungLesen, bestenliste, topKonten, anmeldungPruefen, teamName,
+  teamsAusAnmeldungen, sessionPhase, manuellPruefen, epicIdNorm,
+} from '@/lib/creatorWertung.mjs';
+
+/*
+ * Creator-Seiten, Phase 1 (Betreiber, 30.11.2026): "CompHub for creators who host customs". Ablage und Ablaeufe - die Logik ohne Ablage steht in
+ * lib/creatorWertung.mjs.
+ *
+ * Ablage (lib/ablage, privates Daten-Repo comphub-daten):
+ *   creators.json                 die Profile ({ creators: [...] }) - anlegen kann nur der Admin (/admin/creators)
+ *   creator-sessions/<slug>.json  die Sessions eines Creators mit Anmeldungen und Ergebnissen
+ * Wer einen Creator pflegen darf, steht am Konto (Konto.creator = slug, gesetzt vom Admin in /admin/accounts) - wie der Esports-Zugang (Konto.org).
+ *
+ * Oeffentlich geht nur hinaus, was die Seite zeigt: Profil, Sessions, Teams (Epic-Namen), Drop Map, Leaderboard, Endkarte. Konto-Ids und
+ * Epic-Konto-Ids der Angemeldeten sieht nur der Creator (und der Admin).
+ */
+
+export type Modus = keyof typeof MODI;
+export type Zugang = 'offen' | 'freigabe' | 'qualifiziert';
+
+export interface CreatorProfil {
+  slug: string;
+  name: string;
+  bio: string;
+  avatar: string | null;
+  banner: string | null;
+  twitch: string | null;
+  socials: Record<string, string>;
+  /** Nicht gelistet: keine Suchmaschine (noindex), keine Liste unter /c - nur wer den Link hat. */
+  unlisted: boolean;
+  /** Demo-Profil fuer den Betreiber - die Seite sagt das ueberall dazu. */
+  demo?: boolean;
+  angelegt: number;
+}
+
+export interface Anmeldung {
+  kontoId: string;
+  epicId: string;
+  epic: string;
+  team: string;
+  zeit: number;
+  status: 'drin' | 'wartet' | 'abgelehnt';
+  drop?: { x: number; y: number; zeit: number };
+}
+
+export interface SpielTeam { platz: number | null; spieler: Array<{ epicId: string | null; name: string; elims: number; schaden?: number }> }
+export interface Spiel {
+  nr: number;
+  quelle: 'replay' | 'manuell';
+  zeit: number;
+  teams: SpielTeam[];
+  playlist?: string | null;
+  laengeSek?: number | null;
+  menschen?: number;
+  landungen?: Array<{ epicId: string | null; name: string; x: number; y: number }>;
+  tode?: Array<{ epicId: string | null; name: string; x: number; y: number; platz: number | null }>;
+  zonen?: Array<{ x: number; y: number; r: number }>;
+  /** Woher die Daten stammen, wenn nicht aus einem eigenen Upload (Demo: ein echtes Turnier-Match aus den CompHub-Replays). */
+  herkunft?: string;
+}
+
+export interface CreatorSession {
+  id: string;
+  name: string;
+  beginn: number;
+  modus: Modus;
+  spieleZahl: number;
+  karte: string;
+  wertung: { platz: number[]; elim: number };
+  qualiText: string;
+  zugang: Zugang;
+  anmeldungOffen: boolean;
+  plaetze: number;
+  qualifiziert: string[];
+  qualiQuelle?: { session: string; topN: number; zeit: number } | null;
+  anmeldungen: Record<string, Anmeldung>;
+  spiele: Spiel[];
+  beendet?: boolean;
+  /** Ausstehende Replay-Uploads: Name im Eingang -> Spielnummer. */
+  uploads?: Record<string, { nr: number; zeit: number; datei: string; groesse: number }>;
+  demo?: boolean;
+  angelegt: number;
+}
+
+const PROFILE = 'creators.json';
+const sessionDatei = (slug: string) => `creator-sessions/${slug}.json`;
+
+/* ------------------------------------------------------------ Karten */
+
+export interface KartenWahl { id: string; titel: string; art: 'br' | 'reload'; bild: string; rahmen: Rahmen | null }
+
+/*
+ * Die Karten zur Wahl: die Battle-Royale-Karte der laufenden Saison und alle Reload-Karten - aus den Kartenbildern des Werkzeugs
+ * (app/api/karten-bild, kartenbilder/karten.json), ohne die Zweitfassungen ("eigenes Bild", "nah"). Fuer die Endkarte braucht es den
+ * geeichten Weltausschnitt (lib/zonenKarte): die grosse Karte je Saison (BR_RAHMEN; das hochgeladene Bild battle-royale-s43 ist
+ * Bildpunkt fuer Bildpunkt /bilder/karte-s43.png, gemessen 30.11.2026) und Nitemare Island (RELOAD_INSELN SourSpawn). Andere Reload-Inseln
+ * sind nicht geeicht: dort gibt es die Drop Map, die Endkarte aber ohne Orte.
+ */
+export async function kartenWahl(): Promise<KartenWahl[]> {
+  const alle = await liesJson<Array<{ id: string; titel: string }>>('kartenbilder/karten.json', []).catch(() => []);
+  const br = alle.filter((k) => /^battle-royale-s(\d+)$/.test(k.id))
+    .sort((a, b) => Number(b.id.match(/\d+$/)?.[0]) - Number(a.id.match(/\d+$/)?.[0]))[0];
+  const reload = alle.filter((k) => /^reload-/.test(k.id) && !/-(png|nah)$/.test(k.id)).sort((a, b) => a.titel.localeCompare(b.titel));
+  const nitemare = RELOAD_INSELN.SourSpawn;
+  const raus: KartenWahl[] = [];
+  if (br) {
+    const saison = Number(br.id.match(/\d+$/)?.[0]);
+    raus.push({ id: br.id, titel: `Battle Royale (Season ${saison})`, art: 'br', bild: `/api/karten-bild?id=${br.id}&datei=1`, rahmen: BR_RAHMEN[saison] ?? null });
+  }
+  for (const k of reload) {
+    raus.push({
+      id: k.id, titel: k.titel.replace(/^Reload - /, 'Reload: '), art: 'reload', bild: `/api/karten-bild?id=${encodeURIComponent(k.id)}&datei=1`,
+      rahmen: nitemare && nitemare.bild.includes(`id=${k.id}&`) ? { x0: nitemare.x0, y0: nitemare.y0, spanne: nitemare.spanne } : null,
+    });
+  }
+  return raus;
+}
+
+async function karteVon(id: string): Promise<KartenWahl | null> {
+  return (await kartenWahl()).find((k) => k.id === id) ?? null;
+}
+
+/* ------------------------------------------------------------ Profile */
+
+export async function alleCreators(): Promise<CreatorProfil[]> {
+  return (await liesJson<{ creators?: CreatorProfil[] }>(PROFILE, { creators: [] }).catch(() => ({ creators: [] }))).creators ?? [];
+}
+
+export async function creatorNach(slug: string): Promise<CreatorProfil | null> {
+  const s = String(slug ?? '').toLowerCase();
+  return (await alleCreators()).find((c) => c.slug === s) ?? null;
+}
+
+const urlOk = (s: unknown) => typeof s === 'string' && /^https:\/\/[^\s"'<>]{4,500}$/.test(s.trim());
+const SOCIALS = ['x', 'youtube', 'tiktok', 'twitch', 'instagram', 'discord', 'website'] as const;
+
+function profilFelder(e: Record<string, unknown>): { felder?: Partial<CreatorProfil>; fehler?: string } {
+  const f: Partial<CreatorProfil> = {};
+  if (e.name !== undefined) {
+    const n = String(e.name ?? '').trim().replace(/\s+/g, ' ');
+    if (n.length < 2 || n.length > 40) return { fehler: 'The name needs 2-40 characters.' };
+    f.name = n;
+  }
+  if (e.bio !== undefined) f.bio = String(e.bio ?? '').trim().slice(0, 600);
+  for (const feld of ['avatar', 'banner'] as const) {
+    if (e[feld] === undefined) continue;
+    const v = String(e[feld] ?? '').trim();
+    if (v && !urlOk(v)) return { fehler: `The ${feld} must be an https:// image link.` };
+    f[feld] = v || null;
+  }
+  if (e.twitch !== undefined) {
+    const t = String(e.twitch ?? '').trim().toLowerCase().replace(/^https?:\/\/(www\.)?twitch\.tv\//, '').replace(/^@/, '').replace(/\/.*$/, '');
+    if (t && !/^[a-z0-9_]{3,25}$/.test(t)) return { fehler: 'The Twitch channel looks wrong (3-25 characters: a-z, 0-9, _).' };
+    f.twitch = t || null;
+  }
+  if (e.socials && typeof e.socials === 'object') {
+    const s: Record<string, string> = {};
+    for (const k of SOCIALS) {
+      const v = String((e.socials as Record<string, unknown>)[k] ?? '').trim();
+      if (!v) continue;
+      if (!urlOk(v)) return { fehler: `The ${k} link must start with https://.` };
+      s[k] = v;
+    }
+    f.socials = s;
+  }
+  if (e.unlisted !== undefined) f.unlisted = Boolean(e.unlisted);
+  return { felder: f };
+}
+
+/** Admin: einen Creator anlegen. */
+export async function creatorAnlegen(e: Record<string, unknown>): Promise<{ ok: boolean; fehler?: string; creator?: CreatorProfil }> {
+  const sl = slugPruefen(e.slug);
+  if (sl.fehler) return { ok: false, fehler: sl.fehler };
+  const p = profilFelder({ name: e.name ?? e.slug, ...e });
+  if (p.fehler) return { ok: false, fehler: p.fehler };
+  let ergebnis: { ok: boolean; fehler?: string; creator?: CreatorProfil } = { ok: false };
+  await aendereJson<{ creators: CreatorProfil[] }>(PROFILE, { creators: [] }, (d) => {
+    d.creators ??= [];
+    if (d.creators.some((c) => c.slug === sl.slug)) { ergebnis = { ok: false, fehler: 'A creator with this page name already exists.' }; return; }
+    const c: CreatorProfil = {
+      slug: sl.slug!, name: p.felder!.name ?? sl.slug!, bio: p.felder!.bio ?? '', avatar: p.felder!.avatar ?? null, banner: p.felder!.banner ?? null,
+      twitch: p.felder!.twitch ?? null, socials: p.felder!.socials ?? {}, unlisted: e.unlisted === undefined ? true : Boolean(e.unlisted),
+      ...(e.demo ? { demo: true } : {}), angelegt: Date.now(),
+    };
+    d.creators.push(c);
+    ergebnis = { ok: true, creator: c };
+  });
+  return ergebnis;
+}
+
+export async function creatorAendern(slug: string, e: Record<string, unknown>): Promise<{ ok: boolean; fehler?: string }> {
+  const p = profilFelder(e);
+  if (p.fehler) return { ok: false, fehler: p.fehler };
+  let ok = false;
+  await aendereJson<{ creators: CreatorProfil[] }>(PROFILE, { creators: [] }, (d) => {
+    const c = (d.creators ?? []).find((x) => x.slug === slug);
+    if (!c) return;
+    Object.assign(c, p.felder);
+    ok = true;
+  });
+  return ok ? { ok: true } : { ok: false, fehler: 'Unknown creator.' };
+}
+
+export async function creatorLoeschen(slug: string): Promise<boolean> {
+  let weg = false;
+  await aendereJson<{ creators: CreatorProfil[] }>(PROFILE, { creators: [] }, (d) => {
+    const vorher = (d.creators ?? []).length;
+    d.creators = (d.creators ?? []).filter((c) => c.slug !== slug);
+    weg = d.creators.length < vorher;
+  });
+  return weg;
+}
+
+/** Darf dieses Konto den Creator pflegen? Der Admin immer, sonst nur das Konto mit Konto.creator = slug. */
+export function darfCreator(k: Konto | null, slug: string, admin: boolean): boolean {
+  if (admin) return true;
+  return Boolean(k && !k.gesperrt && k.creator && k.creator === slug);
+}
+
+/* ------------------------------------------------------------ Sessions */
+
+export async function sessionsVon(slug: string): Promise<CreatorSession[]> {
+  return (await liesJson<{ sessions?: CreatorSession[] }>(sessionDatei(slug), { sessions: [] }).catch(() => ({ sessions: [] }))).sessions ?? [];
+}
+
+async function aendereSessions<T>(slug: string, f: (liste: CreatorSession[]) => T): Promise<T> {
+  let ergebnis: T | undefined;
+  await aendereJson<{ sessions: CreatorSession[] }>(sessionDatei(slug), { sessions: [] }, (d) => {
+    d.sessions ??= [];
+    ergebnis = f(d.sessions);
+  }, 1);
+  return ergebnis as T;
+}
+
+const neueId = () => {
+  for (;;) {
+    const id = crypto.randomBytes(5).toString('base64url').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 7);
+    if (id.length === 7 && id !== 'manage') return id;
+  }
+};
+
+async function sessionFelder(e: Record<string, unknown>, alt?: CreatorSession): Promise<{ felder?: Partial<CreatorSession>; fehler?: string }> {
+  const f: Partial<CreatorSession> = {};
+  if (e.name !== undefined || !alt) {
+    const n = String(e.name ?? '').trim().replace(/\s+/g, ' ');
+    if (n.length < 2 || n.length > 60) return { fehler: 'The session name needs 2-60 characters.' };
+    f.name = n;
+  }
+  if (e.beginn !== undefined || !alt) {
+    const b = Number(e.beginn);
+    if (!Number.isFinite(b) || b < Date.UTC(2025, 0, 1) || b > Date.now() + 400 * 86_400_000) return { fehler: 'Pick a valid date and time.' };
+    f.beginn = Math.round(b);
+  }
+  if (e.modus !== undefined || !alt) {
+    if (!(String(e.modus) in MODI)) return { fehler: 'Pick Solos, Duos, Trios or Squads.' };
+    f.modus = String(e.modus) as Modus;
+  }
+  if (e.spieleZahl !== undefined || !alt) {
+    const n = Number(e.spieleZahl);
+    if (!Number.isInteger(n) || n < 1 || n > 20) return { fehler: 'The number of games must be between 1 and 20.' };
+    f.spieleZahl = n;
+  }
+  if (e.karte !== undefined || !alt) {
+    const k = await karteVon(String(e.karte ?? ''));
+    if (!k) return { fehler: 'Pick a map.' };
+    f.karte = k.id;
+  }
+  if (e.platz !== undefined || e.elim !== undefined || !alt) {
+    const w = wertungLesen(e.platz ?? alt?.wertung.platz ?? STANDARD_PLATZ, e.elim ?? alt?.wertung.elim ?? STANDARD_ELIM);
+    if (w.fehler) return { fehler: w.fehler };
+    f.wertung = w.wertung!;
+  }
+  if (e.qualiText !== undefined) f.qualiText = String(e.qualiText ?? '').trim().slice(0, 400);
+  if (e.zugang !== undefined || !alt) {
+    const z = String(e.zugang ?? 'offen');
+    if (!ZUGAENGE.includes(z)) return { fehler: 'Unknown access mode.' };
+    f.zugang = z as Zugang;
+  }
+  if (e.plaetze !== undefined || !alt) {
+    const n = Number(e.plaetze ?? 100);
+    if (!Number.isInteger(n) || n < 2 || n > 100) return { fehler: 'Player slots must be between 2 and 100.' };
+    f.plaetze = n;
+  }
+  return { felder: f };
+}
+
+export async function sessionAnlegen(slug: string, e: Record<string, unknown>): Promise<{ ok: boolean; fehler?: string; id?: string }> {
+  const s = await sessionFelder(e);
+  if (s.fehler) return { ok: false, fehler: s.fehler };
+  const id = neueId();
+  await aendereSessions(slug, (liste) => {
+    liste.push({
+      id, name: s.felder!.name!, beginn: s.felder!.beginn!, modus: s.felder!.modus!, spieleZahl: s.felder!.spieleZahl!, karte: s.felder!.karte!,
+      wertung: s.felder!.wertung!, qualiText: s.felder!.qualiText ?? '', zugang: s.felder!.zugang!, anmeldungOffen: false, plaetze: s.felder!.plaetze!,
+      qualifiziert: [], anmeldungen: {}, spiele: [], ...(e.demo ? { demo: true } : {}), angelegt: Date.now(),
+    });
+  });
+  return { ok: true, id };
+}
+
+export async function sessionAendern(slug: string, id: string, e: Record<string, unknown>): Promise<{ ok: boolean; fehler?: string }> {
+  const alt = (await sessionsVon(slug)).find((x) => x.id === id);
+  if (!alt) return { ok: false, fehler: 'Unknown session.' };
+  const s = await sessionFelder(e, alt);
+  if (s.fehler) return { ok: false, fehler: s.fehler };
+  return aendereSessions(slug, (liste) => {
+    const x = liste.find((y) => y.id === id);
+    if (!x) return { ok: false, fehler: 'Unknown session.' };
+    Object.assign(x, s.felder);
+    if (e.anmeldungOffen !== undefined) x.anmeldungOffen = Boolean(e.anmeldungOffen);
+    if (e.beendet !== undefined) x.beendet = Boolean(e.beendet);
+    return { ok: true };
+  });
+}
+
+export async function sessionLoeschen(slug: string, id: string): Promise<boolean> {
+  return aendereSessions(slug, (liste) => {
+    const i = liste.findIndex((x) => x.id === id);
+    if (i < 0) return false;
+    liste.splice(i, 1);
+    return true;
+  });
+}
+
+/** Qualifizierte setzen: Epic-Konto-Ids von Hand und/oder "Top N aus Session X" (dieselbe Wertung wie deren Leaderboard). */
+export async function qualiSetzen(slug: string, id: string, e: { ids?: unknown; vonSession?: unknown; topN?: unknown; ersetzen?: unknown }): Promise<{ ok: boolean; fehler?: string; zahl?: number }> {
+  const liste = await sessionsVon(slug);
+  let neu: string[] = [];
+  let quelle: CreatorSession['qualiQuelle'] = undefined;
+  if (e.vonSession) {
+    const von = liste.find((x) => x.id === String(e.vonSession));
+    if (!von || von.id === id) return { ok: false, fehler: 'Pick another session of yours.' };
+    const n = Number(e.topN);
+    if (!Number.isInteger(n) || n < 1 || n > 100) return { ok: false, fehler: 'Top N must be between 1 and 100.' };
+    if (!von.spiele.length) return { ok: false, fehler: 'That session has no results yet.' };
+    neu = topKonten(bestenliste(von.spiele, von.wertung), n);
+    if (!neu.length) return { ok: false, fehler: 'The top teams of that session have no Epic accounts (manual results with names only).' };
+    quelle = { session: von.id, topN: n, zeit: Date.now() };
+  }
+  if (e.ids !== undefined) {
+    const roh = String(e.ids ?? '').split(/[\s,;]+/).map(epicIdNorm).filter(Boolean);
+    const falsch = roh.find((x) => !/^[0-9a-f]{32}$/.test(x));
+    if (falsch) return { ok: false, fehler: `"${falsch.slice(0, 40)}" is not an Epic account id (32 characters 0-9 a-f).` };
+    neu = [...neu, ...roh];
+  }
+  return aendereSessions(slug, (l) => {
+    const x = l.find((y) => y.id === id);
+    if (!x) return { ok: false, fehler: 'Unknown session.' };
+    x.qualifiziert = [...new Set([...(e.ersetzen ? [] : x.qualifiziert ?? []), ...neu])].slice(0, 400);
+    if (quelle) x.qualiQuelle = quelle;
+    if (e.ersetzen && !quelle) x.qualiQuelle = null;
+    return { ok: true, zahl: x.qualifiziert.length };
+  });
+}
+
+/* ------------------------------------------------------------ Spieler */
+
+export async function anmelden(slug: string, id: string, k: Konto, felder: { team?: unknown }): Promise<{ ok: boolean; fehler?: string; status?: string }> {
+  const tn = teamName(felder.team);
+  if (tn.fehler) return { ok: false, fehler: tn.fehler };
+  return aendereSessions(slug, (liste) => {
+    const s = liste.find((x) => x.id === id);
+    if (!s) return { ok: false, fehler: 'Unknown session.' };
+    const alt = s.anmeldungen[k.id];
+    if (alt) {
+      // Schon angemeldet: nur den Teamnamen aendern.
+      alt.team = tn.name ?? '';
+      return { ok: true, status: alt.status };
+    }
+    const r = anmeldungPruefen(s, k);
+    if (!r.ok) return { ok: false, fehler: r.fehler };
+    s.anmeldungen[k.id] = {
+      kontoId: k.id, epicId: epicIdNorm(k.epicId), epic: k.epicName ?? 'Epic player', team: tn.name ?? '', zeit: Date.now(), status: r.status as Anmeldung['status'],
+    };
+    return { ok: true, status: r.status };
+  });
+}
+
+export async function abmelden(slug: string, id: string, k: Konto): Promise<{ ok: boolean }> {
+  return aendereSessions(slug, (liste) => {
+    const s = liste.find((x) => x.id === id);
+    if (s) delete s.anmeldungen[k.id];
+    return { ok: true };
+  });
+}
+
+/** Der Creator entscheidet ueber eine Anmeldung (Freigabe-Modus, Warteliste): drin, wartet, abgelehnt - oder entfernen. */
+export async function entscheiden(slug: string, id: string, kontoId: string, status: string): Promise<{ ok: boolean; fehler?: string }> {
+  return aendereSessions(slug, (liste) => {
+    const s = liste.find((x) => x.id === id);
+    const a = s?.anmeldungen[kontoId];
+    if (!s || !a) return { ok: false, fehler: 'Unknown sign-up.' };
+    if (status === 'entfernen') { delete s.anmeldungen[kontoId]; return { ok: true }; }
+    if (!['drin', 'wartet', 'abgelehnt'].includes(status)) return { ok: false, fehler: 'Unknown status.' };
+    a.status = status as Anmeldung['status'];
+    return { ok: true };
+  });
+}
+
+/** Ein Spieler setzt den Drop seines Teams (Prozent des Kartenbildes); null nimmt ihn zurueck. */
+export async function dropSetzen(slug: string, id: string, k: Konto, punkt: { x?: unknown; y?: unknown } | null): Promise<{ ok: boolean; fehler?: string }> {
+  return aendereSessions(slug, (liste) => {
+    const s = liste.find((x) => x.id === id);
+    const a = s?.anmeldungen[k.id];
+    if (!s || !a || a.status !== 'drin') return { ok: false, fehler: 'Only confirmed players can claim a drop spot.' };
+    if (sessionPhase(s) === 'vorbei') return { ok: false, fehler: 'This session is over.' };
+    if (!punkt) { delete a.drop; return { ok: true }; }
+    const x = Number(punkt.x); const y = Number(punkt.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) return { ok: false, fehler: 'That spot is outside the map.' };
+    // Ein Team hat einen Drop: wer im selben Team steht, wird mitgesetzt.
+    const team = teamsAusAnmeldungen(s.anmeldungen, s.modus).find((t) => t.mitglieder.some((m: Anmeldung) => m.kontoId === k.id));
+    const zeit = Date.now();
+    for (const m of (team?.mitglieder ?? [a]) as Anmeldung[]) s.anmeldungen[m.kontoId].drop = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, zeit };
+    return { ok: true };
+  });
+}
+
+/* ------------------------------------------------------------ Ergebnisse */
+
+/** Ein Spiel eintragen oder ersetzen (aus dem Replay oder von Hand). */
+export async function spielSetzen(slug: string, id: string, spiel: Omit<Spiel, 'zeit'>): Promise<{ ok: boolean; fehler?: string }> {
+  return aendereSessions(slug, (liste) => {
+    const s = liste.find((x) => x.id === id);
+    if (!s) return { ok: false, fehler: 'Unknown session.' };
+    if (!Number.isInteger(spiel.nr) || spiel.nr < 1 || spiel.nr > Math.max(20, s.spieleZahl)) return { ok: false, fehler: 'Unknown game number.' };
+    s.spiele = [...s.spiele.filter((x) => x.nr !== spiel.nr), { ...spiel, zeit: Date.now() }].sort((a, b) => a.nr - b.nr);
+    return { ok: true };
+  });
+}
+
+export async function spielManuell(slug: string, id: string, nr: number, teams: unknown): Promise<{ ok: boolean; fehler?: string }> {
+  const m = manuellPruefen(teams);
+  if (m.fehler) return { ok: false, fehler: m.fehler };
+  return spielSetzen(slug, id, { nr, quelle: 'manuell', teams: m.teams! });
+}
+
+export async function spielLoeschen(slug: string, id: string, nr: number): Promise<{ ok: boolean }> {
+  return aendereSessions(slug, (liste) => {
+    const s = liste.find((x) => x.id === id);
+    if (s) s.spiele = s.spiele.filter((x) => x.nr !== nr);
+    return { ok: true };
+  });
+}
+
+export async function uploadMerken(slug: string, id: string, name: string, eintrag: { nr: number; datei: string; groesse: number } | null) {
+  await aendereSessions(slug, (liste) => {
+    const s = liste.find((x) => x.id === id);
+    if (!s) return;
+    s.uploads ??= {};
+    if (eintrag) s.uploads[name] = { ...eintrag, zeit: Date.now() };
+    else delete s.uploads[name];
+  });
+}
+
+/* ------------------------------------------------------------ Was die Seiten bekommen */
+
+const inProzent = (r: Rahmen, x: number, y: number) => ({ x: Math.round(((x - r.x0) / r.spanne) * 10000) / 100, y: Math.round(((y - r.y0) / r.spanne) * 10000) / 100 });
+const imBild = (p: { x: number; y: number }) => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100;
+
+/** Die Orte einer Insel aus den Turnierkarten mit demselben Kartenbild (wie lib/dropKarte orteDerInsel). */
+async function orteVon(bildId: string) {
+  const karten = await liesJson<Array<{ bildId?: string; spots?: Array<{ punkte?: P[] }> }>>('turnier-karten.json', []).catch(() => []);
+  return orteAus(karten.filter((k) => k.bildId === bildId).flatMap((k) => (k.spots ?? []).map((sp) => sp.punkte ?? [])));
+}
+
+/** Die Drop Map: je Team mit gesetztem Drop eine Form (lib/dropFormen ueber lib/dropKarte formenAusStellen - dieselben Formen wie die eigene Drop-Karte). */
+async function dropMap(s: CreatorSession, karte: KartenWahl | null) {
+  const teams = teamsAusAnmeldungen(s.anmeldungen, s.modus);
+  const mitDrop = teams.map((t) => {
+    const d = (t.mitglieder as Anmeldung[]).map((m) => m.drop).filter(Boolean).sort((a, b) => b!.zeit - a!.zeit)[0];
+    return { t, d };
+  });
+  const spanne = karte?.rahmen?.spanne ?? (karte?.art === 'reload' ? 174_000 : 301_500);
+  const orte = karte ? await orteVon(karte.id) : [];
+  const namen = (i: number) => (mitDrop[i].t.mitglieder as Anmeldung[]).map((m) => m.epic);
+  const { formen, formVon } = formenAusStellen(mitDrop.map((x) => (x.d ? { p: { x: x.d.x, y: x.d.y } } : null)), namen, { x0: 0, y0: 0, spanne }, orte);
+  return {
+    bild: karte?.bild ?? null,
+    formen,
+    teams: mitDrop.map((x, i) => ({
+      name: x.t.name, spieler: (x.t.mitglieder as Anmeldung[]).map((m) => m.epic), form: formVon.get(i) ?? null,
+      umkaempft: formVon.has(i) ? formen[formVon.get(i)!].teams > 1 : false,
+    })),
+  };
+}
+
+/** Die Endkarte eines Spiels: Landungen, Todesorte des Siegerteams, die letzten Zonen - nur auf einer geeichten Karte. */
+function endKarte(sp: Spiel, karte: KartenWahl | null) {
+  if (!karte?.rahmen) return null;
+  if (!(sp.landungen?.length || sp.zonen?.length || sp.tode?.length)) return null;
+  const r = karte.rahmen;
+  const sieger = new Set((sp.teams.find((t) => t.platz === 1)?.spieler ?? []).map((x) => x.epicId).filter(Boolean));
+  return {
+    landungen: (sp.landungen ?? []).map((l) => ({ name: l.name, ...inProzent(r, l.x, l.y), sieger: Boolean(l.epicId && sieger.has(l.epicId)) })).filter(imBild),
+    sieger: (sp.tode ?? []).filter((t) => t.epicId && sieger.has(t.epicId)).map((t) => ({ name: t.name, ...inProzent(r, t.x, t.y) })).filter(imBild),
+    zonen: (sp.zonen ?? []).map((z) => ({ ...inProzent(r, z.x, z.y), r: Math.round((z.r / r.spanne) * 10000) / 100 })),
+  };
+}
+
+export function sessionKurz(s: CreatorSession) {
+  const drin = Object.values(s.anmeldungen).filter((a) => a.status === 'drin').length;
+  return {
+    id: s.id, name: s.name, beginn: s.beginn, modus: s.modus, modusName: MODI[s.modus].name, spieleZahl: s.spieleZahl, gespielt: s.spiele.length,
+    karte: s.karte, zugang: s.zugang, anmeldungOffen: s.anmeldungOffen, phase: sessionPhase(s), angemeldet: drin, plaetze: s.plaetze, demo: Boolean(s.demo),
+    sieger: s.spiele.length ? (bestenliste(s.spiele, s.wertung)[0]?.spieler ?? []).map((x) => x.name) : [],
+  };
+}
+
+/** Profil und Sessions fuer /c/<slug>. */
+export async function creatorAuskunft(slug: string) {
+  const c = await creatorNach(slug);
+  if (!c) return null;
+  const sessions = (await sessionsVon(c.slug)).map(sessionKurz).sort((a, b) => a.beginn - b.beginn);
+  return { creator: c, sessions };
+}
+
+/** Eine Session fuer /c/<slug>/<id>: alles Oeffentliche, die eigene Anmeldung und - fuer den Creator - die Liste mit Konten. */
+export async function sessionAuskunft(slug: string, id: string, k: Konto | null, verwalter: boolean) {
+  const c = await creatorNach(slug);
+  if (!c) return null;
+  const alle = await sessionsVon(c.slug);
+  const s = alle.find((x) => x.id === id);
+  if (!s) return null;
+  const karte = await karteVon(s.karte);
+  const teams = teamsAusAnmeldungen(s.anmeldungen, s.modus);
+  const eigen = k ? s.anmeldungen[k.id] : undefined;
+  const liste = bestenliste(s.spiele, s.wertung);
+  return {
+    creator: { slug: c.slug, name: c.name, avatar: c.avatar, twitch: c.twitch, demo: Boolean(c.demo), unlisted: c.unlisted },
+    session: {
+      ...sessionKurz(s), wertung: s.wertung, qualiText: s.qualiText,
+      karteTitel: karte?.titel ?? s.karte, karteArt: karte?.art ?? null, kalibriert: Boolean(karte?.rahmen),
+      qualiQuelle: s.qualiQuelle ? { ...s.qualiQuelle, name: alle.find((x) => x.id === s.qualiQuelle!.session)?.name ?? null } : null,
+      qualifiziertZahl: s.qualifiziert.length,
+    },
+    teams: teams.map((t) => ({ name: t.name, spieler: (t.mitglieder as Anmeldung[]).map((m) => m.epic) })),
+    warteZahl: Object.values(s.anmeldungen).filter((a) => a.status === 'wartet').length,
+    drop: await dropMap(s, karte),
+    bestenliste: liste.map((z) => ({ ...z, spieler: z.spieler.map((x) => ({ name: x.name, elims: x.elims, schaden: x.schaden || null })), schluessel: undefined })),
+    spiele: s.spiele.map((sp) => ({
+      nr: sp.nr, quelle: sp.quelle, zeit: sp.zeit, herkunft: sp.herkunft ?? null, menschen: sp.menschen ?? sp.teams.reduce((a, t) => a + t.spieler.length, 0),
+      laengeSek: sp.laengeSek ?? null,
+      teams: sp.teams.slice(0, 100).map((t) => ({ platz: t.platz, spieler: t.spieler.map((x) => ({ name: x.name, elims: x.elims, schaden: x.schaden ?? null })) })),
+      endkarte: endKarte(sp, karte),
+    })),
+    karteBild: karte?.bild ?? null,
+    ich: k ? {
+      name: k.name,
+      epicVerifiziert: Boolean(k.epicVerifiziert && k.epicId),
+      epicName: k.epicName ?? null,
+      qualifiziert: s.zugang !== 'qualifiziert' || s.qualifiziert.includes(epicIdNorm(k.epicId)),
+      anmeldung: eigen ? { status: eigen.status, team: eigen.team, drop: eigen.drop ?? null, zeit: eigen.zeit } : null,
+    } : null,
+    verwalter: verwalter ? {
+      anmeldungen: Object.values(s.anmeldungen).sort((a, b) => a.zeit - b.zeit).map((a) => ({ kontoId: a.kontoId, epicId: a.epicId, epic: a.epic, team: a.team, status: a.status, zeit: a.zeit, drop: Boolean(a.drop) })),
+      qualifiziert: s.qualifiziert,
+      uploads: Object.entries(s.uploads ?? {}).map(([name, u]) => ({ name, ...u })),
+      andereSessions: alle.filter((x) => x.id !== s.id && x.spiele.length).map((x) => ({ id: x.id, name: x.name })),
+      zugang: s.zugang, plaetze: s.plaetze, karte: s.karte, beendet: Boolean(s.beendet),
+    } : null,
+  };
+}

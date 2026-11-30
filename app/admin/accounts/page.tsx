@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import OrgWahl from './OrgWahl';
+import CreatorWahl from './CreatorWahl';
 import Link from 'next/link';
 import T from '@/app/components/T';
 import SeitenKopf from '@/app/components/SeitenKopf';
@@ -52,6 +53,7 @@ interface Konto {
   rolle: 'admin' | 'manager' | 'pro' | null;
   /** Die Organisation, die das Konto verwaltet (Esports-Zugang) - sonst null. */
   org?: string | null;
+  creator?: string | null;
   rechte: string[];
   epicId: string | null;
   vip: boolean;
@@ -1461,6 +1463,8 @@ ${k.name}`)) return;
 
               {/* Der Esports-Zugang: das Konto einer Organisation zuordnen (nur bei echten Konten, nicht bei Zugangsschluesseln). */}
               {!k.schluessel && <OrgWahl kontoId={k.id} org={k.org ?? null} />}
+              {/* Creator-Seiten: das Konto pflegt Profil und Custom-Sessions dieses Creators (/c/<slug>/manage). */}
+              {!k.schluessel && <CreatorWahl kontoId={k.id} creator={k.creator ?? null} />}
 
               {/*
                 * Das Epic-Konto - nur bei "Pro".

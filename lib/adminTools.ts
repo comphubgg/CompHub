@@ -79,6 +79,7 @@ export const ADMIN_WERKZEUGE: AdminWerkzeug[] = [
   { href: '/admin/fotos-pool', titel: 'Foto-Pool', text: 'Fotos ohne Namen Spielern zuordnen', gruppe: 'spieler', stichworte: 'photo pool zuordnen assign' },
   { href: '/admin/prospects', titel: 'Prospects', text: 'Rangliste ansehen, Konten ausblenden', gruppe: 'spieler', manager: true, stichworte: 'talente nachwuchs' },
   { href: '/admin/orgs', titel: 'E-Sports-Teams', text: 'Organisationen, Spieler und Logos', gruppe: 'spieler', manager: true, stichworte: 'orgs esports teams organisationen' },
+  { href: '/admin/creators', titel: 'Creators', text: 'Creator-Seiten für Custom Games anlegen, Rechte unter Konten', gruppe: 'spieler', stichworte: 'creator customs custom games hosts partner' },
   { href: '/admin/vips', titel: 'VIPs', text: 'Wer auf der Startseite gezeigt wird', gruppe: 'spieler', stichworte: 'startseite homepage' },
 
   // Daten & Replays

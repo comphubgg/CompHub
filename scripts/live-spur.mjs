@@ -42,8 +42,9 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { holeNutzerToken, verwirfNutzerToken, warte } from '../lib/replayKern.mjs';
 import { replayRegel, endrunden, cupVorrang } from '../lib/replayRegel.mjs';
-import { GROSS_MAX, SCHADEN_FASSUNG, einarbeiten, leserDienst, neuerTeil, vollMatch, wertungSicher } from '../lib/vollMatch.mjs';
+import { GROSS_MAX, SCHADEN_FASSUNG, SCHADEN_LESER, einarbeiten, leserDienst, neuerTeil, vollMatch, wertungSicher } from '../lib/vollMatch.mjs';
 import { LIVE_ORT, archiviere, liesTeil, releaseDatei, schreibeAtomar, teilIds, teilOrdner, archivOrdner, zusammenfuehren } from '../lib/liveAblage.mjs';
+import { creatorReplaysNehmen } from '../lib/creatorReplay.mjs';
 
 const WURZEL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SEITE = (process.env.WERKZEUG_URL || 'https://www.thecomphub.com').replace(/\/+$/, '');
@@ -657,6 +658,8 @@ if (SENDEN) {
 } else {
   // Die Teile von GitHub (app/api/sofort/match) alle drei Sekunden aus dem Eingang nehmen.
   setInterval(() => { try { eingangNehmen(); } catch (e) { log(`Eingang: ${e.message}`); } }, 3_000);
+  // Creator-Seiten (30.11.2026): hochgeladene Replays von Custom Games aus dem Eingang lesen (lib/creatorReplay.mjs) - eines nach dem anderen.
+  setInterval(() => { creatorReplaysNehmen({ eingang: EINGANG, ziel: LIVE_ORT, leser: fs.existsSync(SCHADEN_LESER) ? SCHADEN_LESER : null, log }).catch((e) => log(`Creator-Replays: ${e.message}`)); }, 5_000);
   void bauer();
 }
 if (NUR_BAUEN) await new Promise(() => {});

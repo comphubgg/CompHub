@@ -101,6 +101,13 @@ export interface Konto {
    */
   org?: string;
   /**
+   * Der Creator, den dieses Konto pflegt (Kennung aus lib/creator, Seite /c/<slug>) - Creator-Seiten, Betreiber 30.11.2026.
+   *
+   * Wie org ein eigenes Feld neben der Rolle: es erlaubt genau eines - Profil und Custom-Sessions dieses einen Creators zu pflegen
+   * (/c/<slug>/manage). Setzen kann es nur der Admin (/admin/accounts).
+   */
+  creator?: string;
+  /**
    * Welche Bereiche ein Manager pflegen darf.
    *
    * Nur fuer die Rolle "manager" von Bedeutung: ein Admin darf ohnehin
@@ -490,6 +497,7 @@ export async function alleKonten() {
     name: k.name,
     rolle: k.rolle ?? null,
     org: k.org ?? null,
+    creator: k.creator ?? null,
     rechte: k.rechte ?? [],
     // Fuer die Profirolle: ohne sie kann sich niemand auf einer Karte
     // eintragen, deshalb steht sie in der Verwaltung.
@@ -691,6 +699,7 @@ export function oeffentlich(k: Konto) {
     id: k.id, email: k.email, name: k.name,
     rolle: k.rolle ?? null,
     org: k.org ?? null,
+    creator: k.creator ?? null,
     rechte: wirksameRechte(k.rolle, k.rechte, istVip(k)),
     vip: istVip(k),
     vipBis: k.vipBis ?? null,
