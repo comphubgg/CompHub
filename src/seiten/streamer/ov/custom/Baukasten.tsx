@@ -314,9 +314,9 @@ export default function CustomBaukasten() {
 
   return (
     <OverlayGeruest aktiv="custom" immerBaukasten>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
-        {/* ------------------------------------------------ controls */}
-        <div className="order-2 space-y-4 xl:order-1">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] xl:items-start">
+        {/* ------------------------------------------------ controls (Design 3.0: rechts, die Vorschau steht links wie bei Cup timer) */}
+        <div className="order-2 min-w-0 space-y-4">
           <Gruppe titel="Score" text={id ? 'Saved: every click is live in OBS within ~2 seconds.' : 'Save once — then every click goes straight to OBS.'}>
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
               {([1, 2] as const).map((s) => (
@@ -452,8 +452,8 @@ export default function CustomBaukasten() {
         </div>
 
         {/* ------------------------------------------------ preview + output */}
-        <div className="order-1 space-y-4 xl:order-2">
-          <div className="xl:sticky xl:top-[124px] space-y-4">
+        <div className="order-1 min-w-0 space-y-4 xl:sticky xl:top-[7.5rem] xl:max-h-[calc(100dvh-8.5rem)] xl:overflow-y-auto">
+          <div className="space-y-4">
             <Buehne src={erstSrc} titel={t('Preview')} szene onGroesse={setGroesse} onFrame={(f) => {
               rahmen.current = f;
               f?.addEventListener('load', () => f.contentWindow?.postMessage({ comphub: 'custom-cfg', cfg }, window.location.origin), { once: true });

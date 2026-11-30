@@ -162,8 +162,9 @@ function Baukasten() {
   const variantenText = useMemo(() => FC_VARIANTEN.find((v) => v.wert === cfg.variante)?.text ?? '', [cfg.variante]);
 
   return (
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
-      <div className="order-2 space-y-4 xl:order-1">
+    // Design 3.0 (28.11.2026): links die grosse Vorschau mit Speichern und OBS-Adresse (klebt), rechts die Einstellungen - wie Cup timer
+    <div className="grid gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] xl:items-start">
+      <div className="order-2 min-w-0 space-y-4">
         <Gruppe titel="Score" text={id ? 'Saved: every click is on stream within about a second.' : 'Save once — then every click goes straight to OBS.'}>
           <div className="grid grid-cols-2 gap-3">
             {TEAM_NR.slice(0, cfg.teams).map((s) => {
@@ -314,8 +315,8 @@ function Baukasten() {
         </Gruppe>
       </div>
 
-      <div className="order-1 xl:order-2">
-        <div className="space-y-4 xl:sticky xl:top-[124px]">
+      <div className="order-1 min-w-0 xl:sticky xl:top-[7.5rem] xl:max-h-[calc(100dvh-8.5rem)] xl:overflow-y-auto">
+        <div className="space-y-4">
           <Buehne src={erstSrc} titel={t('Preview')} szene onFrame={(f) => {
             rahmen.current = f;
             f?.addEventListener('load', () => f.contentWindow?.postMessage({ comphub: 'fc-cfg', cfg }, OV), { once: true });
