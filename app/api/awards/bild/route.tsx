@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import sharp from 'sharp';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import { awardsOeffentlich } from '@/lib/awardsStart';
-import { enthuellt, liesZaehlung, liesAwards, oeffentlicheSicht, phaseVon, siegerVon, type Kategorie, type Nominierter } from '@/lib/awards';
+import { enthuellt, kategorieZuAdresse, liesZaehlung, liesAwards, oeffentlicheSicht, phaseVon, siegerVon, type Kategorie, type Nominierter } from '@/lib/awards';
 import { mitAktuellenFotos } from '@/app/awards/fotos';
 
 /*
@@ -220,8 +220,8 @@ export async function GET(request: Request) {
   if (!admin && !awardsOeffentlich()) return new Response('Not found', { status: 404 });
   const roh = await liesAwards();
   const sicht = await mitAktuellenFotos(admin ? roh : oeffentlicheSicht(roh));
-  const k = sicht.kategorien.find((x) => x.id === p.get('kategorie')) as Kategorie | undefined;
-  const k0 = roh.kategorien.find((x) => x.id === p.get('kategorie'));
+  const k = kategorieZuAdresse(sicht.kategorien, p.get('kategorie')) as Kategorie | undefined;
+  const k0 = k ? roh.kategorien.find((x) => x.id === k.id) : undefined;
   if (!k || !k0) return new Response('Not found', { status: 404 });
   const sieger = art === 'sieger';
   if (sieger && !enthuellt(roh, k0) && !admin) return new Response('Not revealed yet', { status: 404 });

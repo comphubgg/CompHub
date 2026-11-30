@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { enthuellt, liesZaehlung, naechsterSchritt, phaseVon, siegerVon, stimmtAb } from '@/lib/awards';
+import { enthuellt, kategorieZuAdresse, liesZaehlung, naechsterSchritt, phaseVon, siegerVon, stimmtAb } from '@/lib/awards';
 import Countdown from '../Countdown';
 import { PHASE_TEXT, tagUndZeit, zeitraum } from '../anzeige';
 import { awardsFuerAnfrage } from '../fotos';
@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic';
 export async function generateMetadata({ params }: { params: Promise<{ kategorie: string }> }): Promise<Metadata> {
   const { kategorie } = await params;
   const { a } = await awardsFuerAnfrage();
-  const k = a.kategorien.find((x) => x.id === kategorie);
+  const k = kategorieZuAdresse(a.kategorien, kategorie);
   if (!k) return {};
   const offen = enthuellt(a, k);
   const bild = `/api/awards/bild?kategorie=${encodeURIComponent(k.id)}&art=${offen ? 'sieger' : 'uebersicht'}`;
@@ -33,7 +33,7 @@ export async function generateMetadata({ params }: { params: Promise<{ kategorie
 export default async function AwardsKategorie({ params }: { params: Promise<{ kategorie: string }> }) {
   const { kategorie } = await params;
   const { a, admin, roh } = await awardsFuerAnfrage();
-  const k = a.kategorien.find((x) => x.id === kategorie);
+  const k = kategorieZuAdresse(a.kategorien, kategorie);
   if (!k) notFound();
   const phase = phaseVon(a);
   const naechst = naechsterSchritt(a);

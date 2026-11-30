@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { enthuellt, liesZaehlung, phaseVon, siegerVon, twitchLogin, type Awards, type Clip, type Nominierter } from '@/lib/awards';
+import { enthuellt, kategorieZuAdresse, liesZaehlung, phaseVon, siegerVon, twitchLogin, type Awards, type Clip, type Nominierter } from '@/lib/awards';
 import { trackerVon } from '@/lib/twitchStatistik';
 import { tagUndZeit } from '../../anzeige';
 import { awardsFuerAnfrage } from '../../fotos';
@@ -52,7 +52,7 @@ const SOCIAL_NAME: Record<string, string> = { twitch: 'Twitch', tiktok: 'TikTok'
 export async function generateMetadata({ params }: { params: Promise<{ kategorie: string; nominierter: string }> }): Promise<Metadata> {
   const { kategorie, nominierter } = await params;
   const { a } = await awardsFuerAnfrage();
-  const k = a.kategorien.find((x) => x.id === kategorie);
+  const k = kategorieZuAdresse(a.kategorien, kategorie);
   const n = k?.nominierte.find((x) => x.id === nominierter);
   if (!k || !n) return {};
   const titel = `${n.name} · ${k.name} · CompHub Awards 2026`;
@@ -63,7 +63,7 @@ export async function generateMetadata({ params }: { params: Promise<{ kategorie
 export default async function NominierterSeite({ params }: { params: Promise<{ kategorie: string; nominierter: string }> }) {
   const { kategorie, nominierter } = await params;
   const { a, admin, roh } = await awardsFuerAnfrage();
-  const k = a.kategorien.find((x) => x.id === kategorie);
+  const k = kategorieZuAdresse(a.kategorien, kategorie);
   const n = k?.nominierte.find((x) => x.id === nominierter);
   if (!k || !n) notFound();
   const phase = phaseVon(a);

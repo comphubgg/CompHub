@@ -158,6 +158,24 @@ export const adresse = (v: unknown): string | null => {
   try { const u = new URL(s); return u.protocol === 'https:' ? u.toString() : null; } catch { return null; }
 };
 export const kennung = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+
+/*
+ * Weitere Adressen einer Kategorie (Betreiber, 30.11.2026: aus "Play of the Year" soll "Moment of the Year" werden). Die Kennung einer Kategorie
+ * bleibt fuer immer - an ihr haengen die Stimmen und alle geteilten Links. Umbenannt wird nur der Name in den Daten; /awards/<neuer-name> fuehrt
+ * dann zur selben Kategorie, und /awards/<kennung> geht weiter.
+ */
+export const KATEGORIE_ALIASE: Record<string, string> = { 'moment-of-the-year': 'play-of-the-year' };
+
+/** Die Kategorie zu einer Adresse: ihre Kennung, ein Alias (KATEGORIE_ALIASE) oder ihr Name als Adresse ("Moment of the Year" -> moment-of-the-year). */
+export function kategorieZuAdresse<K extends { id: string; name: string }>(kategorien: K[], adresse: string | null | undefined): K | undefined {
+  let a = String(adresse ?? '');
+  try { a = decodeURIComponent(a); } catch { /* wie sie ist */ }
+  a = a.toLowerCase();
+  if (!a) return undefined;
+  return kategorien.find((k) => k.id === a)
+    ?? (KATEGORIE_ALIASE[a] ? kategorien.find((k) => k.id === KATEGORIE_ALIASE[a]) : undefined)
+    ?? kategorien.find((k) => kennung(k.name) === a);
+}
 const epic = (v: unknown) => { const e = text(v, 40).replace(/-/g, '').toLowerCase(); return /^[0-9a-f]{32}$/.test(e) ? e : null; };
 const xHandle = (v: unknown) => text(v, 60).replace(/^https?:\/\/(www\.)?(x|twitter)\.com\//i, '').replace(/^@/, '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 30) || null;
 const landVon = (v: unknown) => { const l = text(v, 2).toUpperCase(); return /^[A-Z]{2}$/.test(l) ? l : null; };
