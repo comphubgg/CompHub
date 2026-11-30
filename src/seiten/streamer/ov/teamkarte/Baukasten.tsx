@@ -202,7 +202,7 @@ function Schritt({
   weiterText?: string; children: React.ReactNode;
 }) {
   return (
-    <section className={`rounded-xl border bg-white/[0.03] p-4 transition
+    <section className={`rounded-2xl border bg-fl p-4 transition
       ${offen ? 'border-akz/40' : 'border-white/10'}
       ${gesperrt ? 'opacity-50' : ''}`}>
       <button type="button"
@@ -964,13 +964,167 @@ export default function TeamkarteBaukasten({ globals = false }: {
             : <T>Ein Banner für deinen Stream — Cup wählen, Duo wählen, fertig.</T>}
         </p>
 
-        {/* Die Vorschau bekommt die breitere Spalte.
-            Vorher waren es 380 Punkte, und das Banner musste darin waagerecht
-            gescrollt werden - man sah nie das ganze Bild. Links bleibt trotzdem
-            genug: die Cupliste braucht keine 700 Punkte. */}
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(560px,44%)]">
-          <div className="space-y-4">
+        {/* Design 3.0 (28.11.2026): wie Cup timer und Qual line - links die grosse Vorschau mit Speichern und OBS-Adresse (klebt),
+            rechts die Schritte Cup, Spieler und Aussehen. */}
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] xl:items-start">
+          <div className="space-y-4 xl:sticky xl:top-[7.5rem] xl:max-h-[calc(100dvh-8.5rem)] xl:overflow-y-auto">
+            {/* Das Banner ist nur so breit wie sein Inhalt und sitzt in der Vorschau mittig - so sieht man es ganz, ohne zu schieben. */}
+            <Vorschau src={vorschauUrl} hoehe={Math.max(300, hoehe + 120)} klebt={false} />
 
+            <section className={`rounded-2xl border border-white/[0.07] bg-fl p-4 ${!cup || !duo.length ? 'opacity-90' : ''}`}>
+              <h2 className="mb-3 text-sm font-semibold text-white"><T>Speichern und in OBS einbauen</T></h2>
+              {(!cup || !duo.length) && (
+                <p className="mb-3 text-[11px] text-white/45">{!cup ? 'Choose a cup day on the right first.' : 'Choose your player, duo or trio on the right first.'}</p>
+              )}
+              {/*
+                * Fest an diesem Spieltag oder dem laufenden Cup folgen.
+                *
+                * Fest ist die Voreinstellung: die Adresse bleibt gueltig, wenn
+                * der Cup vorbei ist, und zeigt dann seine letzten Zahlen.
+                */}
+              {!globals && cup && (
+                <div className="mb-3 space-y-1.5 text-[12px] text-white/70">
+                  <label className="flex cursor-pointer items-start gap-2">
+                    <input type="radio" name="fest" checked={fest} onChange={() => setFest(true)}
+                      className="mt-0.5 accent-[rgb(var(--akz))]" />
+                    <span>
+                      <T>Dieser Spieltag bleibt fest</T>
+                      <span className="block text-[11px] text-white/45">
+                        <T>Die Adresse bleibt gültig, auch wenn der Cup vorbei ist — sie zeigt dann
+                        die letzten Zahlen.</T>
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2">
+                    <input type="radio" name="fest" checked={!fest} onChange={() => setFest(false)}
+                      className="mt-0.5 accent-[rgb(var(--akz))]" />
+                    <span>
+                      <T>Folgt dem laufenden Cup der Region</T>
+                      <span className="block text-[11px] text-white/45">
+                        <T>Für ein Overlay, das du jede Woche weiter benutzt: es springt von selbst auf den
+                        nächsten Spieltag.</T>
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <input value={neuerTitel}
+                  onChange={(e) => setNeuerTitel(e.target.value)}
+                  placeholder={t('Name, zum Beispiel „Peterbot & Pxxo“')}
+                  className={`${feld} min-w-0 flex-1`} />
+                <button
+                  onClick={async () => {
+                    const titel = neuerTitel.trim()
+                      || namen.filter(Boolean).join(' & ')
+                      || duo.map((p) => p.name).join(' & ')
+                      || t('Team card');
+                    const neu = await vorlageSpeichern({
+                      ...(bearbeiteId ? { id: bearbeiteId } : {}),
+                      name: titel,
+                      config: {
+                        region,
+                        ids: duo.map((p) => p.id),
+                        namen: namen.filter(Boolean),
+                        fotos,
+                        spieler: teamGroesse, layout,
+                        vorlage, klar, hoehe, abstand,
+                        form, akzent, fest,
+                        event: eventId, window: windowId, cupName,
+                        playlist: cupInfo?.playlist ?? playlistGemerkt,
+                        // Mehrere Duos und der Wechseltakt gehoeren dazu,
+                        // sonst zeigt die feste Adresse nur das erste.
+                        weitere, wechsel,
+                        adresse: adresseFuerAblage,
+                      },
+                    });
+                    if (neu) {
+                      setAbgelegt(titel);
+                      setBearbeiteId(neu);
+                    }
+                  }}
+                  disabled={!duo.length}
+                  className="shrink-0 rounded-lg bg-akz px-5 py-2 text-sm
+                             font-semibold text-[#04050a] transition
+                             hover:brightness-110 disabled:cursor-not-allowed
+                             disabled:opacity-40">
+                  {bearbeiteId ? <T>Übernehmen</T> : <T>Speichern</T>}
+                </button>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-white/45">
+                {fest && !globals
+                  ? <T>Gespeichert werden Spieltag, Spieler und Aussehen. Die Adresse
+                    bleibt gültig und zeigt nach dem Cup seine letzten Zahlen.</T>
+                  : <T>Gespeichert werden Duo und Aussehen, nicht der Spieltag. Die
+                    Adresse zeigt immer auf den laufenden Spieltag deiner Region,
+                    also steht sie beim nächsten Turnier noch richtig.</T>}
+              </p>
+              {abgelegt && (
+                <p className="mt-2 text-[11px] text-emerald-400">
+                  <T>Gespeichert als</T> „{abgelegt}“ — <T>du findest es oben
+                  unter „Deine Overlays“.</T>
+                </p>
+              )}
+
+              {/* ------------------------------------------- Die Adresse */}
+              <div className="mt-5">
+                <p className="mb-1.5 text-xs font-semibold text-white/70">
+                  <T>Die Adresse für OBS</T>
+                </p>
+                <div className="flex gap-2">
+                  <input readOnly value={obsAdresse}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className={`${feld} font-mono text-[10px]`} />
+                  <button onClick={() => void kopiere(obsAdresse)}
+                    className="shrink-0 rounded-lg bg-akz px-4 text-sm
+                               font-medium text-[#04050a] transition
+                               hover:brightness-110">
+                    <T>Kopieren</T>
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-white/45">
+                  {bearbeiteId
+                    ? <T>Diese Adresse bleibt gleich. Was du hier änderst und
+                        übernimmst, ist im Stream nach wenigen Sekunden zu
+                        sehen.</T>
+                    : <T>Erst speichern — dann bekommst du eine Adresse, die
+                        bei jeder späteren Änderung gleich bleibt.</T>}
+                </p>
+                {kopiert && (
+                  <p className="mt-2 text-[11px] text-emerald-400">{kopiert}</p>
+                )}
+
+                {/*
+                  * Die drei Handgriffe in OBS.
+                  *
+                  * Ohne Bilder, wie gewuenscht - drei Zeilen genuegen, und sie
+                  * altern nicht mit jeder neuen OBS-Fassung.
+                  */}
+                <ol className="mt-4 space-y-1.5 text-[11px] leading-relaxed
+                               text-white/55">
+                  <li>1. <T>In OBS unten bei „Quellen“ auf + drücken.</T></li>
+                  <li>2. <T>„Browser“ wählen und einen Namen vergeben.</T></li>
+                  <li>3. <T>Die Adresse oben in das Feld „URL“ einfügen,
+                    Breite und Höhe nach Geschmack, OK.</T></li>
+                </ol>
+                <p className="mt-2 text-[11px] leading-relaxed text-white/30">
+                  <T>Diese Adresse bleibt gültig. Änderst du hier später etwas
+                  und speicherst, ist es im Stream nach wenigen Sekunden zu
+                  sehen — die Browser-Quelle musst du nicht anfassen.</T>
+                </p>
+              </div>
+
+              <button
+                onClick={() => { window.location.href = window.location.pathname; }}
+                className="mt-5 rounded-lg border border-white/10 px-4 py-2
+                           text-sm text-white/70 transition
+                           hover:border-akz hover:text-akz">
+                <T>Fertig</T>
+              </button>
+            </section>
+          </div>
+
+          <div className="space-y-4">
             <Schritt nummer={1} titel="Cup und Spieltag"
               offen={schritt === 1}
               onOeffnen={() => setSchritt(1)}
@@ -1253,8 +1407,7 @@ export default function TeamkarteBaukasten({ globals = false }: {
             <Schritt nummer={3} titel="Aussehen"
               offen={schritt === 3}
               gesperrt={!cup}
-              onOeffnen={() => setSchritt(3)}
-              weiter={() => setSchritt(4)}>
+              onOeffnen={() => setSchritt(3)}>
               {/*
                 * Karte oder Leiste - nur bei einem Spieler.
                 *
@@ -1391,196 +1544,6 @@ export default function TeamkarteBaukasten({ globals = false }: {
                   className="mt-1 w-full accent-[rgb(var(--akz))]" />
               </label>
             </Schritt>
-
-            {/*
-              * Schritt vier: ablegen und in OBS einbauen.
-              *
-              * Hier stand vorher nichts - das Speichern lag in einem Kasten
-              * rechts, den ich auf Zuruf entfernt habe, und damit war es ganz
-              * weg: der Betreiber drueckte "Fertig" und hatte kein Overlay.
-              * Es gehoert an das Ende des Weges, zusammen mit der Adresse und
-              * dem, was man damit in OBS tut.
-              */}
-            <Schritt nummer={4} titel="Speichern und in OBS einbauen"
-              offen={schritt === 4}
-              gesperrt={!cup || !duo.length}
-              onOeffnen={() => setSchritt(4)}>
-              {/*
-                * Fest an diesem Spieltag oder dem laufenden Cup folgen.
-                *
-                * Fest ist die Voreinstellung: die Adresse bleibt gueltig, wenn
-                * der Cup vorbei ist, und zeigt dann seine letzten Zahlen.
-                */}
-              {!globals && cup && (
-                <div className="mb-3 space-y-1.5 text-[12px] text-white/70">
-                  <label className="flex cursor-pointer items-start gap-2">
-                    <input type="radio" name="fest" checked={fest} onChange={() => setFest(true)}
-                      className="mt-0.5 accent-[rgb(var(--akz))]" />
-                    <span>
-                      <T>Dieser Spieltag bleibt fest</T>
-                      <span className="block text-[11px] text-white/45">
-                        <T>Die Adresse bleibt gültig, auch wenn der Cup vorbei ist — sie zeigt dann
-                        die letzten Zahlen.</T>
-                      </span>
-                    </span>
-                  </label>
-                  <label className="flex cursor-pointer items-start gap-2">
-                    <input type="radio" name="fest" checked={!fest} onChange={() => setFest(false)}
-                      className="mt-0.5 accent-[rgb(var(--akz))]" />
-                    <span>
-                      <T>Folgt dem laufenden Cup der Region</T>
-                      <span className="block text-[11px] text-white/45">
-                        <T>Für ein Overlay, das du jede Woche weiter benutzt: es springt von selbst auf den
-                        nächsten Spieltag.</T>
-                      </span>
-                    </span>
-                  </label>
-                </div>
-              )}
-              <div className="flex flex-wrap gap-2">
-                <input value={neuerTitel}
-                  onChange={(e) => setNeuerTitel(e.target.value)}
-                  placeholder={t('Name, zum Beispiel „Peterbot & Pxxo“')}
-                  className={`${feld} min-w-0 flex-1`} />
-                <button
-                  onClick={async () => {
-                    const titel = neuerTitel.trim()
-                      || namen.filter(Boolean).join(' & ')
-                      || duo.map((p) => p.name).join(' & ')
-                      || t('Team card');
-                    const neu = await vorlageSpeichern({
-                      ...(bearbeiteId ? { id: bearbeiteId } : {}),
-                      name: titel,
-                      config: {
-                        region,
-                        ids: duo.map((p) => p.id),
-                        namen: namen.filter(Boolean),
-                        fotos,
-                        spieler: teamGroesse, layout,
-                        vorlage, klar, hoehe, abstand,
-                        form, akzent, fest,
-                        event: eventId, window: windowId, cupName,
-                        playlist: cupInfo?.playlist ?? playlistGemerkt,
-                        // Mehrere Duos und der Wechseltakt gehoeren dazu,
-                        // sonst zeigt die feste Adresse nur das erste.
-                        weitere, wechsel,
-                        adresse: adresseFuerAblage,
-                      },
-                    });
-                    if (neu) {
-                      setAbgelegt(titel);
-                      setBearbeiteId(neu);
-                    }
-                  }}
-                  disabled={!duo.length}
-                  className="shrink-0 rounded-lg bg-akz px-5 py-2 text-sm
-                             font-semibold text-[#04050a] transition
-                             hover:brightness-110 disabled:cursor-not-allowed
-                             disabled:opacity-40">
-                  {bearbeiteId ? <T>Übernehmen</T> : <T>Speichern</T>}
-                </button>
-              </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-white/45">
-                {fest && !globals
-                  ? <T>Gespeichert werden Spieltag, Spieler und Aussehen. Die Adresse
-                    bleibt gültig und zeigt nach dem Cup seine letzten Zahlen.</T>
-                  : <T>Gespeichert werden Duo und Aussehen, nicht der Spieltag. Die
-                    Adresse zeigt immer auf den laufenden Spieltag deiner Region,
-                    also steht sie beim nächsten Turnier noch richtig.</T>}
-              </p>
-              {abgelegt && (
-                <p className="mt-2 text-[11px] text-emerald-400">
-                  <T>Gespeichert als</T> „{abgelegt}“ — <T>du findest es oben
-                  unter „Deine Overlays“.</T>
-                </p>
-              )}
-
-              {/* ------------------------------------------- Die Adresse */}
-              <div className="mt-5">
-                <p className="mb-1.5 text-xs font-semibold text-white/70">
-                  <T>Die Adresse für OBS</T>
-                </p>
-                <div className="flex gap-2">
-                  <input readOnly value={obsAdresse}
-                    onFocus={(e) => e.currentTarget.select()}
-                    className={`${feld} font-mono text-[10px]`} />
-                  <button onClick={() => void kopiere(obsAdresse)}
-                    className="shrink-0 rounded-lg bg-akz px-4 text-sm
-                               font-medium text-[#04050a] transition
-                               hover:brightness-110">
-                    <T>Kopieren</T>
-                  </button>
-                </div>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-white/45">
-                  {bearbeiteId
-                    ? <T>Diese Adresse bleibt gleich. Was du hier änderst und
-                        übernimmst, ist im Stream nach wenigen Sekunden zu
-                        sehen.</T>
-                    : <T>Erst speichern — dann bekommst du eine Adresse, die
-                        bei jeder späteren Änderung gleich bleibt.</T>}
-                </p>
-                {kopiert && (
-                  <p className="mt-2 text-[11px] text-emerald-400">{kopiert}</p>
-                )}
-
-                {/*
-                  * Die drei Handgriffe in OBS.
-                  *
-                  * Ohne Bilder, wie gewuenscht - drei Zeilen genuegen, und sie
-                  * altern nicht mit jeder neuen OBS-Fassung.
-                  */}
-                <ol className="mt-4 space-y-1.5 text-[11px] leading-relaxed
-                               text-white/55">
-                  <li>1. <T>In OBS unten bei „Quellen“ auf + drücken.</T></li>
-                  <li>2. <T>„Browser“ wählen und einen Namen vergeben.</T></li>
-                  <li>3. <T>Die Adresse oben in das Feld „URL“ einfügen,
-                    Breite und Höhe nach Geschmack, OK.</T></li>
-                </ol>
-                <p className="mt-2 text-[11px] leading-relaxed text-white/30">
-                  <T>Diese Adresse bleibt gültig. Änderst du hier später etwas
-                  und speicherst, ist es im Stream nach wenigen Sekunden zu
-                  sehen — die Browser-Quelle musst du nicht anfassen.</T>
-                </p>
-              </div>
-
-              <button
-                onClick={() => { window.location.href = window.location.pathname; }}
-                className="mt-5 rounded-lg border border-white/10 px-4 py-2
-                           text-sm text-white/70 transition
-                           hover:border-akz hover:text-akz">
-                <T>Fertig</T>
-              </button>
-            </Schritt>
-          </div>
-
-          {/* Vorschau und Adresse bleiben beim Scrollen stehen. */}
-          <div className="space-y-4 lg:sticky lg:top-[124px] lg:self-start">
-            <section className="rounded-2xl border border-white/[0.07] bg-fl p-4">
-              <h2 className="mb-3 text-sm font-semibold text-white">
-                <T>Vorschau</T>
-              </h2>
-              {/* Das Banner ist nur so breit wie sein Inhalt und sitzt in
-                  der Vorschau mittig - so sieht man es ganz, ohne zu
-                  schieben. Die Spalte klebt schon; die Vorschau selbst
-                  muss es nicht. */}
-              <Vorschau src={vorschauUrl} hoehe={hoehe + 16} klebt={false} />
-
-              <div className="mt-3 flex gap-2">
-                <input readOnly value={obsAdresse}
-                  onFocus={(e) => e.currentTarget.select()}
-                  className={`${feld} font-mono text-[10px]`} />
-                <button onClick={() => void kopiere(obsAdresse)}
-                  className="shrink-0 rounded-lg bg-akz px-4 text-sm font-medium
-                             text-[#04050a] transition hover:brightness-110">
-                  <T>Kopieren</T>
-                </button>
-              </div>
-              {kopiert && (
-                <p className="mt-2 text-[11px] text-emerald-400">{kopiert}</p>
-              )}
-            </section>
-
-
           </div>
         </div>
       </div>
