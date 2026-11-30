@@ -13,7 +13,9 @@ export const dynamic = 'force-dynamic';
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const c = await creatorNach(slug).catch(() => null);
-  if (!c) return { title: 'Creator', robots: { index: false, follow: false } };
+  // Unbekannt: hier schon 404 - fuer Suchmaschinen wartet Next auf die Kopfdaten, so kommt ein echter Status 404 (die Seite selbst streamt wegen
+  // app/loading.tsx; dort kaeme notFound() erst nach dem Status 200 mit noindex).
+  if (!c) notFound();
   const beschreibung = `${c.name} hosts Fortnite custom games on CompHub: upcoming sessions, sign-ups with verified Epic accounts, drop maps and leaderboards.`;
   return {
     title: c.demo ? `${c.name} (Demo)` : c.name,

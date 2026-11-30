@@ -164,6 +164,12 @@ function SessionVerwalten({ slug, v, d, senden, neu }: { slug: string; v: VSessi
     } catch { setUpload((u) => ({ ...u, [nr]: '✗ The upload broke off - please try again.' })); }
   };
 
+  const [bereit, setBereit] = useState<boolean | null>(null);
+  useEffect(() => {
+    let weg = false;
+    fetch('/api/creator/replay?bereit=1', { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (!weg) setBereit(Boolean(j?.bereit)); }).catch(() => { if (!weg) setBereit(false); });
+    return () => { weg = true; };
+  }, []);
   const anmeldungen = v.verwalter.anmeldungen;
   return (
     <article id={`s-${s.id}`} className={`${karte} scroll-mt-24`}>
@@ -227,6 +233,7 @@ function SessionVerwalten({ slug, v, d, senden, neu }: { slug: string; v: VSessi
       <div className="mt-5">
         <h4 className="text-sm font-bold text-slate-200">Results</h4>
         <p className="mt-1 text-xs text-slate-500">After each game upload your replay of it (turn on Settings → Game → Record Replays; on PC the files are in %LOCALAPPDATA%\FortniteGame\Saved\Demos). Placements, elims and positions are read automatically - or enter them by hand.</p>
+        {bereit === false && <p className="mt-1 text-xs text-amber-300">Replay reading is not available on the server right now - uploads wait until it is back (or enter results by hand).</p>}
         <ul className="mt-2 space-y-2">
           {Array.from({ length: s.spieleZahl }, (_, i) => i + 1).map((nr) => {
             const sp = v.spiele.find((x) => x.nr === nr);
