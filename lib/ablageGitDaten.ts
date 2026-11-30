@@ -231,6 +231,12 @@ function merkeFehler(e: unknown) {
  */
 const RAW = (process.env.DATEN_RAW || 'https://raw.githubusercontent.com').replace(/\/+$/, '');
 const RAW_SPERRE_MS = 6 * 60_000;
+/*
+ * Nie ueber das CDN: die Konten (Betreiber, 30.11.2026). Ein frisch gestarteter Server las konten.json dort bis zu fuenf Minuten alt - ein eben
+ * angelegtes Konto fehlte, sein Besitzer galt als abgemeldet, und die naechste Anmeldung legte ein zweites Konto an (lib/konten aendereKonten).
+ * Ueber die API kostet das Nachsehen mit ETag nichts, solange sich die Datei nicht geaendert hat.
+ */
+const NIE_CDN = /^(konten\.json|konten-geloescht\.json)$/;
 
 async function leseUeberCdn(name: string, alt: Eintrag | undefined): Promise<{ status: number; buf?: Buffer; etag?: string | null } | null> {
   const t = token();
@@ -248,7 +254,7 @@ async function leseUeberCdn(name: string, alt: Eintrag | undefined): Promise<{ s
 async function leseNeu(name: string, alt: Eintrag | undefined): Promise<Buffer | null> {
   const jetzt = Date.now();
   // Erst das CDN - ausser fuer eben selbst Geschriebenes.
-  if (!(alt && (alt.ausstehend || (alt.geschrieben && jetzt - alt.geschrieben < RAW_SPERRE_MS)))) {
+  if (!NIE_CDN.test(name) && !(alt && (alt.ausstehend || (alt.geschrieben && jetzt - alt.geschrieben < RAW_SPERRE_MS)))) {
     const c = await leseUeberCdn(name, alt);
     if (c?.status === 304 && alt) { alt.geprueft = jetzt; return alt.daten; }
     if (c?.status === 404) { cache.set(name, { daten: null, sha: null, etag: null, geprueft: jetzt, geaendert: null }); return null; }
@@ -745,6 +751,30 @@ export async function sammelCommit(
     // Kam nur wegen anderer Commits nicht durch: lib/ablage aendereMehrere schreibt dann Datei fuer Datei (jede mit ihrem sha).
     throw Object.assign(letzter ?? new Error('Ablage: Sammel-Commit gescheitert'), { zweigBewegt: Boolean(letzter && /Vorruecken des Zweigs/.test(letzter.message)) });
   });
+}
+
+/**
+ * Die Staende einer Datei im Archiv seit einem Zeitpunkt, aelteste zuerst - fuer den Blick in den Verlauf (lib/konten graeberAusVerlauf, nur
+ * Admin). Hoechstens fuenf Seiten zu hundert.
+ */
+export async function dateiVerlauf(name: string, seitMs: number): Promise<Array<{ sha: string; zeit: number }>> {
+  const aus: Array<{ sha: string; zeit: number }> = [];
+  for (let seite = 1; seite <= 5; seite += 1) {
+    const r = await anfrage(`/repos/${repo()}/commits?path=${pfad(name)}&sha=${ZWEIG}&since=${new Date(seitMs).toISOString()}&per_page=100&page=${seite}`);
+    if (!r.ok) throw new Error(`Ablage (GitHub) antwortet ${r.status} beim Verlauf von ${name}`);
+    const j = await r.json() as Array<{ sha?: string; commit?: { committer?: { date?: string } } }>;
+    for (const c of j) if (c.sha) aus.push({ sha: c.sha, zeit: Date.parse(c.commit?.committer?.date ?? '') || 0 });
+    if (j.length < 100) break;
+  }
+  return aus.sort((a, b) => a.zeit - b.zeit);
+}
+
+/** Eine Datei, wie sie zu einem bestimmten Commit stand (null: gab es da nicht). */
+export async function liesBeiCommit(name: string, sha: string): Promise<Buffer | null> {
+  const r = await anfrage(`/repos/${repo()}/contents/${pfad(name)}?ref=${encodeURIComponent(sha)}`, { headers: { Accept: 'application/vnd.github.raw+json' } });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`Ablage (GitHub) antwortet ${r.status} bei ${name}@${sha.slice(0, 8)}`);
+  return Buffer.from(await r.arrayBuffer());
 }
 
 export const gitDatenSpeicher: Speicher = { lies, schreib, loesche, liste, angaben, aendere, sammeln: sammelCommit };

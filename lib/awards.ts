@@ -1,5 +1,6 @@
 import { aendereJson, liesJson } from '@/lib/ablage';
 import { awardsOeffentlich } from '@/lib/awardsStart';
+import { gleicheWaehler } from '@/lib/awardsZugang';
 import { tagVon } from '@/lib/awardsZeit';
 import type { TeamJetzt } from '@/lib/aktuellesTeam';
 import { auszaehlen as zaehlenRoh, meineStimmen, siegerVon as siegerRoh } from '@/lib/awardsZaehlung.mjs';
@@ -421,7 +422,7 @@ export async function liesAlleStimmen(a: Awards, jetzt = Date.now()): Promise<Re
  * Schreiben gebuendelt: jede Stimme wartet, bis sie wirklich im Archiv steht ("gespeichert" heisst gespeichert), aber alle Stimmen, die waehrend eines
  * laufenden Commits eintreffen, gehen zusammen in den naechsten. Bei Andrang wird es so ein Commit je ein bis zwei Sekunden statt einer je Stimme.
  */
-interface Offen { tag: string; kategorie: string; waehler: string; nominierter: string; fertig: (r: 'ok' | 'schon') => void; fehler: (e: unknown) => void }
+interface Offen { tag: string; kategorie: string; waehler: string; frueher: string[]; nominierter: string; fertig: (r: 'ok' | 'schon') => void; fehler: (e: unknown) => void }
 let warteschlange: Offen[] = [];
 let laeuft = false;
 
@@ -441,7 +442,8 @@ async function abarbeiten() {
             antwort.clear();
             for (const o of stapel) {
               const k = (s[o.kategorie] ??= {});
-              if (k[o.waehler]) { antwort.set(o, 'schon'); continue; }
+              // Schon abgestimmt - mit dieser Kennung oder als geloeschtes frueheres Konto derselben Person (lib/awardsZugang frueher).
+              if (k[o.waehler] || o.frueher.some((f) => k[f])) { antwort.set(o, 'schon'); continue; }
               k[o.waehler] = o.nominierter;
               // Der Zeitpunkt der Stimme - nur fuer die Pruefung im Admin (Wellen, letzte Stimme).
               ((s._zeit ??= {})[o.kategorie] ??= {})[o.waehler] = Date.now();
@@ -458,10 +460,13 @@ async function abarbeiten() {
   } finally { laeuft = false; }
 }
 
-/** Eine Stimme eintragen. "schon": diese Kennung hat an diesem Berliner Tag in dieser Kategorie bereits abgestimmt. */
-export function stimmeEintragen(tag: string, kategorie: string, waehler: string, nominierter: string): Promise<'ok' | 'schon'> {
+/**
+ * Eine Stimme eintragen. "schon": diese Kennung - oder eine ihrer frueheren (geloeschte Konten derselben Person) - hat an diesem Berliner Tag in
+ * dieser Kategorie bereits abgestimmt.
+ */
+export function stimmeEintragen(tag: string, kategorie: string, waehler: string, nominierter: string, frueher: string[] = []): Promise<'ok' | 'schon'> {
   return new Promise((fertig, fehler) => {
-    warteschlange.push({ tag, kategorie, waehler, nominierter, fertig, fehler });
+    warteschlange.push({ tag, kategorie, waehler, frueher, nominierter, fertig, fehler });
     void abarbeiten();
   });
 }
@@ -479,11 +484,13 @@ export interface Zaehlung {
   waehler: number;
   /** Stimmen ausgeschlossener Waehler (nicht gewertet). */
   ausgeschlosseneStimmen: number;
+  /** Zweite Stimmen derselben Person am selben Tag in derselben Kategorie (vor und nach dem Neuanlegen des Kontos) - nicht gewertet. */
+  doppelteStimmen: number;
 }
 
 /** Stimmen zaehlen (lib/awardsZaehlung) - nur Zahlen; ausgeschlossene Waehler zaehlen nicht. */
-export function auszaehlen(alle: Record<string, Tagesstimmen>, ausgeschlossen?: Set<string>): Zaehlung {
-  return zaehlenRoh(alle, ausgeschlossen) as Zaehlung;
+export function auszaehlen(alle: Record<string, Tagesstimmen>, ausgeschlossen?: Set<string>, gleich?: Map<string, string>): Zaehlung {
+  return zaehlenRoh(alle, ausgeschlossen, gleich) as Zaehlung;
 }
 
 /** Der Sieger einer Kategorie: von Hand gesetzt, sonst wer die meisten gewerteten Stimmen hat (bei Gleichstand der weiter oben Stehende). */
@@ -522,8 +529,8 @@ export async function setzeAusschluss(waehler: string, aktiv: boolean, grund: st
 
 /** Die gewertete Zaehlung - alle Tage, ohne ausgeschlossene Waehler. Fuer Seiten, Teilbilder und den Admin. */
 export async function liesZaehlung(a: Awards, jetzt = Date.now()): Promise<Zaehlung> {
-  const [alle, raus] = await Promise.all([liesAlleStimmen(a, jetzt), ausgeschlossene()]);
-  return auszaehlen(alle, raus);
+  const [alle, raus, gleich] = await Promise.all([liesAlleStimmen(a, jetzt), ausgeschlossene(), gleicheWaehler().catch(() => new Map<string, string>())]);
+  return auszaehlen(alle, raus, gleich);
 }
 
 /* ------------------------------------------------------- Bremse fuer Stimmen */

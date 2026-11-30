@@ -20,9 +20,13 @@ export const runtime = 'nodejs';
 const NEIN = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' };
 const nein = (error: string, status = 400, mehr: Record<string, unknown> = {}) => NextResponse.json({ ok: false, error, ...mehr }, { status, headers: NEIN });
 
-/** Nur die EIGENEN Stimmen von heute (lib/awardsZaehlung meineStimmen) - nie fremde Kennungen. */
-async function meineVonHeute(id: string, tag: string): Promise<Record<string, string>> {
-  return meineStimmen(await liesTag(tag), id) as Record<string, string>;
+/**
+ * Nur die EIGENEN Stimmen von heute (lib/awardsZaehlung meineStimmen) - nie fremde Kennungen. Dazu die eines geloeschten frueheren Kontos derselben
+ * Person (lib/awardsZugang frueher): die gelten heute als schon abgegeben.
+ */
+async function meineVonHeute(id: string, tag: string, frueher: string[] = []): Promise<Record<string, string>> {
+  const t = await liesTag(tag);
+  return Object.assign({}, ...frueher.map((f) => meineStimmen(t, f)), meineStimmen(t, id)) as Record<string, string>;
 }
 
 export async function GET() {
@@ -32,7 +36,7 @@ export async function GET() {
   const grundlage = { tag, naechsterTag: naechsterTag() };
   if (!w.ok) return NextResponse.json({ ok: true, darf: false, grund: w.grund, heute: {}, ...grundlage }, { headers: NEIN });
   try {
-    return NextResponse.json({ ok: true, darf: true, grund: null, heute: await meineVonHeute(w.id, tag), ...grundlage }, { headers: NEIN });
+    return NextResponse.json({ ok: true, darf: true, grund: null, heute: await meineVonHeute(w.id, tag, w.frueher), ...grundlage }, { headers: NEIN });
   } catch {
     return nein('Votes are unavailable right now.', 424);
   }
@@ -54,9 +58,9 @@ export async function POST(request: Request) {
     if (!kat.nominierte.some((n) => n.id === k.nominierter && !n.entwurf)) return nein('Unknown nominee.');
     if (phaseVon(awards) !== 'abstimmung') return nein('Voting is not open.');
     const tag = tagVon();
-    const r = await stimmeEintragen(tag, kat.id, w.id, k.nominierter as string);
+    const r = await stimmeEintragen(tag, kat.id, w.id, k.nominierter as string, w.frueher);
     if (r === 'schon') {
-      const heute = (await meineVonHeute(w.id, tag).catch(() => ({} as Record<string, string>)))[kat.id] ?? null;
+      const heute = (await meineVonHeute(w.id, tag, w.frueher).catch(() => ({} as Record<string, string>)))[kat.id] ?? null;
       return nein('You already voted in this category today - you can vote again tomorrow.', 409, { heute, naechsterTag: naechsterTag() });
     }
     return NextResponse.json({ ok: true, naechsterTag: naechsterTag() }, { headers: NEIN });

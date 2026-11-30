@@ -195,7 +195,7 @@ export async function DELETE(request: Request) {
       { status: 400 });
   }
 
-  if (!await loesche(id)) {
+  if (!await loesche(id, 'admin')) {
     return NextResponse.json({ fehler: 'nicht gefunden' }, { status: 404 });
   }
   return NextResponse.json({ ok: true, konten: await alleKonten() });

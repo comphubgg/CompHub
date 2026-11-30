@@ -38,6 +38,25 @@ test('Ausschluss: ausgeschlossene Waehler zaehlen nicht - auch nicht beim Sieger
   assert.equal(siegerVon({ sieger: null, nominierte: [{ id: 'vico', entwurf: true }, { id: 'shxrk' }] }, { vico: 9, shxrk: 1 }), 'shxrk');
 });
 
+test('auszaehlen: dieselbe Person vor und nach dem Neuanlegen des Kontos zaehlt je Tag und Kategorie nur einmal (die fruehere Stimme)', () => {
+  const t = {
+    '2026-11-30': {
+      'player-of-the-year': { 'k:neu': 'focus', 'k:alt': 'vico', 'k:anna': 'vico' },
+      'duo-of-the-year': { 'k:neu': 'x' },
+      _zeit: { 'player-of-the-year': { 'k:alt': 1_000, 'k:neu': 2_000, 'k:anna': 1_500 } },
+    },
+    '2026-12-01': { 'player-of-the-year': { 'k:neu': 'focus' } },
+  };
+  const gleich = new Map([['k:alt', 'k:neu']]);
+  const z = auszaehlen(t, new Set(), gleich);
+  assert.deepEqual(z.gesamt['player-of-the-year'], { vico: 2, focus: 1 }, 'die fruehere Stimme (vico) gilt, die zweite nicht; am naechsten Tag wieder eine');
+  assert.deepEqual(z.gesamt['duo-of-the-year'], { x: 1 });
+  assert.equal(z.doppelteStimmen, 1);
+  assert.equal(z.waehler, 2);
+  // Ohne Zuordnung wie bisher: alle Stimmen zaehlen.
+  assert.deepEqual(auszaehlen(t).gesamt['player-of-the-year'], { focus: 2, vico: 2 });
+});
+
 test('meineStimmen: nur die eigenen, nie "_zeit" oder fremde', () => {
   assert.deepEqual(meineStimmen(tage['2026-12-01'], 'k:anna'), { 'player-of-the-year': 'vico' });
   assert.deepEqual(meineStimmen(tage['2026-12-01'], 'k:niemand'), {});
@@ -72,7 +91,7 @@ test('Oeffentliche Wege: keine Waehlerliste, keine Kennungen; die Waehler-Schnit
     assert.ok(!/waehlerAnalyse|kontenFuerAwards|liesAlleStimmen|liesAusschluss/.test(s), `${p} greift auf Waehlerdaten zu`);
   }
   // /api/awards/stimme gibt nur meineStimmen zurueck (die eigenen) - nie die ganze Tagesdatei.
-  assert.match(lies('app/api/awards/stimme/route.ts'), /meineStimmen\(await liesTag\(tag\), id\)/);
+  assert.match(lies('app/api/awards/stimme/route.ts'), /const t = await liesTag\(tag\);[^]*meineStimmen\(t, id\)/);
   const w = lies('app/api/awards/waehler/route.ts');
   assert.match(w, /export async function GET\(\) \{\s*if \(!await istAdminAnfrage\(\)\) return weg\(\);/);
   assert.match(w, /export async function POST\(request: Request\) \{\s*if \(!await istAdminAnfrage\(\)\) return weg\(\);/);

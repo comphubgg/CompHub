@@ -6,6 +6,9 @@
  * Je Waehler: CompHub-Name, wie das Konto bestaetigt ist, Epic- und Discord-Name, Anlagedatum, Stimmen kompakt ("Vico ×3, Shxrk ×1", aufklappbar
  * Tag fuer Tag), letzte Stimme, Summe. Filter nach Kategorie und Nominiertem, Suche, nur Auffaellige, CSV. Hinweise (Welle, neu mit einer Stimme,
  * gemeinsamer Anschluss als Gruppe A/B ...) und "Stimmen nicht werten" mit Grund - umkehrbar, mit Verlauf.
+ *
+ * Gibt es das Konto nicht mehr, steht statt "(no account)" wie es verschwand ("account deleted", "deleted by admin", "account replaced") und, wenn
+ * dieselbe Person heute ein Konto hat, "now: <Name>" - ein Klick springt zu dessen Zeile (und zurueck ueber "earlier account").
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
@@ -21,6 +24,8 @@ interface Zeile {
   letzteStimme: number | null;
   gruppe: string | null;
   hinweise: Array<{ art: string; text: string }>;
+  weg: { art: 'selbst' | 'admin' | 'ersetzt' | 'entfernt' | 'unbekannt'; seit: number | null; jetzt: { name: string; ref: string } | null } | null;
+  vorher: string[];
   ausschluss: { aktiv: boolean; grund: string; seit: number; verlauf: Array<{ zeit: number; aktion: 'aus' | 'ein'; grund: string }> } | null;
 }
 
@@ -28,7 +33,18 @@ const feld = 'rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm te
 const knopf = 'rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-sky-500 hover:text-sky-300 disabled:opacity-40';
 const DATUM = (s: string | number | null) => (s ? new Date(s).toLocaleString('en-GB', { timeZone: 'Europe/Berlin', dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const tagKurz = (tag: string) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${tag}T12:00:00Z`));
-const HINWEIS_FARBE: Record<string, string> = { welle: 'border-rose-400/60 text-rose-200', anschluss: 'border-amber-400/60 text-amber-200', 'neu-einzeln': 'border-sky-400/50 text-sky-200', 'ohne-konto': 'border-zinc-500 text-slate-300' };
+const HINWEIS_FARBE: Record<string, string> = { welle: 'border-rose-400/60 text-rose-200', anschluss: 'border-amber-400/60 text-amber-200', 'neu-einzeln': 'border-sky-400/50 text-sky-200', 'ohne-konto': 'border-zinc-500 text-slate-300', doppelt: 'border-rose-400/60 text-rose-200' };
+const HINWEIS_NAME: Record<string, string> = { welle: 'burst', 'neu-einzeln': 'new · 1 vote', 'ohne-konto': 'no account', doppelt: 'voted twice' };
+const WEG_NAME: Record<string, string> = { selbst: 'account deleted', admin: 'deleted by admin', ersetzt: 'account replaced', entfernt: 'account removed', unbekannt: 'account deleted' };
+const WEG_TEXT: Record<string, string> = {
+  selbst: 'The user deleted this account. Its votes still count.',
+  admin: 'An admin deleted this account. Its votes still count.',
+  ersetzt: 'This account disappeared when the same person signed in again and a new account was created in its place (storage bug, fixed 30 Nov 2026). Its votes still count.',
+  entfernt: 'This account no longer exists (found in the account history). Its votes still count.',
+  unbekannt: 'This account no longer exists. Its votes still count.',
+};
+/** Der Name einer Zeile: das Konto, sonst wie es verschwand. */
+const zeilenName = (z: Zeile) => z.konto?.name ?? (z.weg ? `(${WEG_NAME[z.weg.art]}${z.weg.jetzt ? ` · now ${z.weg.jetzt.name}` : ''})` : '(no account)');
 
 export interface Filter { kategorie: string; nominierter: string }
 
@@ -66,7 +82,7 @@ export default function WaehlerListe({ awards, filter, setFilter }: { awards: Aw
       if (filter.kategorie && !z.stimmen[filter.kategorie]) return false;
       if (filter.kategorie && filter.nominierter && !Object.values(z.stimmen[filter.kategorie] ?? {}).includes(filter.nominierter)) return false;
       if (nurAuffaellig && !z.hinweise.length && !z.ausschluss?.aktiv) return false;
-      if (q && ![z.konto?.name, z.konto?.epicName, z.konto?.discordName].some((x) => x?.toLowerCase().includes(q))) return false;
+      if (q && ![z.konto?.name, z.konto?.epicName, z.konto?.discordName, z.weg?.jetzt?.name].some((x) => x?.toLowerCase().includes(q))) return false;
       return true;
     });
   }, [daten, filter, suche, nurAuffaellig]);
@@ -80,7 +96,7 @@ export default function WaehlerListe({ awards, filter, setFilter }: { awards: Aw
   }).join(nurKat ? '' : ' · ');
 
   const ausschliessen = async (z: Zeile, aus: boolean) => {
-    const grund = aus ? window.prompt(`Reason for not counting the votes of ${z.konto?.name ?? 'this voter'}?`) : window.prompt('Note for counting the votes again (optional):') ?? '';
+    const grund = aus ? window.prompt(`Reason for not counting the votes of ${z.konto?.name ?? z.weg?.jetzt?.name ?? 'this voter'}?`) : window.prompt('Note for counting the votes again (optional):') ?? '';
     if (aus && !grund) return;
     setMeldung('');
     const j = await (await fetch('/api/awards/waehler', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref: z.ref, ausschliessen: aus, grund }) })).json().catch(() => null);
@@ -96,7 +112,7 @@ export default function WaehlerListe({ awards, filter, setFilter }: { awards: Aw
       for (const [k, tage] of Object.entries(z.stimmen)) {
         if (filter.kategorie && k !== filter.kategorie) continue;
         for (const [tag, n] of Object.entries(tage)) {
-          aus.push([z.konto?.name ?? '(no account)', (z.konto?.bestaetigung ?? []).join('+'), z.konto?.epicName ?? '', z.konto?.discordName ?? '', z.konto?.angelegt ?? '', katName(k), tag, nomName(k, n),
+          aus.push([zeilenName(z), (z.konto?.bestaetigung ?? []).join('+'), z.konto?.epicName ?? '', z.konto?.discordName ?? '', z.konto?.angelegt ?? '', katName(k), tag, nomName(k, n),
             String(z.gesamt), z.letzteStimme ? new Date(z.letzteStimme).toISOString() : (z.tage[z.tage.length - 1] ?? ''), z.hinweise.map((h) => h.art).join(' '), z.ausschluss?.aktiv ? 'yes' : '', z.ausschluss?.aktiv ? z.ausschluss.grund : '']);
         }
       }
@@ -110,6 +126,11 @@ export default function WaehlerListe({ awards, filter, setFilter }: { awards: Aw
   };
 
   const auffaellig = (daten?.waehler ?? []).filter((z) => z.hinweise.length).length;
+  /** Zur Zeile eines anderen Kontos derselben Person springen (Filter und Suche aus, damit sie sicher sichtbar ist). */
+  const springe = (ref: string) => {
+    setSuche(''); setNurAuffaellig(false); setFilter({ kategorie: '', nominierter: '' }); setOffen(ref);
+    setTimeout(() => document.getElementById(`waehler-${ref}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+  };
   const raus = (daten?.waehler ?? []).filter((z) => z.ausschluss?.aktiv).length;
 
   return (
@@ -147,13 +168,22 @@ export default function WaehlerListe({ awards, filter, setFilter }: { awards: Aw
             <tbody>
               {zeilen.slice(0, 500).map((z) => (
                 <Fragment key={z.ref}>
-                  <tr className={`border-t border-zinc-800 align-top ${z.ausschluss?.aktiv ? 'bg-rose-950/30 text-slate-500 line-through decoration-rose-400/60' : 'text-slate-200'}`}>
+                  <tr id={`waehler-${z.ref}`} className={`border-t border-zinc-800 align-top ${z.ausschluss?.aktiv ? 'bg-rose-950/30 text-slate-500 line-through decoration-rose-400/60' : 'text-slate-200'}`}>
                     <td className="px-3 py-2">
-                      <button type="button" onClick={() => setOffen(offen === z.ref ? null : z.ref)} className="text-left font-semibold hover:text-sky-300">{offen === z.ref ? '▾' : '▸'} {z.konto?.name ?? '(no account)'}</button>
+                      <button type="button" onClick={() => setOffen(offen === z.ref ? null : z.ref)} className="text-left font-semibold hover:text-sky-300">{offen === z.ref ? '▾' : '▸'} {z.konto?.name ?? <span className="italic text-slate-400">({z.weg ? WEG_NAME[z.weg.art] : 'no account'})</span>}</button>
                       {z.konto?.gesperrt && <span className="ml-1 text-[10px] text-rose-300">banned</span>}
+                      {z.weg && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1 no-underline">
+                          <span title={`${WEG_TEXT[z.weg.art]}${z.weg.seit ? ` (${DATUM(z.weg.seit)})` : ''}`} className="rounded-full border border-zinc-500 bg-zinc-800 px-1.5 py-0.5 text-[10px] text-slate-200">{WEG_NAME[z.weg.art]}</span>
+                          {z.weg.jetzt && <button type="button" onClick={() => springe(z.weg!.jetzt!.ref)} className="text-[10px] text-sky-300 hover:underline" title="Same confirmed e-mail or sign-in as this voter">now: {z.weg.jetzt.name} →</button>}
+                        </div>
+                      )}
+                      {z.vorher.length > 0 && (
+                        <div className="mt-1 no-underline">{z.vorher.map((r) => <button key={r} type="button" onClick={() => springe(r)} className="text-[10px] text-sky-300 hover:underline" title="A deleted earlier account of the same person also voted">← earlier account</button>)}</div>
+                      )}
                       {z.hinweise.length > 0 && (
                         <div className="mt-1 flex flex-wrap gap-1 no-underline">
-                          {z.hinweise.map((h) => <span key={h.art} title={h.text} className={`rounded-full border px-1.5 py-0.5 text-[10px] ${HINWEIS_FARBE[h.art] ?? 'border-zinc-600 text-slate-300'}`}>{h.art === 'anschluss' ? `group ${z.gruppe}` : h.art === 'welle' ? 'burst' : h.art === 'neu-einzeln' ? 'new · 1 vote' : 'no account'}</span>)}
+                          {z.hinweise.filter((h) => !(z.weg && h.art === 'ohne-konto')).map((h) => <span key={h.art} title={h.text} className={`rounded-full border px-1.5 py-0.5 text-[10px] ${HINWEIS_FARBE[h.art] ?? 'border-zinc-600 text-slate-300'}`}>{h.art === 'anschluss' ? `group ${z.gruppe}` : HINWEIS_NAME[h.art] ?? h.art}</span>)}
                         </div>
                       )}
                     </td>
@@ -180,6 +210,7 @@ export default function WaehlerListe({ awards, filter, setFilter }: { awards: Aw
                             </div>
                           ))}
                         </div>
+                        {z.weg && <p className="mt-3 text-slate-400">{WEG_TEXT[z.weg.art]}{z.weg.seit ? ` Gone since ${DATUM(z.weg.seit)}.` : ''}{z.weg.jetzt ? ` The same person now uses the account “${z.weg.jetzt.name}”.` : ''}</p>}
                         {z.hinweise.length > 0 && <ul className="mt-3 space-y-0.5 text-amber-200">{z.hinweise.map((h) => <li key={h.art}>⚑ {h.text}</li>)}</ul>}
                         {z.ausschluss && z.ausschluss.verlauf.length > 0 && (
                           <div className="mt-3"><p className="text-[10px] uppercase tracking-[0.14em] text-slate-500">Audit</p>

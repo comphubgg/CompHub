@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from '@/lib/ablageFs';
+import { aendereJson, liesJson } from '@/lib/ablage';
 import path from 'path';
 import { DATEN_ORT } from './datenOrt';
 import { rechteBereinigen, wirksameRechte } from './rechte';
@@ -199,19 +200,45 @@ export interface Konto {
  * "leer": die Verwaltung zeigte "0 registriert", und jedes Schreiben
  * danach haette die Liste mit einem einzigen Konto ueberschrieben.
  */
+/** Wie viele Konten zuletzt gelesen wurden - fuer die Sicherung in aendereKonten. */
+let bekannteAnzahl = 0;
+
 async function lies(): Promise<Konto[]> {
   try {
-    return JSON.parse(await fs.readFile(DATEI, 'utf8')) as Konto[];
+    const l = JSON.parse(await fs.readFile(DATEI, 'utf8')) as Konto[];
+    if (Array.isArray(l)) bekannteAnzahl = Math.max(bekannteAnzahl, l.length);
+    return l;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw e;
   }
 }
 
-async function schreibe(liste: Konto[]) {
-  await fs.mkdir(path.dirname(DATEI), { recursive: true });
-  await fs.writeFile(DATEI, JSON.stringify(liste, null, 1), 'utf8');
+/*
+ * Jede Aenderung an der Kontenliste laeuft hierueber - nie mehr "ganze Liste lesen, aendern, ganze Liste schreiben" (Betreiber, 30.11.2026: ein
+ * Waehler stand in der Awards-Liste als "(no account)").
+ *
+ * Bewiesen am Verlauf von konten.json: am 30.11.2026 verschwanden sechs frisch angelegte Konten Minuten nach dem Anlegen, jedes ersetzt durch ein
+ * neues Konto mit derselben Adresse und demselben Google-/Discord-Zugang - samt Passwort, Bild, Socials und Stimmen des alten. Ursache: ein Server
+ * mit einem veralteten Stand der Datei (das CDN liefert bis zu fuenf Minuten alt, ein frisch gestarteter Server liest dort) kannte das neue Konto
+ * nicht, hielt den Nutzer fuer abgemeldet und legte bei der naechsten Anmeldung ein zweites an. Geschrieben wurde die alte Liste plus das neue
+ * Konto; GitHub lehnte das wegen des veralteten Stands ab (409), und der einfache Schreibweg holte nur den neuen Stand-Zeiger und schrieb dieselbe
+ * alte Liste darueber - das erste Konto war weg. Dasselbe konnte zwei gleichzeitige Aenderungen im selben Server treffen.
+ *
+ * aendereJson setzt die Aenderung dagegen auf den frischen Stand des Zweigs und wiederholt sie bei einem Konflikt auf dem neuen Stand - ein
+ * veralteter Stand kann so nichts mehr ueberschreiben. `aendern` darf mehrmals laufen und muss deshalb jedes Mal von vorn rechnen.
+ */
+async function aendereKonten<T>(aendern: (liste: Konto[]) => { liste: Konto[] | null; ergebnis: T }): Promise<T> {
+  let ergebnis!: T;
+  await aendereJson<Konto[] | null>('konten.json', null, (roh) => {
+    // Fehlt die Datei beim Schreiben, obwohl Konten bekannt sind, ist das ein Lesefehler - nie mit einer fast leeren Liste ueberschreiben.
+    if (roh === null && bekannteAnzahl > 0) throw new Error('konten.json fehlt beim Schreiben - nichts geaendert');
+    const r = aendern(Array.isArray(roh) ? roh : []);
+    ergebnis = r.ergebnis;
+    return r.liste === null ? (roh ?? []) : r.liste;
+  }, 1);
   gelesen = null;
+  return ergebnis;
 }
 
 /*
@@ -375,53 +402,64 @@ export async function anlegen(neu: {
   const email = neu.email.trim().toLowerCase();
   if (!emailTaugt(email)) return { fehler: 'Diese E-Mail-Adresse sieht nicht gültig aus.' };
 
-  const liste = await lies();
-  const vorhanden = liste.find((k) => k.email === email);
-  if (vorhanden) {
-    /*
-     * Ein gesperrtes Konto bekommt einen eigenen Satz.
-     *
-     * Sonst stand hier "es gibt schon ein Konto, bitte anmelden" - und das
-     * Anmelden scheiterte anschliessend an der Sperre. Wer gesperrt ist,
-     * lief also im Kreis, ohne zu erfahren, warum. Und der Betreiber sah
-     * dieselbe Meldung und hielt sie fuer die Folge eines geloeschten
-     * Kontos, obwohl Loeschen die Adresse sehr wohl freigibt: geprueft,
-     * anlegen - loeschen - erneut anlegen geht ohne Umweg.
-     *
-     * Dass die Adresse belegt ist, verraet die alte Meldung ohnehin; hier
-     * kommt also nichts hinzu, was nicht schon dastuende.
-     */
-    if (vorhanden.gesperrt) {
-      return { fehler: 'Dieses Konto ist gesperrt. Eine neue Anmeldung mit '
-        + 'derselben Adresse ist nicht möglich — wende dich an den Betreiber.' };
+  /*
+   * Kommt die Anlage ueber einen Anmeldedienst und gibt es im FRISCHEN Stand schon ein Konto mit diesem Zugang oder dieser Adresse, ist es
+   * dasselbe Konto - der Aufrufer hatte nur einen veralteten Stand gesehen (siehe aendereKonten). Dann wird nichts Neues angelegt, sondern das
+   * vorhandene zurueckgegeben (und der Dienst daran verknuepft), genau wie es die Anmelderoute mit einem frischen Stand getan haette.
+   */
+  return aendereKonten<{ konto: Konto } | { fehler: string }>((liste) => {
+    if (neu.dienst) {
+      const art = neu.dienst.art;
+      const da = liste.find((k) => k.dienste?.[art] === neu.dienst!.id) ?? liste.find((k) => k.email === email);
+      if (da) {
+        if (da.dienste?.[art] === neu.dienst.id) return { liste: null, ergebnis: { konto: da } };
+        da.dienste = { ...(da.dienste ?? {}), [art]: neu.dienst.id };
+        return { liste, ergebnis: { konto: da } };
+      }
     }
-    return { fehler: 'Zu dieser Adresse gibt es schon ein Konto. Bitte anmelden.' };
-  }
+    const vorhanden = liste.find((k) => k.email === email);
+    if (vorhanden) {
+      /*
+       * Ein gesperrtes Konto bekommt einen eigenen Satz.
+       *
+       * Sonst stand hier "es gibt schon ein Konto, bitte anmelden" - und das
+       * Anmelden scheiterte anschliessend an der Sperre. Wer gesperrt ist,
+       * lief also im Kreis, ohne zu erfahren, warum. Und der Betreiber sah
+       * dieselbe Meldung und hielt sie fuer die Folge eines geloeschten
+       * Kontos, obwohl Loeschen die Adresse sehr wohl freigibt: geprueft,
+       * anlegen - loeschen - erneut anlegen geht ohne Umweg.
+       *
+       * Dass die Adresse belegt ist, verraet die alte Meldung ohnehin; hier
+       * kommt also nichts hinzu, was nicht schon dastuende.
+       */
+      if (vorhanden.gesperrt) {
+        return { liste: null, ergebnis: { fehler: 'Dieses Konto ist gesperrt. Eine neue Anmeldung mit '
+          + 'derselben Adresse ist nicht möglich — wende dich an den Betreiber.' } };
+      }
+      return { liste: null, ergebnis: { fehler: 'Zu dieser Adresse gibt es schon ein Konto. Bitte anmelden.' } };
+    }
 
-  const konto: Konto = {
-    id: crypto.randomUUID(),
-    email,
-    name: neu.name.trim().slice(0, 40) || email.split('@')[0],
-    ...(neu.passwort ? { passwort: neuesPasswort(neu.passwort) } : {}),
-    ...(neu.dienst ? { dienste: { [neu.dienst.art]: neu.dienst.id } } : {}),
-    // Ueber einen Anmeldedienst ist die Adresse bereits geprueft - Twitch
-    // und Google lassen niemanden mit einer fremden Adresse herein.
-    bestaetigt: Boolean(neu.bestaetigt ?? neu.dienst),
-    ...(neu.dienst || neu.bestaetigt
-      ? {} : { bestaetigung: crypto.randomBytes(24).toString('hex') }),
-    angelegt: new Date().toISOString(),
-  };
+    const konto: Konto = {
+      id: crypto.randomUUID(),
+      email,
+      name: neu.name.trim().slice(0, 40) || email.split('@')[0],
+      ...(neu.passwort ? { passwort: neuesPasswort(neu.passwort) } : {}),
+      ...(neu.dienst ? { dienste: { [neu.dienst.art]: neu.dienst.id } } : {}),
+      // Ueber einen Anmeldedienst ist die Adresse bereits geprueft - Twitch
+      // und Google lassen niemanden mit einer fremden Adresse herein.
+      bestaetigt: Boolean(neu.bestaetigt ?? neu.dienst),
+      ...(neu.dienst || neu.bestaetigt
+        ? {} : { bestaetigung: crypto.randomBytes(24).toString('hex') }),
+      angelegt: new Date().toISOString(),
+    };
 
-  liste.push(konto);
-  await schreibe(liste);
-  return { konto };
+    liste.push(konto);
+    return { liste, ergebnis: { konto } };
+  });
 }
 
 /** Ein bestehendes Konto aendern - nur die genannten Felder. */
 export async function aendern(id: string, aenderung: Partial<Konto>): Promise<Konto | null> {
-  const liste = await lies();
-  const i = liste.findIndex((k) => k.id === id);
-  if (i < 0) return null;
   /*
    * Id, Adresse und Passwort-Hash lassen sich hier nicht ueberschreiben -
    * dafuer gibt es eigene Wege mit eigener Pruefung. Ausgesiebt wird ueber
@@ -431,21 +469,28 @@ export async function aendern(id: string, aenderung: Partial<Konto>): Promise<Ko
   const gesperrt = new Set(['id', 'email', 'passwort']);
   const erlaubt = Object.fromEntries(
     Object.entries(aenderung).filter(([k]) => !gesperrt.has(k)));
-  liste[i] = { ...liste[i], ...erlaubt };
-  await schreibe(liste);
-  return liste[i];
+  return aendereKonten((liste) => {
+    const i = liste.findIndex((k) => k.id === id);
+    if (i < 0) return { liste: null, ergebnis: null };
+    liste[i] = { ...liste[i], ...erlaubt };
+    return { liste, ergebnis: liste[i] };
+  });
 }
 
 /** Einen Anmeldedienst mit einem bestehenden Konto verknuepfen. */
 export async function verknuepfe(
   id: string, art: 'twitch' | 'discord' | 'google', fremdeId: string,
 ): Promise<Konto | null> {
-  const liste = await lies();
-  const i = liste.findIndex((k) => k.id === id);
-  if (i < 0) return null;
-  liste[i].dienste = { ...(liste[i].dienste ?? {}), [art]: fremdeId };
-  await schreibe(liste);
-  return liste[i];
+  return mitKonto(id, (k) => { k.dienste = { ...(k.dienste ?? {}), [art]: fremdeId }; return true; });
+}
+
+/** Ein Konto im frischen Stand aendern: `tun` aendert es an Ort und Stelle; false heisst "nichts zu schreiben". Null, wenn es das Konto nicht gibt. */
+function mitKonto(id: string, tun: (k: Konto) => boolean): Promise<Konto | null> {
+  return aendereKonten((liste) => {
+    const k = liste.find((x) => x.id === id);
+    if (!k) return { liste: null, ergebnis: null };
+    return { liste: tun(k) ? liste : null, ergebnis: k };
+  });
 }
 
 /**
@@ -468,23 +513,20 @@ export async function verknuepfe(
 export async function setzePasswort(
   id: string, neuesKlartext: string, altesKlartext?: string,
 ): Promise<{ ok: true } | { fehler: string }> {
-  const liste = await lies();
-  const i = liste.findIndex((k) => k.id === id);
-  if (i < 0) return { fehler: 'Konto nicht gefunden.' };
-
   const meldung = passwortTaugt(neuesKlartext);
   if (meldung) return { fehler: meldung };
-
-  if (liste[i].passwort) {
-    if (!altesKlartext) return { fehler: 'Bitte das bisherige Passwort eingeben.' };
-    if (!passwortStimmt(altesKlartext, liste[i].passwort)) {
-      return { fehler: 'Das bisherige Passwort stimmt nicht.' };
+  // Der Hash einmal vorab: scrypt ist absichtlich langsam und soll nicht bei jedem Wiederholen neu laufen.
+  const neu = neuesPasswort(neuesKlartext);
+  return aendereKonten<{ ok: true } | { fehler: string }>((liste) => {
+    const k = liste.find((x) => x.id === id);
+    if (!k) return { liste: null, ergebnis: { fehler: 'Konto nicht gefunden.' } };
+    if (k.passwort) {
+      if (!altesKlartext) return { liste: null, ergebnis: { fehler: 'Bitte das bisherige Passwort eingeben.' } };
+      if (!passwortStimmt(altesKlartext, k.passwort)) return { liste: null, ergebnis: { fehler: 'Das bisherige Passwort stimmt nicht.' } };
     }
-  }
-
-  liste[i].passwort = neuesPasswort(neuesKlartext);
-  await schreibe(liste);
-  return { ok: true };
+    k.passwort = neu;
+    return { liste, ergebnis: { ok: true as const } };
+  });
 }
 
 /**
@@ -492,13 +534,157 @@ export async function setzePasswort(
  *
  * Ohne Papierkorb: was hier verschwindet, ist weg. Die Oberflaeche laesst
  * deshalb die eigene Adresse abtippen, bevor sie das ueberhaupt aufruft.
+ *
+ * Zurueck bleibt nur ein kleiner Grabstein (siehe Grab) - ohne Adresse, ohne Namen, ohne Passwort.
  */
-export async function loesche(id: string): Promise<boolean> {
-  const liste = await lies();
-  const uebrig = liste.filter((k) => k.id !== id);
-  if (uebrig.length === liste.length) return false;
-  await schreibe(uebrig);
+export async function loesche(id: string, wer: 'selbst' | 'admin' = 'selbst'): Promise<boolean> {
+  const weg = await aendereKonten<Konto | null>((liste) => {
+    const k = liste.find((x) => x.id === id);
+    return k ? { liste: liste.filter((x) => x.id !== id), ergebnis: k } : { liste: null, ergebnis: null };
+  });
+  if (!weg) return false;
+  // Der Grabstein darf das Loeschen nie aufhalten: fehlt er, ist nur die Awards-Zuordnung schwaecher, das Konto ist trotzdem weg.
+  await legeGrab({ id: weg.id, seit: Date.now(), art: wer, merkmale: merkmaleVon(weg), ...(kennungVonKonto(weg).startsWith('e:') ? { kennung: kennungVonKonto(weg) } : {}) })
+    .catch((e) => console.warn('[konten] Grabstein nicht geschrieben:', (e as Error).message));
   return true;
+}
+
+/* ------------------------------------------------------------- Grabsteine
+ *
+ * Was von einem geloeschten Konto bleibt (Betreiber, 30.11.2026: in der Waehlerliste der Awards stand "(no account)", und wer sein Konto loescht
+ * und sich neu anmeldet, durfte am selben Tag in derselben Kategorie ein zweites Mal abstimmen).
+ *
+ * Je Konto: die Id, wann und wie es verschwand, und "Merkmale" - verschluesselte Fingerabdruecke (HMAC mit dem Server-Geheimnis) der
+ * bestaetigten Adresse und der verknuepften Zugaenge (Google, Discord, Twitch, Epic). Daraus laesst sich weder die Adresse noch ein Zugang
+ * zurueckrechnen; es laesst sich nur pruefen, ob ein NEUES Konto dieselbe Adresse oder denselben Zugang hat. Kein Name, keine Adresse, kein Passwort.
+ * "kennung" nur, wenn das Konto als Epic-Konto abgestimmt hat (e:<epic>) - dieselbe Kennung steht ohnehin in den Stimmen.
+ * Nach 180 Tagen faellt ein Grabstein weg. Liegt nur im privaten Archiv.
+ */
+const GRAEBER = 'konten-geloescht.json';
+const GRAB_TAGE = 180;
+
+export interface Grab {
+  id: string;
+  /** Wann das Konto verschwand (ms). */
+  seit: number;
+  /** selbst / admin: ueber "Konto loeschen"; verlauf: im Verlauf von konten.json gefunden (vor den Grabsteinen verschwunden). */
+  art: 'selbst' | 'admin' | 'verlauf';
+  merkmale: string[];
+  /** Die Waehler-Kennung, wenn sie nicht k:<id> war. */
+  kennung?: string;
+  /** Nur bei "verlauf": im selben Stand der Datei kam ein neues Konto mit demselben Merkmal dazu (ersetzt, nicht geloescht). */
+  ersetzt?: boolean;
+}
+
+function merkmal(art: string, wert: string): string {
+  return crypto.createHmac('sha256', GEHEIMNIS).update(`konto-merkmal|${art}|${wert.trim().toLowerCase()}`).digest('hex').slice(0, 32);
+}
+
+/** Die Merkmale eines Kontos: bestaetigte Adresse, verknuepfte Zugaenge, bestaetigtes Epic-Konto. */
+export function merkmaleVon(k: Pick<Konto, 'email' | 'bestaetigt' | 'dienste' | 'epicId' | 'epicVerifiziert'>): string[] {
+  const m: string[] = [];
+  if (k.bestaetigt && k.email) m.push(merkmal('email', k.email));
+  for (const [art, wert] of Object.entries(k.dienste ?? {})) if (wert) m.push(merkmal(art, String(wert)));
+  if (k.epicVerifiziert && k.epicId) m.push(merkmal('epic', k.epicId.replace(/-/g, '')));
+  return m;
+}
+
+/** Die Waehler-Kennung eines Kontos (lib/awardsZugang): e:<epic>, wenn bei Epic bestaetigt, sonst k:<id>. */
+export function kennungVonKonto(k: Pick<Konto, 'id' | 'epicId' | 'epicVerifiziert'>): string {
+  const epic = k.epicVerifiziert && k.epicId ? k.epicId.replace(/-/g, '').toLowerCase() : '';
+  return /^[0-9a-f]{32}$/.test(epic) ? `e:${epic}` : `k:${k.id}`;
+}
+
+export async function liesGraeber(): Promise<Grab[]> {
+  const l = await liesJson<Grab[]>(GRAEBER, []).catch(() => [] as Grab[]);
+  return Array.isArray(l) ? l.filter((g) => g && typeof g.id === 'string' && Array.isArray(g.merkmale)) : [];
+}
+
+async function legeGrab(...neu: Grab[]): Promise<void> {
+  if (!neu.length) return;
+  await aendereJson<Grab[]>(GRAEBER, [], (alt) => {
+    const grenze = Date.now() - GRAB_TAGE * 86_400_000;
+    const ids = new Set(neu.map((g) => g.id));
+    return [...(Array.isArray(alt) ? alt : []).filter((g) => g.seit >= grenze && !ids.has(g.id)), ...neu];
+  }, 0);
+}
+
+/**
+ * Die frueheren Waehler-Kennungen eines Kontos: Grabsteine mit einem gemeinsamen Merkmal (dieselbe bestaetigte Adresse oder derselbe Zugang).
+ * Fuer die Awards: wer sein Konto loescht und neu anlegt, ist am selben Tag derselbe Waehler.
+ */
+export function vorgaengerAus(k: Konto, graeber: Grab[]): string[] {
+  const m = new Set(merkmaleVon(k));
+  if (!m.size) return [];
+  const aus = new Set<string>();
+  for (const g of graeber) {
+    if (g.id === k.id || !g.merkmale.some((x) => m.has(x))) continue;
+    aus.add(`k:${g.id}`);
+    if (g.kennung) aus.add(g.kennung);
+  }
+  aus.delete(kennungVonKonto(k));
+  return [...aus];
+}
+
+/** Fuer die Waehlerliste und die Zaehlung der Awards: je Grabstein das heutige Konto mit einem gemeinsamen Merkmal (oder keines). */
+export async function graeberMitNachfolger(): Promise<Array<Grab & { nachfolger: Konto | null }>> {
+  const [graeber, liste] = await Promise.all([liesGraeber(), liesZumNachsehen()]);
+  const jeMerkmal = new Map<string, Konto>();
+  for (const k of liste) for (const x of merkmaleVon(k)) if (!jeMerkmal.has(x) || k.rolle === 'admin') jeMerkmal.set(x, k);
+  return graeber.map((g) => ({ ...g, nachfolger: g.merkmale.map((x) => jeMerkmal.get(x)).find((k) => k && k.id !== g.id) ?? null }));
+}
+
+/**
+ * Konten, die vor den Grabsteinen verschwanden (etwa die am 30.11.2026 durch den veralteten Stand ersetzten - siehe aendereKonten): im Verlauf
+ * von konten.json im Archiv nachsehen, wann sie zuletzt dastanden, und daraus einen Grabstein machen. Nur im GitHub-Archiv; je Konto einmal
+ * (danach steht der Grabstein da). `seit` je Id: ein Zeitpunkt, zu dem das Konto sicher noch bestand (seine letzte Stimme).
+ */
+export async function graeberAusVerlauf(gesucht: Map<string, number>): Promise<number> {
+  if (!gesucht.size) return 0;
+  const g = await import('@/lib/ablageGitDaten');
+  if (!g.gitDatenAktiv()) return 0;
+  const bekannt = new Set((await liesGraeber()).map((x) => x.id));
+  const offen = [...gesucht].filter(([id]) => !bekannt.has(id)).slice(0, 10);
+  if (!offen.length) return 0;
+  const frueh = Math.min(...offen.map(([, t]) => t));
+  // Aelteste zuerst; einer vor dem fruehesten Zeitpunkt, damit es fuer jede Id einen Stand gibt, in dem sie sicher noch steht.
+  const staende = await g.dateiVerlauf('konten.json', frueh - 6 * 3600_000);
+  const cache = new Map<string, Konto[] | null>();
+  const stand = async (i: number) => {
+    const sha = staende[i].sha;
+    if (!cache.has(sha)) {
+      const roh = await g.liesBeiCommit('konten.json', sha);
+      let l: Konto[] | null = null;
+      try { l = roh ? JSON.parse(roh.toString('utf8')) as Konto[] : null; } catch { l = null; }
+      cache.set(sha, l);
+    }
+    return cache.get(sha) ?? null;
+  };
+  const neu: Grab[] = [];
+  for (const [id, t] of offen) {
+    // Der letzte Stand bis t (das Konto stand da), dann binaer der erste spaetere ohne die Id - verschwundene Ids kommen nie zurueck.
+    let lo = -1;
+    for (let i = 0; i < staende.length && staende[i].zeit <= t; i += 1) lo = i;
+    if (lo < 0) continue;
+    const vorher = (await stand(lo))?.find((k) => k.id === id);
+    if (!vorher) continue;
+    let a = lo; let b = staende.length; // a: Id da; b: Id weg (oder Ende)
+    while (b - a > 1) {
+      const mitte = (a + b) >> 1;
+      const l = await stand(mitte);
+      if (l && l.some((k) => k.id === id)) a = mitte; else b = mitte;
+    }
+    if (b >= staende.length) continue; // laut Verlauf noch da - dann ist es kein verschwundenes Konto
+    const zuletzt = (await stand(a))?.find((k) => k.id === id) ?? vorher;
+    const danach = (await stand(b)) ?? [];
+    const m = merkmaleVon(zuletzt);
+    const davor = new Set((await stand(a) ?? []).map((k) => k.id));
+    const ersetzt = danach.some((k) => !davor.has(k.id) && merkmaleVon(k).some((x) => m.includes(x)));
+    const kennung = kennungVonKonto(zuletzt);
+    neu.push({ id, seit: staende[b].zeit, art: 'verlauf', merkmale: m, ...(kennung.startsWith('e:') ? { kennung } : {}), ...(ersetzt ? { ersetzt: true } : {}) });
+  }
+  await legeGrab(...neu);
+  return neu.length;
 }
 
 /**
@@ -571,68 +757,63 @@ export async function setzeRechte(
   vipTage: number | null,
   bereiche?: string[],
 ): Promise<Konto | null> {
-  const liste = await lies();
-  const i = liste.findIndex((k) => k.id === id);
-  if (i < 0) return null;
+  return aendereKonten((liste) => {
+    const i = liste.findIndex((k) => k.id === id);
+    if (i < 0) return { liste: null, ergebnis: null };
 
-  if (rolle) liste[i].rolle = rolle;
-  else delete liste[i].rolle;
+    if (rolle) liste[i].rolle = rolle;
+    else delete liste[i].rolle;
 
-  /*
-   * Die Bereiche gelten nur fuer Manager. Faellt die Rolle weg oder wird
-   * jemand Admin, verschwinden sie - ein Admin darf ohnehin alles, und eine
-   * Liste, die niemand mehr liest, ist nur eine Falle fuer spaeter.
-   *
-   * Die VIP-Bereiche dagegen gelten fuer jeden ausser dem Admin - auch fuer
-   * einen VIP ohne Rolle, fuer den sie gemacht sind (lib/rechte).
-   */
-  const neu = rechteBereinigen(rolle,
-    Array.isArray(bereiche) ? bereiche : (liste[i].rechte ?? []));
-  if (neu.length) liste[i].rechte = neu;
-  else delete liste[i].rechte;
+    /*
+     * Die Bereiche gelten nur fuer Manager. Faellt die Rolle weg oder wird
+     * jemand Admin, verschwinden sie - ein Admin darf ohnehin alles, und eine
+     * Liste, die niemand mehr liest, ist nur eine Falle fuer spaeter.
+     *
+     * Die VIP-Bereiche dagegen gelten fuer jeden ausser dem Admin - auch fuer
+     * einen VIP ohne Rolle, fuer den sie gemacht sind (lib/rechte).
+     */
+    const neu = rechteBereinigen(rolle,
+      Array.isArray(bereiche) ? bereiche : (liste[i].rechte ?? []));
+    if (neu.length) liste[i].rechte = neu;
+    else delete liste[i].rechte;
 
-  /*
-   * Den Zeitpunkt festhalten, aber nur bei einer echten Vergabe.
-   *
-   * Wer VIP wegnimmt, vergibt keines; und wer den Bereich eines Managers
-   * anhakt, ohne am VIP zu ruehren, ebenso wenig. Sonst stuende im Diagramm
-   * jede Speicherung als neue Vergabe.
-   */
-  const warVip = istVip(liste[i]);
+    /*
+     * Den Zeitpunkt festhalten, aber nur bei einer echten Vergabe.
+     *
+     * Wer VIP wegnimmt, vergibt keines; und wer den Bereich eines Managers
+     * anhakt, ohne am VIP zu ruehren, ebenso wenig. Sonst stuende im Diagramm
+     * jede Speicherung als neue Vergabe.
+     */
+    const warVip = istVip(liste[i]);
 
-  if (vipTage === null) delete liste[i].vipBis;
-  else if (vipTage === 0) liste[i].vipBis = 0;                 // ohne Ende
-  else liste[i].vipBis = Date.now() + vipTage * 86_400_000;
+    if (vipTage === null) delete liste[i].vipBis;
+    else if (vipTage === 0) liste[i].vipBis = 0;                 // ohne Ende
+    else liste[i].vipBis = Date.now() + vipTage * 86_400_000;
 
-  if (!warVip && istVip(liste[i])) {
-    // Gekappt, damit ein einzelnes Konto die Datei nicht vollschreibt.
-    liste[i].vipVergaben = [...(liste[i].vipVergaben ?? []), Date.now()].slice(-50);
-  }
+    if (!warVip && istVip(liste[i])) {
+      // Gekappt, damit ein einzelnes Konto die Datei nicht vollschreibt.
+      liste[i].vipVergaben = [...(liste[i].vipVergaben ?? []), Date.now()].slice(-50);
+    }
 
-  await schreibe(liste);
-  return liste[i];
+    return { liste, ergebnis: liste[i] };
+  });
 }
 
 /** Die VIP-Nachricht als gesehen abhaken. */
 export async function vipBestaetigen(id: string): Promise<void> {
-  const liste = await lies();
-  const i = liste.findIndex((k) => k.id === id);
-  if (i < 0) return;
-  liste[i].vipGesehen = liste[i].vipBis ?? 0;
-  await schreibe(liste);
+  await mitKonto(id, (k) => { k.vipGesehen = k.vipBis ?? 0; return true; });
 }
 
 /** Sperren oder freigeben. */
 export async function setzeSperre(
   id: string, gesperrt: boolean, grund = '',
 ): Promise<Konto | null> {
-  const liste = await lies();
-  const i = liste.findIndex((k) => k.id === id);
-  if (i < 0) return null;
-  if (gesperrt) liste[i].gesperrt = { seit: Date.now(), grund: grund.slice(0, 200) };
-  else delete liste[i].gesperrt;
-  await schreibe(liste);
-  return liste[i];
+  const seit = Date.now();
+  return mitKonto(id, (k) => {
+    if (gesperrt) k.gesperrt = { seit, grund: grund.slice(0, 200) };
+    else delete k.gesperrt;
+    return true;
+  });
 }
 
 /**
@@ -651,12 +832,7 @@ export async function setzeSperre(
 export async function setzeBestaetigt(
   id: string, bestaetigt: boolean,
 ): Promise<Konto | null> {
-  const liste = await lies();
-  const i = liste.findIndex((k) => k.id === id);
-  if (i < 0) return null;
-  liste[i].bestaetigt = bestaetigt;
-  await schreibe(liste);
-  return liste[i];
+  return mitKonto(id, (k) => { k.bestaetigt = bestaetigt; return true; });
 }
 
 /**
@@ -696,30 +872,32 @@ export async function kontenVonAnschlussLetzteStunde(ip: string): Promise<number
  * @returns Wie viele entfernt wurden.
  */
 export async function raeumeUnbestaetigte(tage = 7): Promise<number> {
-  const liste = await lies();
   const grenze = Date.now() - tage * 24 * 60 * 60_000;
-  const bleibt = liste.filter((k) => k.bestaetigt
+  const bleibtFrage = (k: Konto) => k.bestaetigt
     || Boolean(k.dienste && Object.keys(k.dienste).length)
     || k.vipBis !== undefined
     || Boolean(k.rolle)
     // Wer sich seit dem Anlegen noch einmal angemeldet hat, ist ein Mensch,
     // der die Mail bloss nicht angeklickt hat - der bleibt.
     || Boolean(k.zuletzt)
-    || !k.angelegt || Date.parse(k.angelegt) >= grenze);
-  const weg = liste.length - bleibt.length;
-  if (weg > 0) await schreibe(bleibt);
-  return weg;
+    || !k.angelegt || Date.parse(k.angelegt) >= grenze;
+  // Erst am zwischengespeicherten Stand nachsehen - meistens ist nichts zu tun, und dann geht keine Anfrage hinaus.
+  if ((await liesZumNachsehen()).every(bleibtFrage)) return 0;
+  return aendereKonten((liste) => {
+    const bleibt = liste.filter(bleibtFrage);
+    const weg = liste.length - bleibt.length;
+    return { liste: weg > 0 ? bleibt : null, ergebnis: weg };
+  });
 }
 
 /** Den Anschluss mitschreiben - hoechstens fuenf, das Neueste zuerst. */
 export async function merkeIp(id: string, ip: string) {
   if (!ip) return;
-  const liste = await lies();
-  const i = liste.findIndex((k) => k.id === id);
-  if (i < 0) return;
-  const bisher = (liste[i].ips ?? []).filter((x) => x !== ip);
-  liste[i].ips = [ip, ...bisher].slice(0, 5);
-  await schreibe(liste);
+  await mitKonto(id, (k) => {
+    if ((k.ips ?? [])[0] === ip) return false;
+    k.ips = [ip, ...(k.ips ?? []).filter((x) => x !== ip)].slice(0, 5);
+    return true;
+  });
 }
 
 export async function merkeAnmeldung(id: string) {
@@ -778,24 +956,23 @@ export function oeffentlich(k: Konto) {
 export async function bestaetigeMitSchluessel(schluessel: string): Promise<Konto | null> {
   const k = schluessel.trim();
   if (!k) return null;
-  const liste = await lies();
-  // Ein Wechsel der Adresse: der Schluessel ging an die NEUE Adresse - mit ihm gilt sie.
-  const wechsel = liste.find((x) => x.neueEmail?.schluessel === k && x.neueEmail.bis > Date.now());
-  if (wechsel?.neueEmail) {
-    const neu = wechsel.neueEmail.email.trim().toLowerCase();
-    if (liste.some((x) => x.id !== wechsel.id && x.email === neu)) return null;
-    wechsel.email = neu;
-    wechsel.bestaetigt = true;
-    delete wechsel.neueEmail;
-    await schreibe(liste);
-    return wechsel;
-  }
-  const konto = liste.find((x) => x.bestaetigung === k);
-  if (!konto) return null;
-  konto.bestaetigt = true;
-  delete konto.bestaetigung;
-  await schreibe(liste);
-  return konto;
+  return aendereKonten<Konto | null>((liste) => {
+    // Ein Wechsel der Adresse: der Schluessel ging an die NEUE Adresse - mit ihm gilt sie.
+    const wechsel = liste.find((x) => x.neueEmail?.schluessel === k && x.neueEmail.bis > Date.now());
+    if (wechsel?.neueEmail) {
+      const neu = wechsel.neueEmail.email.trim().toLowerCase();
+      if (liste.some((x) => x.id !== wechsel.id && x.email === neu)) return { liste: null, ergebnis: null };
+      wechsel.email = neu;
+      wechsel.bestaetigt = true;
+      delete wechsel.neueEmail;
+      return { liste, ergebnis: wechsel };
+    }
+    const konto = liste.find((x) => x.bestaetigung === k);
+    if (!konto) return { liste: null, ergebnis: null };
+    konto.bestaetigt = true;
+    delete konto.bestaetigung;
+    return { liste, ergebnis: konto };
+  });
 }
 
 /**
@@ -805,25 +982,26 @@ export async function bestaetigeMitSchluessel(schluessel: string): Promise<Konto
 export async function eroeffneEmailWechsel(id: string, email: string): Promise<{ schluessel: string } | { fehler: string }> {
   const neu = email.trim().toLowerCase();
   if (!emailTaugt(neu)) return { fehler: 'Diese Adresse sieht nicht richtig aus.' };
-  const liste = await lies();
-  const konto = liste.find((x) => x.id === id);
-  if (!konto) return { fehler: 'Konto nicht gefunden.' };
-  if (konto.email === neu) return { fehler: 'Das ist schon deine Adresse.' };
-  if (liste.some((x) => x.id !== id && x.email === neu)) return { fehler: 'Zu dieser Adresse gibt es schon ein Konto.' };
   const schluessel = crypto.randomBytes(24).toString('hex');
-  konto.neueEmail = { email: neu, schluessel, bis: Date.now() + 24 * 3600_000 };
-  await schreibe(liste);
-  return { schluessel };
+  return aendereKonten<{ schluessel: string } | { fehler: string }>((liste) => {
+    const konto = liste.find((x) => x.id === id);
+    if (!konto) return { liste: null, ergebnis: { fehler: 'Konto nicht gefunden.' } };
+    if (konto.email === neu) return { liste: null, ergebnis: { fehler: 'Das ist schon deine Adresse.' } };
+    if (liste.some((x) => x.id !== id && x.email === neu)) return { liste: null, ergebnis: { fehler: 'Zu dieser Adresse gibt es schon ein Konto.' } };
+    konto.neueEmail = { email: neu, schluessel, bis: Date.now() + 24 * 3600_000 };
+    return { liste, ergebnis: { schluessel } };
+  });
 }
 
 /** Einen frischen Bestaetigungsschluessel - etwa, wenn die Mail nicht ankam. */
 export async function neuerBestaetigungsschluessel(id: string): Promise<string | null> {
-  const liste = await lies();
-  const konto = liste.find((x) => x.id === id);
-  if (!konto || konto.bestaetigt) return null;
-  konto.bestaetigung = crypto.randomBytes(24).toString('hex');
-  await schreibe(liste);
-  return konto.bestaetigung;
+  const schluessel = crypto.randomBytes(24).toString('hex');
+  return aendereKonten<string | null>((liste) => {
+    const konto = liste.find((x) => x.id === id);
+    if (!konto || konto.bestaetigt) return { liste: null, ergebnis: null };
+    konto.bestaetigung = schluessel;
+    return { liste, ergebnis: schluessel };
+  });
 }
 
 /** Wie lange ein Weg zum Zuruecksetzen gilt. */
@@ -831,13 +1009,10 @@ const RUECKSETZ_DAUER_MS = 60 * 60 * 1000;
 
 /** Einen Weg zum Zuruecksetzen eroeffnen. */
 export async function eroeffneRuecksetzung(id: string): Promise<string | null> {
-  const liste = await lies();
-  const konto = liste.find((x) => x.id === id);
-  if (!konto) return null;
   const schluessel = crypto.randomBytes(24).toString('hex');
-  konto.zuruecksetzung = { schluessel, bis: Date.now() + RUECKSETZ_DAUER_MS };
-  await schreibe(liste);
-  return schluessel;
+  const bis = Date.now() + RUECKSETZ_DAUER_MS;
+  const k = await mitKonto(id, (x) => { x.zuruecksetzung = { schluessel, bis }; return true; });
+  return k ? schluessel : null;
 }
 
 /**
@@ -854,21 +1029,20 @@ export async function setzePasswortMitSchluessel(
   if (grund) return { fehler: grund };
 
   const k = schluessel.trim();
-  const liste = await lies();
-  const konto = liste.find((x) => x.zuruecksetzung?.schluessel === k);
-  if (!konto || !konto.zuruecksetzung) {
-    return { fehler: 'Dieser Link gilt nicht mehr. Fordere einen neuen an.' };
-  }
-  if (konto.zuruecksetzung.bis < Date.now()) {
+  const neu = neuesPasswort(passwort);
+  return aendereKonten<{ konto: Konto } | { fehler: string }>((liste) => {
+    const konto = liste.find((x) => x.zuruecksetzung?.schluessel === k);
+    if (!k || !konto || !konto.zuruecksetzung) {
+      return { liste: null, ergebnis: { fehler: 'Dieser Link gilt nicht mehr. Fordere einen neuen an.' } };
+    }
+    if (konto.zuruecksetzung.bis < Date.now()) {
+      delete konto.zuruecksetzung;
+      return { liste, ergebnis: { fehler: 'Dieser Link ist abgelaufen. Fordere einen neuen an.' } };
+    }
+    konto.passwort = neu;
+    konto.bestaetigt = true;
+    delete konto.bestaetigung;
     delete konto.zuruecksetzung;
-    await schreibe(liste);
-    return { fehler: 'Dieser Link ist abgelaufen. Fordere einen neuen an.' };
-  }
-
-  konto.passwort = neuesPasswort(passwort);
-  konto.bestaetigt = true;
-  delete konto.bestaetigung;
-  delete konto.zuruecksetzung;
-  await schreibe(liste);
-  return { konto };
+    return { liste, ergebnis: { konto } };
+  });
 }
