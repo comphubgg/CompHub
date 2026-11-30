@@ -6,6 +6,7 @@
 #                 "name x:<handle>" holt das X-Profilbild (FixTweet, 400x400)
 #   schnitt:      Zeilen "name adresse start dauer" - aus einem Twitch-/YouTube-VOD nur dieses Stueck holen (yt-dlp --download-sections), 720p H.264,
 #                 Vorschaubild -> awards-clip-<name>.mp4 und .jpg (start als Sekunden oder H:MM:SS, dauer in Sekunden, hoechstens 300)
+#   standbild:    Zeilen "name sekunde" - das Vorschaubild eines schon abgelegten awards-clip-<name>.mp4 neu aus dieser Stelle schneiden
 #   vorschau:     Zeilen "name adresse start dauer [schritt]" - nur zum Suchen: Standbilder alle <schritt> Sekunden (Vorgabe 5) als Kontaktbogen mit
 #                 VOD-Zeit, im Vorab-Release "awards-vorschau" (nicht in "medien"; nach dem Suchen loeschen)
 # Ausgeliefert ueber /media/<datei> (lib/hiwMedien medienTyp).
@@ -27,6 +28,10 @@ on:
         default: ''
       schnitt:
         description: 'Ausschnitte: je Zeile "name https://twitch.tv/videos/... start dauer"'
+        required: false
+        default: ''
+      standbild:
+        description: 'Vorschaubilder neu: je Zeile "name sekunde"'
         required: false
         default: ''
       vorschau:
@@ -52,6 +57,8 @@ jobs:
           BILDER: ${{ inputs.bilder }}
           SCHNITT: ${{ inputs.schnitt }}
           VORSCHAU: ${{ inputs.vorschau }}
+          STANDBILD: ${{ inputs.standbild }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/aus && cd /tmp/aus
@@ -101,6 +108,15 @@ jobs:
               d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "awards-clip-$sname.mp4")
               ffmpeg -hide_banner -loglevel error -y -ss "$(python3 -c "print(max(0.0, float('$d') * 0.6))")" -i "awards-clip-$sname.mp4" -frames:v 1 -q:v 3 "awards-clip-$sname.jpg"
               echo "$sname: $d s von $adresse ab $von"
+            done
+          fi
+          if [ -n "$STANDBILD" ]; then
+            printf '%s\n' "$STANDBILD" | while read -r bname sekunde; do
+              bname=$(printf '%s' "$bname" | tr -cd 'a-z0-9-' | cut -c1-60)
+              [ -n "$bname" ] && [ -n "$sekunde" ] || continue
+              gh release download medien -R "$GITHUB_REPOSITORY" -p "awards-clip-$bname.mp4" -D /tmp/standbild --clobber || { echo "::warning::$bname: kein Clip"; continue; }
+              ffmpeg -hide_banner -loglevel error -y -ss "$sekunde" -i "/tmp/standbild/awards-clip-$bname.mp4" -frames:v 1 -q:v 3 "awards-clip-$bname.jpg"
+              rm -f "/tmp/standbild/awards-clip-$bname.mp4"
             done
           fi
           if [ -n "$VORSCHAU" ]; then
