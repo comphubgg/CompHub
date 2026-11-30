@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import sharp from 'sharp';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import { awardsOeffentlich } from '@/lib/awardsStart';
-import { auszaehlen, enthuellt, liesAlleStimmen, liesAwards, oeffentlicheSicht, phaseVon, siegerVon, type Kategorie, type Nominierter } from '@/lib/awards';
+import { enthuellt, liesZaehlung, liesAwards, oeffentlicheSicht, phaseVon, siegerVon, type Kategorie, type Nominierter } from '@/lib/awards';
 import { mitAktuellenFotos } from '@/app/awards/fotos';
 
 /*
@@ -234,7 +234,7 @@ export async function GET(request: Request) {
     if (nomId && admin) einer = k.nominierte.find((n) => n.id === nomId);
     if (!einer) {
       let zahlen: Record<string, number> = {};
-      try { zahlen = auszaehlen(await liesAlleStimmen(roh)).gesamt[k.id] ?? {}; } catch { /* ohne Zahlen */ }
+      try { zahlen = (await liesZaehlung(roh)).gesamt[k.id] ?? {}; } catch { /* ohne Zahlen */ }
       const id = siegerVon(k0, zahlen);
       einer = k.nominierte.find((n) => n.id === id);
     }

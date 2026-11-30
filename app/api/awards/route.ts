@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
-import { auszaehlen, liesAlleStimmen, liesAwards, phaseVon, schreibAwards, tagVon } from '@/lib/awards';
+import { liesZaehlung, liesAwards, phaseVon, schreibAwards, tagVon } from '@/lib/awards';
 
 /*
  * Die Awards fuer den Editor (/admin/awards) - nur der Admin; fuer alle anderen gibt es diese Adresse nicht (404).
@@ -20,7 +20,7 @@ export async function GET() {
   if (!await istAdminAnfrage()) return weg();
   try {
     const awards = await liesAwards();
-    const zaehlung = auszaehlen(await liesAlleStimmen(awards));
+    const zaehlung = await liesZaehlung(awards);
     return NextResponse.json({ ok: true, awards, phase: phaseVon(awards), heute: tagVon(), zaehlung, waehler: zaehlung.waehler }, { headers: NEIN });
   } catch (e) {
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status: 424, headers: NEIN });

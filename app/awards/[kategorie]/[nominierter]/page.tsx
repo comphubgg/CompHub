@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { auszaehlen, enthuellt, liesAlleStimmen, phaseVon, siegerVon, twitchLogin, type Awards, type Clip, type Nominierter } from '@/lib/awards';
+import { enthuellt, liesZaehlung, phaseVon, siegerVon, twitchLogin, type Awards, type Clip, type Nominierter } from '@/lib/awards';
 import { trackerVon } from '@/lib/twitchStatistik';
 import { tagUndZeit } from '../../anzeige';
 import { awardsFuerAnfrage } from '../../fotos';
@@ -72,7 +72,7 @@ export default async function NominierterSeite({ params }: { params: Promise<{ k
   let istSieger = false;
   if (offen) {
     try {
-      const z = auszaehlen(await liesAlleStimmen(roh)).gesamt[k.id] ?? {};
+      const z = (await liesZaehlung(roh)).gesamt[k.id] ?? {};
       stimmen = z[n.id] ?? 0;
       istSieger = siegerVon(k, z) === n.id;
     } catch { /* ohne Zahlen */ }

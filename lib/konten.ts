@@ -509,6 +509,28 @@ export async function loesche(id: string): Promise<boolean> {
  * bleibt, ist genau das, was zum Wiedererkennen noetig ist - Name, Id und
  * was das Konto darf.
  */
+/**
+ * Die Angaben, die die Waehlerliste der Awards braucht (app/api/awards/waehler, nur Admin): wie das Konto bestaetigt ist, Epic- und Discord-Name,
+ * Anlagedatum - und die Anschluesse, die dort nur zum Gruppieren dienen und nie ausgegeben werden.
+ */
+export async function kontenFuerAwards() {
+  return (await liesZumNachsehen()).map((k) => ({
+    id: k.id,
+    name: k.name,
+    angelegt: k.angelegt ?? null,
+    bestaetigt: !!k.bestaetigt,
+    dienste: Object.keys(k.dienste ?? {}).filter((d) => (k.dienste as Record<string, string | undefined>)[d]),
+    discordName: k.dienstNamen?.discord ?? null,
+    twitchName: k.dienstNamen?.twitch ?? null,
+    epicId: k.epicId ? k.epicId.replace(/-/g, '').toLowerCase() : null,
+    epicName: k.epicName ?? null,
+    epicVerifiziert: !!k.epicVerifiziert,
+    rolle: k.rolle ?? null,
+    gesperrt: !!k.gesperrt,
+    anschluesse: (k.ips ?? []).slice(0, 5),
+  }));
+}
+
 export async function alleKonten() {
   return (await lies()).map((k) => ({
     id: k.id,

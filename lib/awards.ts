@@ -1,6 +1,9 @@
 import { aendereJson, liesJson } from '@/lib/ablage';
 import { awardsOeffentlich } from '@/lib/awardsStart';
 import { tagVon } from '@/lib/awardsZeit';
+import { auszaehlen as zaehlenRoh, meineStimmen, siegerVon as siegerRoh } from '@/lib/awardsZaehlung.mjs';
+
+export { meineStimmen };
 
 export { ZONE, tagVon, berlinZuUtc, utcZuBerlin, naechsterTag } from '@/lib/awardsZeit';
 
@@ -359,8 +362,8 @@ export function abstimmungsTage(a: Awards, jetzt = Date.now()): string[] {
 
 /* ------------------------------------------------------------------- Stimmen */
 
-/** Die Stimmen eines Tages: kategorie -> Waehler-Kennung -> nominierten-Id */
-export type Tagesstimmen = Record<string, Record<string, string>>;
+/** Die Stimmen eines Tages: kategorie -> Waehler-Kennung -> nominierten-Id; dazu "_zeit": kategorie -> Waehler -> Zeitpunkt (ms, seit 30.11.2026). */
+export type Tagesstimmen = Record<string, Record<string, string>> & { _zeit?: Record<string, Record<string, number>> };
 
 const tagDatei = (tag: string) => `${STIMMEN_ORDNER}${tag}.json`;
 export const liesTag = (tag: string) => liesJson<Tagesstimmen>(tagDatei(tag), {});
@@ -398,6 +401,8 @@ async function abarbeiten() {
               const k = (s[o.kategorie] ??= {});
               if (k[o.waehler]) { antwort.set(o, 'schon'); continue; }
               k[o.waehler] = o.nominierter;
+              // Der Zeitpunkt der Stimme - nur fuer die Pruefung im Admin (Wellen, letzte Stimme).
+              ((s._zeit ??= {})[o.kategorie] ??= {})[o.waehler] = Date.now();
               antwort.set(o, 'ok');
             }
             return [...antwort.values()].includes('ok') ? s : undefined;
@@ -430,46 +435,53 @@ export interface Zaehlung {
   waehlerJeKategorie: Record<string, number>;
   stimmen: number;
   waehler: number;
+  /** Stimmen ausgeschlossener Waehler (nicht gewertet). */
+  ausgeschlosseneStimmen: number;
 }
 
-export function auszaehlen(alle: Record<string, Tagesstimmen>): Zaehlung {
-  const z: Zaehlung = { gesamt: {}, verlauf: {}, tage: {}, waehlerJeKategorie: {}, stimmen: 0, waehler: 0 };
-  const alleWaehler = new Set<string>();
-  const jeKat = new Map<string, Set<string>>();
-  for (const [tag, s] of Object.entries(alle)) {
-    const tagWaehler = new Set<string>();
-    let tagStimmen = 0;
-    for (const [k, wer] of Object.entries(s ?? {})) {
-      const g = (z.gesamt[k] ??= {});
-      const v = ((z.verlauf[k] ??= {})[tag] ??= {});
-      const kw = jeKat.get(k) ?? new Set<string>();
-      jeKat.set(k, kw);
-      for (const [w, n] of Object.entries(wer ?? {})) {
-        g[n] = (g[n] ?? 0) + 1;
-        v[n] = (v[n] ?? 0) + 1;
-        tagWaehler.add(w); alleWaehler.add(w); kw.add(w);
-        tagStimmen += 1;
-      }
-    }
-    z.tage[tag] = { stimmen: tagStimmen, waehler: tagWaehler.size };
-    z.stimmen += tagStimmen;
-  }
-  for (const [k, w] of jeKat) z.waehlerJeKategorie[k] = w.size;
-  z.waehler = alleWaehler.size;
-  return z;
+/** Stimmen zaehlen (lib/awardsZaehlung) - nur Zahlen; ausgeschlossene Waehler zaehlen nicht. */
+export function auszaehlen(alle: Record<string, Tagesstimmen>, ausgeschlossen?: Set<string>): Zaehlung {
+  return zaehlenRoh(alle, ausgeschlossen) as Zaehlung;
 }
 
-/** Der Sieger einer Kategorie: von Hand gesetzt, sonst wer die meisten Stimmen hat (bei Gleichstand der weiter oben Stehende). */
+/** Der Sieger einer Kategorie: von Hand gesetzt, sonst wer die meisten gewerteten Stimmen hat (bei Gleichstand der weiter oben Stehende). */
 export function siegerVon(k: Kategorie, zahlen: Record<string, number> | null | undefined): string | null {
-  if (k.sieger && k.nominierte.some((n) => n.id === k.sieger)) return k.sieger;
-  let best: string | null = null;
-  let max = 0;
-  for (const n of k.nominierte) {
-    if (n.entwurf) continue;
-    const z = zahlen?.[n.id] ?? 0;
-    if (z > max) { max = z; best = n.id; }
-  }
-  return best;
+  return siegerRoh(k, zahlen);
+}
+
+/* ------------------------------------------------------- Ausgeschlossene Stimmen */
+
+/*
+ * Stimmen eines Waehlers nicht werten (Betreiber, 30.11.2026: im Admin "disqualify", umkehrbar, mit Grund). Die Stimmen bleiben in den
+ * Tagesdateien stehen; sie zaehlen nur nirgends - nicht in den Zahlen, nicht beim Sieger, nicht in den Teilbildern. Jede Aenderung bleibt im
+ * Verlauf (Pruefnotiz). Nur im privaten Archiv.
+ */
+export const AUSSCHLUSS_DATEI = 'awards-2026-ausschluss.json';
+export interface AusschlussEintrag { aktiv: boolean; grund: string; seit: number; verlauf: Array<{ zeit: number; aktion: 'aus' | 'ein'; grund: string }> }
+export type Ausschluss = Record<string, AusschlussEintrag>;
+
+export const liesAusschluss = () => liesJson<Ausschluss>(AUSSCHLUSS_DATEI, {});
+export async function ausgeschlossene(): Promise<Set<string>> {
+  const a = await liesAusschluss().catch(() => ({} as Ausschluss));
+  return new Set(Object.entries(a).filter(([, x]) => x?.aktiv).map(([w]) => w));
+}
+export async function setzeAusschluss(waehler: string, aktiv: boolean, grund: string): Promise<AusschlussEintrag> {
+  let neu: AusschlussEintrag | null = null;
+  await aendereJson<Ausschluss>(AUSSCHLUSS_DATEI, {}, (a) => {
+    const jetzt = Date.now();
+    const alt = a[waehler];
+    const eintrag: AusschlussEintrag = { aktiv, grund: aktiv ? grund : (alt?.grund ?? ''), seit: aktiv ? jetzt : (alt?.seit ?? jetzt), verlauf: [...(alt?.verlauf ?? []), { zeit: jetzt, aktion: aktiv ? 'aus' as const : 'ein' as const, grund }].slice(-50) };
+    neu = eintrag;
+    a[waehler] = eintrag;
+    return a;
+  });
+  return neu as unknown as AusschlussEintrag;
+}
+
+/** Die gewertete Zaehlung - alle Tage, ohne ausgeschlossene Waehler. Fuer Seiten, Teilbilder und den Admin. */
+export async function liesZaehlung(a: Awards, jetzt = Date.now()): Promise<Zaehlung> {
+  const [alle, raus] = await Promise.all([liesAlleStimmen(a, jetzt), ausgeschlossene()]);
+  return auszaehlen(alle, raus);
 }
 
 /* ------------------------------------------------------- Bremse fuer Stimmen */

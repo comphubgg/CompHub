@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { auszaehlen, enthuellt, liesAlleStimmen, naechsterSchritt, phaseVon, siegerVon, type Awards, type Kategorie, type Phase } from '@/lib/awards';
+import { enthuellt, liesZaehlung, naechsterSchritt, phaseVon, siegerVon, type Awards, type Kategorie, type Phase } from '@/lib/awards';
 import AwardsHero from './AwardsHero';
 import { PHASE_TEXT, nurTag, tagUndZeit, zeitraum } from './anzeige';
 import { awardsFuerAnfrage } from './fotos';
@@ -81,7 +81,7 @@ export default async function AwardsUebersicht() {
   const irgendwasEnthuellt = a.kategorien.some((k) => enthuellt(a, k));
   let gesamt: Record<string, Record<string, number>> = {};
   if (irgendwasEnthuellt) {
-    try { gesamt = auszaehlen(await liesAlleStimmen(roh)).gesamt; } catch { gesamt = {}; }
+    try { gesamt = (await liesZaehlung(roh)).gesamt; } catch { gesamt = {}; }
   }
   return (
     <>

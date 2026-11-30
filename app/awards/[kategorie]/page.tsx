@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { auszaehlen, enthuellt, liesAlleStimmen, naechsterSchritt, phaseVon, siegerVon, stimmtAb } from '@/lib/awards';
+import { enthuellt, liesZaehlung, naechsterSchritt, phaseVon, siegerVon, stimmtAb } from '@/lib/awards';
 import Countdown from '../Countdown';
 import { PHASE_TEXT, tagUndZeit, zeitraum } from '../anzeige';
 import { awardsFuerAnfrage } from '../fotos';
@@ -40,7 +40,7 @@ export default async function AwardsKategorie({ params }: { params: Promise<{ ka
   const offen = enthuellt(a, k);
   let zahlen: Record<string, number> | null = null;
   if (offen && stimmtAb(k)) {
-    try { zahlen = auszaehlen(await liesAlleStimmen(roh)).gesamt[k.id] ?? {}; } catch { zahlen = null; }
+    try { zahlen = (await liesZaehlung(roh)).gesamt[k.id] ?? {}; } catch { zahlen = null; }
   }
   const index = a.kategorien.findIndex((x) => x.id === k.id);
   const vor = a.kategorien[index - 1];

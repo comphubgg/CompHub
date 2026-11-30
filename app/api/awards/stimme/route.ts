@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { anschlussAus } from '@/lib/fehlversuche';
-import { gebremst, liesAwards, liesTag, naechsterTag, phaseVon, stimmeEintragen, stimmtAb, tagVon } from '@/lib/awards';
+import { gebremst, liesAwards, liesTag, meineStimmen, naechsterTag, phaseVon, stimmeEintragen, stimmtAb, tagVon } from '@/lib/awards';
 import { awardsSichtbar, waehler } from '@/lib/awardsZugang';
 
 /*
@@ -20,11 +20,9 @@ export const runtime = 'nodejs';
 const NEIN = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' };
 const nein = (error: string, status = 400, mehr: Record<string, unknown> = {}) => NextResponse.json({ ok: false, error, ...mehr }, { status, headers: NEIN });
 
+/** Nur die EIGENEN Stimmen von heute (lib/awardsZaehlung meineStimmen) - nie fremde Kennungen. */
 async function meineVonHeute(id: string, tag: string): Promise<Record<string, string>> {
-  const s = await liesTag(tag);
-  const meine: Record<string, string> = {};
-  for (const [k, wer] of Object.entries(s)) if (wer?.[id]) meine[k] = wer[id];
-  return meine;
+  return meineStimmen(await liesTag(tag), id) as Record<string, string>;
 }
 
 export async function GET() {

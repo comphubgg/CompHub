@@ -19,6 +19,7 @@ import Link from 'next/link';
 import LadeSchirm from '@/app/components/LadeSchirm';
 import type { Awards, Clip, Kategorie, Mitglied, Nominierter, NominiertenArt, Socials, Zaehlung } from '@/lib/awards';
 import { berlinZuUtc, utcZuBerlin } from '@/lib/awardsZeit';
+import WaehlerListe, { type Filter } from './WaehlerListe';
 
 interface Treffer {
   epicId: string; name: string; anzeige?: string; land?: string | null; bild?: string | null; x?: string | null;
@@ -234,6 +235,14 @@ function Linie({ werte, max }: { werte: number[]; max: number }) {
 
 function Dashboard({ awards, zaehlung, heute }: { awards: Awards; zaehlung: Zaehlung | null; heute: string }) {
   const [kat, setKat] = useState<string>('');
+  const [waehlerFilter, setWaehlerFilter] = useState<Filter>({ kategorie: '', nominierter: '' });
+  const [waehlerZeigen, setWaehlerZeigen] = useState(false);
+  // Ein Klick auf einen Nominierten zeigt die Konten, die fuer ihn gestimmt haben (Betreiber, 30.11.2026).
+  const zeigeWaehler = (kategorie: string, nominierter: string) => {
+    setWaehlerFilter({ kategorie, nominierter });
+    setWaehlerZeigen(true);
+    setTimeout(() => document.getElementById('waehler')?.scrollIntoView({ behavior: 'smooth' }), 50);
+  };
   const tage = Object.entries(zaehlung?.tage ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const heuteWert = zaehlung?.tage[heute];
   const k = awards.kategorien.find((x) => x.id === kat) ?? awards.kategorien[0];
@@ -256,14 +265,18 @@ function Dashboard({ awards, zaehlung, heute }: { awards: Awards; zaehlung: Zaeh
             </select>
             <span className="text-xs text-slate-500">{ZAHL.format(zaehlung?.waehlerJeKategorie[k.id] ?? 0)} unique voters in this category</span>
           </div>
-          <Rangliste k={k} zaehlung={zaehlung} tage={tage.map(([t]) => t)} />
+          <Rangliste k={k} zaehlung={zaehlung} tage={tage.map(([t]) => t)} waehlen={(n) => zeigeWaehler(k.id, n)} />
+          {(zaehlung?.ausgeschlosseneStimmen ?? 0) > 0 && <p className="mt-2 text-xs text-rose-300">{ZAHL.format(zaehlung?.ausgeschlosseneStimmen ?? 0)} votes of disqualified voters are not counted.</p>}
         </div>
       )}
+      {waehlerZeigen
+        ? <WaehlerListe awards={awards} filter={waehlerFilter} setFilter={setWaehlerFilter} />
+        : <button type="button" className={`${knopf} mt-6`} onClick={() => setWaehlerZeigen(true)}>Show voters (who voted for what) →</button>}
     </section>
   );
 }
 
-function Rangliste({ k, zaehlung, tage }: { k: Kategorie; zaehlung: Zaehlung | null; tage: string[] }) {
+function Rangliste({ k, zaehlung, tage, waehlen }: { k: Kategorie; zaehlung: Zaehlung | null; tage: string[]; waehlen: (nominierter: string) => void }) {
   const g = zaehlung?.gesamt[k.id] ?? {};
   const gesamt = Object.values(g).reduce((a, b) => a + b, 0);
   const reihe = [...k.nominierte].sort((a, b) => (g[b.id] ?? 0) - (g[a.id] ?? 0));
@@ -277,7 +290,7 @@ function Rangliste({ k, zaehlung, tage }: { k: Kategorie; zaehlung: Zaehlung | n
         const anteil = gesamt ? (z / gesamt) * 100 : 0;
         const bild = n.mitglieder[0]?.bild ?? n.bild ?? n.clips[0]?.poster ?? null;
         return (
-          <li key={n.id} className="flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2" title={`${n.name}: ${z} votes (${anteil.toFixed(1)}%)`}>
+          <li key={n.id} role="button" tabIndex={0} onClick={() => waehlen(n.id)} onKeyDown={(e) => { if (e.key === 'Enter') waehlen(n.id); }} className="flex cursor-pointer items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 hover:border-sky-500/60" title={`${n.name}: ${z} votes (${anteil.toFixed(1)}%) - click to see who voted`}>
             <span className="w-5 text-right text-xs font-bold text-slate-500">{i + 1}</span>
             {bild
               // eslint-disable-next-line @next/next/no-img-element
