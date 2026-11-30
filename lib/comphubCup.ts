@@ -5,6 +5,9 @@ import {
   pruefeAnmeldung, auszaehlen, teamsBilden, gruppenBilden, ersteAuswahl, stellung, drinText, nichtDrinText, startText,
   MODI, CUP_NAME, CUP_ZIEL, CUP_X, SEITE,
 } from '@/lib/cupAnmeldung.mjs';
+import { handSetzen, teamVon, auftraegeBauen } from '@/lib/cupLobby.mjs';
+import { spielerSicht, OFFEN } from '@/lib/lobbyAuftraege.mjs';
+import { lobbyStatus, lobbyAuftraege, lobbySchicken, lobbyAbbrechen, type LobbyAuftrag } from '@/lib/lobbyDienst';
 
 /*
  * COMPHUB CUP #1 auf der Seite (/cup) - Ablage und Ablaeufe. Logik und Texte: lib/cupAnmeldung.mjs.
@@ -36,6 +39,10 @@ export interface CupStand {
   benachrichtigt: Record<string, { art: 'dm' | 'chat' | 'mail'; stellung: 'drin' | 'warteliste'; zeit: number }>;
   /** Die Aushaenge in den Discord-Kanaelen (Name -> Kanal und Nachricht), damit ein zweiter Druck bearbeitet statt doppelt postet. */
   discord?: Record<string, { kanal: string; nachricht: string }>;
+  /** Cup-Tag: gehobene Haende (Konto -> wann, woher) - lib/cupLobby.mjs. */
+  haende?: Record<string, { zeit: number; quelle: 'seite' | 'discord' }>;
+  /** Lobby-Bots: der Custom-Schluessel (NUR hier und beim Lobby-Dienst, nie in einer Antwort an Spieler) und je Team die Id des letzten Auftrags. */
+  lobby?: { schluessel?: string; runde?: number; auftraege: Record<string, string> };
 }
 
 const DATEI = 'comphub-cup.json';
@@ -92,6 +99,14 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
   const liste = Object.values(s.anmeldungen).sort((a, b) => a.zeit - b.zeit);
   const eigen = konto ? s.anmeldungen[konto.id] : undefined;
   const gruppe = eigen ? gruppenBilden(s.anmeldungen).find((g) => g.spieler.some((x: CupEintrag) => x.id === eigen.id)) : undefined;
+  // Lobby-Auftraege (Lobby-Dienst): fuer den Admin alle, fuer den Spieler den seines Teams.
+  const meinTeam = konto && s.modus ? teamVon(s, konto.id) : null;
+  const auftragsIds = admin ? Object.values(s.lobby?.auftraege ?? {}) : (meinTeam && s.lobby?.auftraege?.[meinTeam.schluessel] ? [s.lobby.auftraege[meinTeam.schluessel]] : []);
+  const [auftraege, dienst] = await Promise.all([
+    auftragsIds.length ? lobbyAuftraege(auftragsIds) : Promise.resolve({} as Record<string, LobbyAuftrag>),
+    admin ? lobbyStatus() : Promise.resolve(null),
+  ]);
+  const meinAuftrag = meinTeam ? auftraege[s.lobby?.auftraege?.[meinTeam.schluessel] ?? ''] : undefined;
   const streams = s.cupTag
     ? (await Promise.all(liste.map(async (a) => ({ epic: a.epic, twitch: twitchVon(await nachId(a.id)) }))))
       .filter((x): x is { epic: string; twitch: string } => Boolean(x.twitch))
@@ -122,6 +137,8 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
         fehlen: gruppe?.fehlen ?? [],
       } : null,
       stellung: stellung(s, konto.id),
+      hand: Boolean(s.haende?.[konto.id]),
+      lobby: meinAuftrag && konto.epicId ? spielerSicht(meinAuftrag, konto.epicId) : null,
     } : null,
     admin: admin ? {
       anmeldungen: await Promise.all(liste.map(async (a) => {
@@ -135,6 +152,12 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
       karte: s.karte ?? '',
       discord: Object.keys(s.discord ?? {}),
       mailDa: versandDa(),
+      lobby: {
+        dienst,
+        schluesselGesetzt: Boolean(s.lobby?.schluessel),
+        haende: s.haende ?? {},
+        auftraege: Object.fromEntries(Object.entries(s.lobby?.auftraege ?? {}).map(([team, id]) => [team, auftraege[id] ?? null])),
+      },
     } : null,
   };
 }
@@ -169,6 +192,13 @@ export async function cupAbstimmen(k: Konto, modus: string): Promise<{ ok: boole
     a.stimme = modus as Modus;
     ergebnis = { ok: true };
   });
+  return ergebnis;
+}
+
+/** Hand heben / senken (Cup-Tag, nur ausgewaehlte Spieler) - von /cup und vom Discord-Knopf "Raise hand". */
+export async function cupHand(kontoId: string, { runter = false, quelle = 'seite' as 'seite' | 'discord' } = {}): Promise<{ ok: boolean; fehler?: string }> {
+  let ergebnis: { ok: boolean; fehler?: string } = { ok: false };
+  await aendereCup((s) => { ergebnis = handSetzen(s, kontoId, { runter, quelle }); });
   return ergebnis;
 }
 
@@ -222,6 +252,58 @@ export async function cupAuswahlSetzen(schluessel: string, drin: boolean): Promi
     text = drin ? 'Team added.' : 'Team removed.';
   });
   return { ok: !/first|no longer/.test(text), text };
+}
+
+/**
+ * "Dispatch": je Team ein Auftrag an den Lobby-Dienst (lib/cupLobby.mjs auftraegeBauen). nur: 'haende' | 'alle' | [Team-Schluessel].
+ * Ein neuer Schluessel wird gemerkt (fuer das naechste Spiel neu eintragen); ohne Schluessel gilt der gemerkte. Teams mit laufendem Auftrag
+ * werden uebersprungen; die Haende der verschickten Teams gehen herunter (ihr Stand steht dann beim Auftrag).
+ */
+export async function cupLobbyDispatch(e: { schluessel?: string; nur?: unknown }): Promise<{ ok: boolean; text: string }> {
+  const s = await liesCup();
+  const schluessel = String(e.schluessel ?? '').trim() || s.lobby?.schluessel || '';
+  const nur = e.nur === 'alle' ? 'alle' : Array.isArray(e.nur) ? e.nur.map(String) : 'haende';
+  const ids = Object.entries(s.lobby?.auftraege ?? {});
+  const stand = await lobbyAuftraege(ids.map(([, id]) => id));
+  const laufend = ids.filter(([, id]) => stand[id] && OFFEN.has(stand[id].zustand)).map(([team]) => team);
+  const b = auftraegeBauen(s, { nur, schluessel, runde: s.lobby?.runde ?? 1, laufend });
+  if (!b.ok) return { ok: false, text: b.fehler ?? 'Not possible.' };
+  if (!b.auftraege.length) return { ok: false, text: nur === 'haende' ? 'No raised hands (outside teams already being handled).' : 'No selected team to send (all already running?).' };
+  const r = await lobbySchicken(b.auftraege.map((x) => x.auftrag));
+  if (r.text) return { ok: false, text: r.text };
+  const teamVonId = new Map(b.auftraege.map((x) => [x.auftrag.id, x.team]));
+  await aendereCup((x) => {
+    x.lobby = { ...(x.lobby ?? { auftraege: {} }), schluessel, auftraege: { ...(x.lobby?.auftraege ?? {}) } };
+    for (const id of r.angenommen) {
+      const team = teamVonId.get(id);
+      if (!team) continue;
+      x.lobby.auftraege[team] = id;
+      for (const kid of team.split('+')) if (x.haende) delete x.haende[kid];
+    }
+  });
+  const fehler = Object.entries(r.fehler);
+  return {
+    ok: r.angenommen.length > 0,
+    text: [
+      `Sent ${r.angenommen.length} team${r.angenommen.length === 1 ? '' : 's'} to the lobby bots.`,
+      fehler.length ? `Not sent: ${fehler.map(([id, f]) => `${id} (${f})`).join(', ')}.` : '',
+      b.ohneEpic.length ? `Without verified Epic id (skipped): ${b.ohneEpic.join(', ')}.` : '',
+    ].filter(Boolean).join(' '),
+  };
+}
+
+/** Einen laufenden Auftrag abbrechen (Team-Schluessel) - der Bot verlaesst die Party. */
+export async function cupLobbyAbbrechen(team: string): Promise<{ ok: boolean; text: string }> {
+  const s = await liesCup();
+  const id = s.lobby?.auftraege?.[team];
+  if (!id) return { ok: false, text: 'No lobby request for this team.' };
+  return (await lobbyAbbrechen([id])) ? { ok: true, text: 'Cancelled.' } : { ok: false, text: 'The lobby service is not reachable.' };
+}
+
+/** Hand eines Spielers senken (Admin). */
+export async function cupHandRunter(id: string): Promise<{ ok: boolean; text: string }> {
+  await aendereCup((s) => { if (s.haende) delete s.haende[id]; });
+  return { ok: true, text: 'Hand lowered.' };
 }
 
 export async function cupEntfernen(id: string): Promise<{ ok: boolean; text: string }> {

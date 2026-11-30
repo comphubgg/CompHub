@@ -88,6 +88,13 @@ export default function CupSeite() {
     return sichtbarerTakt(() => { void holen(); }, 20_000);
   }, [holen]);
 
+  // Cup-Tag: solange die Hand oben ist oder der Bot arbeitet, alle 4 s (der Stand des Lobby-Bots).
+  const lobbyLaeuft = Boolean(stand?.ich?.hand || (stand?.ich?.lobby && !['fertig', 'fehler', 'abgebrochen'].includes(stand.ich.lobby.zustand)));
+  useEffect(() => {
+    if (!lobbyLaeuft) return;
+    return sichtbarerTakt(() => { void holen(); }, 4_000);
+  }, [lobbyLaeuft, holen]);
+
   const schicke = async (koerper: Record<string, unknown>) => {
     setLaeuft(true); setFehler(null);
     try {
@@ -212,6 +219,23 @@ export default function CupSeite() {
         </div>
         {ich.stellung === 'drin' && <p className="mt-4 rounded-xl border border-amber-400/50 bg-amber-400/10 px-4 py-3 text-sm font-semibold text-amber-200">🏆 You&apos;re in! Watch #cup-announcements on Discord for date, time and check-in.</p>}
         {ich.stellung === 'warteliste' && <p className="mt-4 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm text-sky-200">You&apos;re on the waiting list - if a spot opens up, you are next in line.</p>}
+        {ich.stellung === 'drin' && stand.cupTag && (
+          <div className="mt-4 rounded-xl border border-zinc-700 bg-zinc-950/60 px-4 py-4">
+            <p className="text-sm font-bold text-slate-100">Cup day lobby</p>
+            <p className="mt-1 text-xs text-slate-400">Not in the lobby? Raise your hand - a CompHub lobby bot sends you a friend request and a party invite in Fortnite with the key already set. Accept both, then ready up. You never need the key.</p>
+            {ich.lobby && (
+              <p className={`mt-3 rounded-lg border px-3 py-2 text-sm ${ich.lobby.zustand === 'fertig' ? 'border-emerald-500/50 text-emerald-200' : ich.lobby.zustand === 'fehler' ? 'border-rose-500/50 text-rose-200' : 'border-sky-500/50 text-sky-200'}`}>
+                {ich.lobby.text}
+                {ich.lobby.bot && <span className="block text-xs text-slate-400">Bot: <b className="text-slate-200">{ich.lobby.bot}</b>{ich.lobby.leiter ? ' · you will be party leader' : ''}</span>}
+              </p>
+            )}
+            <div className="mt-3 flex flex-wrap gap-3">
+              {ich.hand
+                ? <button type="button" disabled={laeuft} onClick={() => void schicke({ was: 'hand', runter: true })} className={randKnopf}>✋ Hand raised - lower it</button>
+                : <button type="button" disabled={laeuft} onClick={() => void schicke({ was: 'hand' })} className={goldKnopf}>✋ Raise hand</button>}
+            </div>
+          </div>
+        )}
         {meine.gruppe.length > 0 && <p className="mt-3 text-xs text-slate-400">Your group: you + {meine.gruppe.join(', ')}</p>}
         {meine.fehlen.length > 0 && <p className="mt-1 text-xs text-amber-200/80">Not registered yet: {meine.fehlen.join(', ')} - ask them to register too.</p>}
 
