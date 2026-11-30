@@ -97,6 +97,7 @@ export default function CupAdmin({ stand, neu }: { stand: Auskunft; neu: () => P
               className="min-w-0 flex-1 rounded-full border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-slate-200" />
             <button type="button" className={knopf} disabled={!!laeuft} onClick={() => void tu('einstellen', { karte })}>Save</button>
           </div>
+          <a href="/admin/juanito/cup" className={`${knopf} mt-3 mr-2 inline-block`}>Preview cup day (example data)</a>
           <button type="button" className={`${knopf} mt-3`} disabled={!!laeuft}
             onClick={() => void tu('einstellen', { cupTag: !stand.cupTag }, stand.cupTag ? 'Lock the cup-day sections again?' : 'Unlock drop map, statistics, leaderboard and streams for everyone?')}>
             {stand.cupTag ? 'Lock cup-day sections' : 'Unlock cup-day sections'}

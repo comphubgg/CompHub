@@ -496,7 +496,7 @@ const inProzent = (r: Rahmen, x: number, y: number) => ({ x: Math.round(((x - r.
 const imBild = (p: { x: number; y: number }) => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100;
 
 /** Die Orte einer Insel aus den Turnierkarten mit demselben Kartenbild (wie lib/dropKarte orteDerInsel). */
-async function orteVon(bildId: string) {
+export async function orteVon(bildId: string) {
   const karten = await liesJson<Array<{ bildId?: string; spots?: Array<{ punkte?: P[] }> }>>('turnier-karten.json', []).catch(() => []);
   return orteAus(karten.filter((k) => k.bildId === bildId).flatMap((k) => (k.spots ?? []).map((sp) => sp.punkte ?? [])));
 }

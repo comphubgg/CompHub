@@ -523,6 +523,8 @@ export const ADMIN_AUF_ENGLISCH: Record<string, string> = {
   "Fotos ohne Namen Spielern zuordnen": "Assign unnamed photos to players",
   "Scrims der Community-Server (Noble, Poyo …) mit Sessions": "Scrims of the community servers (Noble, Poyo …) with sessions",
   "Freunde beider Epic-Konten live mit Match-ID, dazu die Freigaben": "Friends of both Epic accounts live with match ID, plus the approvals",
+  "Cup-Tag-Vorschau": "Cup day preview",
+  "CompHub Cup: Drop Map (sperren, Teams verschieben), Leaderboard und Statistik mit Beispieldaten": "CompHub Cup: drop map (lock, move teams), leaderboard and statistics with example data",
   "Status & Besucher": "Status & visitors",
   "Läufe (auch Sofortspur), Ladezeiten, Offline-Seiten, Besucher und Nutzung": "Jobs (incl. instant track), load times, offline pages, visitors and usage",
   "Partner-Anfragen": "Partner requests",

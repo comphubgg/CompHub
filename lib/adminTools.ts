@@ -88,6 +88,7 @@ export const ADMIN_WERKZEUGE: AdminWerkzeug[] = [
   { href: '/scrims', titel: 'Scrims', text: 'Scrims der Community-Server (Noble, Poyo …) mit Sessions', gruppe: 'daten', stichworte: 'scrims noble poyo yunite' },
 
   // Live & Cups
+  { href: '/admin/juanito/cup', titel: 'Cup-Tag-Vorschau', text: 'CompHub Cup: Drop Map (sperren, Teams verschieben), Leaderboard und Statistik mit Beispieldaten', gruppe: 'live', stichworte: 'cup day preview comphub cup drop map lock unlock leaderboard stats vorschau beispiel' },
   { href: '/admin/live', titel: 'Live', text: 'Wer gerade da ist und wann sich wer angemeldet hat', gruppe: 'live', stichworte: 'online anwesend gerade da' },
   { href: '/match-finder?ansicht=freunde', titel: 'Alle Epic-Freunde', text: 'Freunde beider Epic-Konten live mit Match-ID, dazu die Freigaben', gruppe: 'live', stichworte: 'match finder match-id friends freigaben all friends' },
   { href: '/admin?bereich=statistik', titel: 'Status & Besucher', text: 'Läufe (auch Sofortspur), Ladezeiten, Offline-Seiten, Besucher und Nutzung', gruppe: 'live', stichworte: 'statistik statistics visitors besucher nutzung usage sofort sofortspur laeufe jobs status' },

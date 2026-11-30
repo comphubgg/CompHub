@@ -108,7 +108,7 @@ function begrenze(z: number, m: Punkt): Punkt {
  * Dieselben Bausteine wie /maps und /globals/map (app/lib/kartenStil, lib/prognoseKarte, globals.css);
  * nur die Formen und wer darauf steht kommen von Noble.
  */
-export function Karte({ f, bild, rotAb = 2, verteilen = false }: {
+export function Karte({ f, bild, rotAb = 2, verteilen = false, markiert }: {
   f: SolosFenster;
   /** Das Kartenbild (die Wahl des Admins hat Vorrang vor dem der Spielversion); sonst Epics aktuelle Karte. */
   bild?: string | null;
@@ -119,6 +119,8 @@ export function Karte({ f, bild, rotAb = 2, verteilen = false }: {
    * (lib/prognoseKarte verteilteBeschriftungen). Bisher nur die Drop-Karte (Betreiber, 26.11.2026).
    */
   verteilen?: boolean;
+  /** Namen, deren Stellen dauerhaft hervorgehoben sind (wie ein Suchtreffer) - z. B. das eigene Team in der Spieleransicht des Cup-Tags. */
+  markiert?: string[];
 }) {
   const t = useT();
   const flaeche = useRef<HTMLDivElement | null>(null);
@@ -184,7 +186,11 @@ export function Karte({ f, bild, rotAb = 2, verteilen = false }: {
     if (!q) return [] as Array<{ name: string; spot: string }>;
     return alleNamen.filter((x) => x.name.toLowerCase().includes(q) || kartenName(x.name).toLowerCase().includes(q));
   }, [suche, alleNamen]);
-  const trefferSpots = useMemo(() => new Set(treffer.map((x) => x.spot)), [treffer]);
+  const trefferSpots = useMemo(() => {
+    const raus = new Set(treffer.map((x) => x.spot));
+    if (markiert?.length) for (const x of alleNamen) if (markiert.includes(x.name)) raus.add(x.spot);
+    return raus;
+  }, [treffer, markiert, alleNamen]);
   const zeilen = useCallback((name: string) => [kartenName(name)], []);
   const groesse = useMemo(() => einheitsGroesse(spots, aufSpot, zeilen), [spots, aufSpot, zeilen]);
 
