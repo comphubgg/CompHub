@@ -21,6 +21,8 @@ import Matches from './events/Matches';
 
 interface Quali { mitte: number | null; tatsaechlich: number | null; schwelle?: number; fuerBelohnung?: boolean; ausVorlauf?: boolean; hergeleitet?: boolean; laeuft?: boolean }
 type Reiter = 'tabelle' | 'spieler' | 'matches';
+const REITER_TAB: Record<Reiter, string> = { tabelle: 'leaderboard', spieler: 'stats', matches: 'matches' };
+const TAB_REITER: Record<string, Reiter> = { leaderboard: 'tabelle', stats: 'spieler', matches: 'matches' };
 const MEDAILLE = ['#facc15', '#cbd5e1', '#f59e0b'];
 const uhrzeit = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -103,7 +105,9 @@ export default function EventDetail() {
   const [adresse, setAdresse] = useSearchParams();
   const [cup, setCup] = useState<Cup | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
-  const [reiter, setReiter] = useState<Reiter>('tabelle');
+  // Der Reiter steht in der Adresse (?tab=stats / ?tab=matches): Neu laden, Teilen und "Zurueck" von einer Spielerseite behalten ihn.
+  const reiter: Reiter = TAB_REITER[adresse.get('tab') ?? ''] ?? 'tabelle';
+  const setReiter = (r: Reiter) => { const p = new URLSearchParams(adresse); if (r === 'tabelle') p.delete('tab'); else p.set('tab', REITER_TAB[r]); setAdresse(p, { replace: true }); };
   const [tabelle, setTabelle] = useState<Eintrag[]>([]);
   const [laedt, setLaedt] = useState(true);
   const [stand, setStand] = useState<string | null>(null);
@@ -149,6 +153,7 @@ export default function EventDetail() {
   const waehle = (region: string, fenster?: Fenster) => {
     const p = new URLSearchParams({ region });
     if (fenster) p.set('fenster', fenster.windowId);
+    const tab = adresse.get('tab'); if (tab) p.set('tab', tab);
     setAdresse(p, { replace: true });
   };
   // der gewaehlte Spieltag rollt in der Leiste ins Bild

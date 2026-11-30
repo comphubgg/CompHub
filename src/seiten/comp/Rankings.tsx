@@ -1,6 +1,6 @@
 import { motion } from 'framer-motion';
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Flaeche } from '../../ds/Bausteine';
 import { flagge } from '../../teile/Glas';
 import { Treppchen, type PodestDaten } from '../../teile/Podest';
@@ -65,9 +65,17 @@ export default function Rankings() {
   const [ue, setUe] = useState<Uebersicht | null>(null);
   const [daten, setDaten] = useState<Seite | null>(null);
   const [laedt, setLaedt] = useState(true);
-  const [seite, setSeite] = useState(1);
-  const [pro, setPro] = useState(100);
-  const [q, setQ] = useState('');
+  // Seite, Seitengroesse und Suche stehen in der Adresse (?page=3&size=200&q=…): "Zurueck" von einem Spielerprofil landet wieder auf derselben Seite.
+  const [adresse, setAdresse] = useSearchParams();
+  const seite = Math.max(1, Math.round(Number(adresse.get('page'))) || 1);
+  const pro = [50, 100, 200].includes(Number(adresse.get('size'))) ? Number(adresse.get('size')) : 100;
+  const q = adresse.get('q') ?? '';
+  const setzen = (neu: { page?: number; size?: number; q?: string }) => setAdresse((a) => {
+    const p = new URLSearchParams(a);
+    for (const [k, v] of Object.entries(neu)) { if (v === undefined) continue; if (!v || (k === 'page' && v === 1) || (k === 'size' && v === 100)) p.delete(k); else p.set(k, String(v)); }
+    return p;
+  }, { replace: true });
+  const setSeite = (n: number | ((x: number) => number)) => setzen({ page: typeof n === 'function' ? n(seite) : n });
   const [sprung, setSprung] = useState('');
 
   useEffect(() => { fetch('/api/power-rankings?uebersicht=1').then((r) => r.json()).then(setUe).catch(() => {}); }, []);
@@ -117,8 +125,8 @@ export default function Rankings() {
               <h2 className="titel text-3xl">All players</h2>
               <span className="zahl text-xs text-white/40">{q.trim() && daten ? `${z(daten.matched)} matches` : daten ? `#${z((seite - 1) * pro + 1)}–${z(Math.min(seite * pro, daten.matched))}` : ''}</span>
               <div className="ml-auto flex flex-wrap items-center gap-2">
-                <div className="flex gap-1">{[50, 100, 200].map((n) => <button key={n} type="button" onClick={() => { setPro(n); setSeite(1); }} className={`chip zahl !py-1 !text-xs ${pro === n ? 'chip-an' : ''}`}>{n}</button>)}</div>
-                <input value={q} onChange={(e) => { setQ(e.target.value); setSeite(1); }} placeholder="Search all players…" className="eingabe w-full !py-1.5 sm:w-60" />
+                <div className="flex gap-1">{[50, 100, 200].map((n) => <button key={n} type="button" onClick={() => setzen({ size: n, page: 1 })} className={`chip zahl !py-1 !text-xs ${pro === n ? 'chip-an' : ''}`}>{n}</button>)}</div>
+                <input value={q} onChange={(e) => setzen({ q: e.target.value, page: 1 })} placeholder="Search all players…" className="eingabe w-full !py-1.5 sm:w-60" />
               </div>
             </div>
             {!!daten?.fehlend && <p className="border-b border-white/[0.06] px-5 py-2 text-xs text-amber-300/90">Epic only returned places {z(daten.ersterPlatz ?? 1)}+ this time – {z(daten.fehlend)} places are missing.</p>}
