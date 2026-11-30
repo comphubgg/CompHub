@@ -156,8 +156,7 @@ services:
     env_file: web.env
     environment:
       TZ: Europe/Berlin
-      # Einmaliger Probelauf zum Nachmessen des Anstosses (Berliner Uhrzeit, nur eine Teamseite, schreibt nichts).
-      ZEITPLAN_PROBE_UM: "2026-11-30T17:30"
+      # Nachgemessen am 30.11.2026 mit ZEITPLAN_PROBE_UM "2026-11-30T17:30": Lauf angelegt um 17:30:11 (11 s spaeter).
     mem_limit: 128m
     entrypoint: ["sh", "-c"]
     command: ["[ -f scripts/zeitplan-dienst.mjs ] || { echo 'scripts/zeitplan-dienst.mjs fehlt im Image - warte auf das neue'; sleep 300; exit 1; }; exec node scripts/zeitplan-dienst.mjs"]
