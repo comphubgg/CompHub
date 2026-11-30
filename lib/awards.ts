@@ -322,11 +322,14 @@ export function naechsterSchritt(a: Awards, jetzt = Date.now()): { ziel: string;
 
 export const stimmtAb = (k: Kategorie) => k.art === 'community' || k.art === 'beide';
 
-/** Was die Oeffentlichkeit sehen darf: ohne Entwuerfe, ohne Admin-Notiz, Sieger erst mit der Enthuellung. */
+/**
+ * Was die Oeffentlichkeit sehen darf: ohne Entwuerfe, ohne Admin-Notiz, Sieger erst mit der Enthuellung - und ohne Kategorien, die (noch) keinen
+ * bestaetigten Nominierten haben (Betreiber, 30.11.2026: Coach und Agent bleiben verborgen, bis er Namen eintraegt).
+ */
 export function oeffentlicheSicht(a: Awards, jetzt = Date.now()): Awards {
   return {
     ...a,
-    kategorien: a.kategorien.map((k) => ({
+    kategorien: a.kategorien.filter((k) => k.nominierte.some((n) => !n.entwurf)).map((k) => ({
       ...k,
       notiz: null,
       sieger: enthuellt(a, k, jetzt) ? k.sieger ?? null : null,
