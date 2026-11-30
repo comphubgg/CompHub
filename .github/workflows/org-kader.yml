@@ -90,7 +90,10 @@ jobs:
           echo "$STAND" | grep -Eq '^[0-9a-f]{7,40}$' || { echo "stand: kein Commit"; exit 1; }
           node -e '
             const fs = require("fs");
-            const t = ((fs.readFileSync(".env.local", "utf8").match(/^DATEN_TOKEN=(.*)$/m) || [])[1] || "").trim().replace(/^"|"$/g, "");
+            // Derselbe Schluessel wie scripts/daten-sync.mjs: DATEN_TOKEN, sonst GITHUB_TOKEN aus .env.local.
+            const env = fs.readFileSync(".env.local", "utf8");
+            const wert = (n) => ((env.match(new RegExp(`^${n}=(.*)$`, "m")) || [])[1] || "").trim().replace(/^"|"$/g, "");
+            const t = wert("DATEN_TOKEN") || wert("GITHUB_TOKEN");
             fetch(`https://api.github.com/repos/comphubgg/comphub-daten/contents/orgs.json?ref=${process.env.STAND}`,
               { headers: { Authorization: `Bearer ${t}`, Accept: "application/vnd.github.raw", "User-Agent": "comphub-org-kader" } })
               .then(async (r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); fs.writeFileSync("data/orgs.json", await r.text()); console.log(`orgs.json aus ${process.env.STAND}`); })
