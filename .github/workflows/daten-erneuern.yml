@@ -806,8 +806,10 @@ jobs:
         timeout-minutes: 11
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # Most earnings und die Preisgeld-Posten (Profile, Awards) zuerst (30.11.2026): bei ueber 300 wartenden Antworten kamen die korrigierten
+        # Listen (kopierte Bestenlisten, lib/bestenlisteAbdruck.mjs) Lauf um Lauf nicht ans Release, die Seite zeigte weiter die alten Betraege.
         run: |
-          node scripts/ablage-github.mjs --hoechstens 100 --minuten 8 2>&1 | tr '\r' '\n' | awk 'NR % 25 == 1 || !/^ *[0-9]+\/[0-9]+ /' | tail -60
+          node scripts/ablage-github.mjs --hoechstens 100 --minuten 8 --zuerst '^antworten__szene_ansicht-eq-(verdienst-posten|jahr_jahr-eq-(alle|2026)(_liste-eq-verdienst|_region-eq-[A-Z]+)?)\.json$' 2>&1 | tr '\r' '\n' | awk 'NR % 25 == 1 || !/^ *[0-9]+\/[0-9]+ /' | tail -60
 
       - name: Datenordner sichern
         # Auch nach einem Fehlschlag - siehe oben.
