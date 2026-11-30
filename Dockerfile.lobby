@@ -1,0 +1,9 @@
+# Der Lobby-Dienst (scripts/lobby-dienst.mjs) - eigenes, kleines Image wie der XMPP-Dienst, damit weder ein Update der Seite noch des XMPP-Dienstes ihn
+# beruehrt (und umgekehrt). Gebaut von .github/workflows/lobby-image.yml nur, wenn sich der Dienst aendert: ghcr.io/comphubgg/comphub-web:lobby
+# fnbr 5.0.2 (MIT, github.com/fnbrjs/fnbr.js) spricht Epics EOS-Partys. Darin nichts Geheimes - die Bot-Zugaenge kommen aus web.env (LOBBY_BOT_1..N).
+FROM node:24-slim
+WORKDIR /app
+RUN npm init -y >/dev/null && npm install --no-audit --no-fund fnbr@5.0.2 && npm cache clean --force
+COPY scripts/daten-sync.mjs scripts/lobby-dienst.mjs ./scripts/
+ENV NODE_ENV=production COMPHUB_DATEN=/app/data
+CMD ["node", "scripts/lobby-dienst.mjs"]
