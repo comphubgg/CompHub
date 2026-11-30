@@ -83,12 +83,17 @@ function Uhr({ bis, jetzt }: { bis: number; jetzt: number }) {
   );
 }
 
-/** Zeile oben im Feld: was dort gerade los ist. */
-function Stand({ children, farbe, puls = false }: { children: ReactNode; farbe: string; puls?: boolean }) {
+/**
+ * Zeile oben im Feld: was dort gerade los ist. `rest` wird bei schmalem (zugeklapptem) Feld abgeschnitten, `children` nie - vorher stand dort
+ * "5 LIVE NOW · 1,3…" oder "NEXT · ZERO BUILD SQUADS TEST …" ohne die Zeit.
+ */
+function Stand({ children, rest, farbe, puls = false }: { children: ReactNode; rest?: ReactNode; farbe: string; puls?: boolean }) {
   return (
     <span className="inline-flex max-w-full items-center gap-2 rounded-full border bg-black/55 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.18em] backdrop-blur" style={{ borderColor: `rgb(${farbe} / 0.45)`, color: `rgb(${farbe})` }}>
       {puls && <span className="relative flex h-2 w-2 shrink-0"><span className="absolute h-full w-full animate-ping rounded-full bg-current opacity-70" /><span className="relative h-2 w-2 rounded-full bg-current" /></span>}
-      <span className="truncate">{children}</span>
+      <span className="shrink-0">{children}</span>
+      {/* zugeklappte Felder (data-an=0) zeigen nur den Kern - ein Stummel wie "1,…" sah kaputt aus */}
+      {rest && <span className="min-w-0 truncate opacity-80 group-data-[an=0]:hidden">· {rest}</span>}
     </span>
   );
 }
@@ -136,10 +141,10 @@ export default function Start() {
   // Oben im Feld: was dort gerade los ist
   const oben: Record<Feld['id'], ReactNode> = {
     competitive: live
-      ? <Stand farbe="248 113 113" puls>Live now · {live.c.titel} · {live.r}</Stand>
-      : kommt ? <Stand farbe="56 189 248">Next · {kommt.c.titel} · in {dauer(kommt.f.begin - jetzt)}</Stand> : null,
-    community: <Stand farbe="45 212 191">Treasure Hunters · Chapter 7</Stand>,
-    streamer: liveZahl ? <Stand farbe="248 113 113" puls>{liveZahl} live now · {zuschauer.toLocaleString('en')} watching</Stand> : <Stand farbe="167 139 250">Free tools · VIP extras</Stand>,
+      ? <Stand farbe="248 113 113" puls rest={live.c.titel}>Live now · {live.r}</Stand>
+      : kommt ? <Stand farbe="56 189 248" rest={kommt.c.titel}>Next in {dauer(kommt.f.begin - jetzt)}</Stand> : null,
+    community: <Stand farbe="45 212 191" rest="Chapter 7">Treasure Hunters</Stand>,
+    streamer: liveZahl ? <Stand farbe="248 113 113" puls rest={`${zuschauer.toLocaleString('en')} watching`}>{liveZahl} live now</Stand> : <Stand farbe="167 139 250" rest="VIP extras">Free tools</Stand>,
   };
   // Im gewaehlten Feld: der Blick hinein
   const innen: Record<Feld['id'], ReactNode> = {
@@ -184,7 +189,7 @@ export default function Start() {
           const an = aktiv === i; const weg = ziel !== null && ziel !== i; const voll = ziel === i;
           const gerade = breit ? { transform: `skewX(${NEIGUNG}deg)` } : undefined;
           return (
-            <motion.button key={f.id} type="button" onMouseEnter={() => ziel === null && setAktiv(i)} onFocus={() => ziel === null && setAktiv(i)} onClick={() => los(i)}
+            <motion.button key={f.id} type="button" data-an={an ? 1 : 0} onMouseEnter={() => ziel === null && setAktiv(i)} onFocus={() => ziel === null && setAktiv(i)} onClick={() => los(i)}
               initial={{ opacity: 0, y: 60 }} animate={{ opacity: weg ? 0 : 1, y: 0, flexGrow: voll ? 60 : weg ? 0.0001 : an ? 2.1 : 1 }}
               transition={{ flexGrow: { type: 'spring', stiffness: 170, damping: 26 }, opacity: { duration: 0.4, delay: ziel === null ? 0.1 + i * 0.1 : 0 }, y: { duration: 0.7, delay: 0.1 + i * 0.1, ease: [0.22, 1, 0.36, 1] } }}
               style={{ flexBasis: 0 }}
