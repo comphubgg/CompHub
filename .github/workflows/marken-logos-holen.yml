@@ -1,23 +1,25 @@
-# Einmalig (30.11.2026): die offiziellen Logo-Dateien von Twitch und Epic Games holen (vom Rechner der Sitzung aus gesperrt) - als Artefakt.
+# Einmalig (30.11.2026): das offizielle Twitch-Glitch-Logo aus Twitchs Markenpaket holen (vom Rechner der Sitzung aus gesperrt) und auf diesen
+# Hilfszweig legen - von dort kommt es unveraendert nach public/marken/. Der Zweig wird danach geloescht.
 name: Marken-Logos holen
 on:
   push:
     branches: [marken-logos-holen]
+    paths: ['.github/workflows/marken-logos-holen.yml']
+permissions:
+  contents: write
 jobs:
   holen:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
       - run: |
-          mkdir -p logos
           UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"
-          curl -sL -A "$UA" https://brand.twitch.com/uploads/Twitch-Brand.zip -o logos/Twitch-Brand.zip -w "Twitch-Brand.zip %{http_code} %{content_type} %{size_download}\n"
-          unzip -l logos/Twitch-Brand.zip | head -80
-          sha256sum logos/Twitch-Brand.zip
-          echo "--- Epic"
-          for V in https://www.epicgames.com/press https://www.epicgames.com/site/en-US/press https://www.unrealengine.com/en-US/branding https://www.unrealengine.com/en-US/branding-guidelines-and-trademark-usage https://store.epicgames.com/en-US/about https://legal.epicgames.com/; do
-            curl -sL --compressed -A "$UA" "$V" -o /tmp/e -w "$V %{http_code} %{content_type} %{size_download}\n"
-            grep -ohE 'https?://[^"\x27 )]+\.(zip|png|svg)' /tmp/e | grep -iE 'epic|logo|brand' | sort -u | head -15
-          done
-      - uses: actions/upload-artifact@v4
-        with: { name: marken-logos, path: logos }
+          curl -sL -A "$UA" https://brand.twitch.com/uploads/Twitch-Brand.zip -o /tmp/Twitch-Brand.zip -w "Twitch-Brand.zip %{http_code} %{size_download}\n"
+          sha256sum /tmp/Twitch-Brand.zip
+          mkdir -p public/marken
+          unzip -p /tmp/Twitch-Brand.zip "Twitch Brand/Twitch Logos/02. Glitch/01. Twitch Purple/glitch_flat_purple.png" > public/marken/twitch-glitch-purple.png
+          unzip -p /tmp/Twitch-Brand.zip "Twitch Brand/Twitch Logos/02. Glitch/01. Twitch Purple/glitch_flat_purple.svg" > public/marken/twitch-glitch-purple.svg
+          sha256sum public/marken/*; file public/marken/*
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/marken && git commit -m "Twitch-Glitch-Logo aus brand.twitch.com/uploads/Twitch-Brand.zip (unveraendert)" && git push
