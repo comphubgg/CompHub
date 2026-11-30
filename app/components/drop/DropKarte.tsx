@@ -22,6 +22,7 @@ import Zeichenflaeche, { type ZForm, type ZModus } from '@/app/admin/alte-maps/b
 import KartenWasserzeichen from '@/app/components/KartenWasserzeichen';
 import { kartenQuelle } from '@/app/globals-solos/Bausteine';
 import { kartenSchrift, kartenName } from '@/app/lib/kartenStil';
+import { rahmen as formRahmen, anker, einheitsGroesse, verteilteBeschriftungen, versatzBei, zeilenMitten, type Beschriftung } from '@/lib/prognoseKarte';
 import { imPolygon, neueFlaechenId, rechteckEcken, type DropFlaeche, type DP, type DropKartenTeam, type DropKartenDaten } from '@/lib/dropFlaechen';
 
 export type { DropKartenTeam, DropKartenDaten };
@@ -61,11 +62,6 @@ function belegung(teams: DropKartenTeam[]) {
   for (const t of teams) if (t.form) (je.get(t.form) ?? je.set(t.form, []).get(t.form)!).push(t);
   return je;
 }
-
-const kasten = (f: DropFlaeche) => {
-  const xs = f.punkte.map((q) => q.x), ys = f.punkte.map((q) => q.y);
-  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-};
 
 /** Der Hinweis ueber der Karte - so sieht ihn jeder Spieler. */
 export function SperrHinweis({ gesperrt, solo }: { gesperrt: boolean; solo: boolean }) {
@@ -129,6 +125,44 @@ function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, be
     return { s, x: Math.min(Math.max(0, mx - s / 2), 100 - s), y: Math.min(Math.max(0, my - s / 2), 100 - s) };
   });
   const bild = (x: number) => `${((x - v.x) / v.s) * 100}%`;
+
+  // Breite der Flaeche in Pixeln - fuer die kleinste lesbare Schrift auf dem Handy.
+  const [breitePx, setBreitePx] = useState(800);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([e]) => setBreitePx(e.contentRect.width || 800));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const z = 100 / v.s;
+  // Die Zeilen je Form: ein Team allein - jeder Spieler eine Zeile; mehrere Teams - je Team eine Zeile (die Spieler nebeneinander), wie jede Karte.
+  const zeilenJe = useMemo(() => Object.fromEntries(daten.formen.map((f) => {
+    const auf = je.get(f.id) ?? [];
+    const zeilen = auf.length === 1
+      ? auf[0].spieler.map((n) => ({ team: auf[0].schluessel, text: kartenName(n) }))
+      : auf.map((t) => ({ team: t.schluessel, text: t.spieler.map((n) => kartenName(n)).join(' ') }));
+    return [f.id, zeilen];
+  })) as Record<string, Array<{ team: string; text: string }>>, [daten.formen, je]);
+  const groesse = useMemo(() => einheitsGroesse(daten.formen.map((f) => ({ id: f.id, form: 'rechteck', punkte: f.punkte })),
+    Object.fromEntries(Object.entries(zeilenJe).map(([id, zs]) => [id, zs.map((x) => x.text)])), (k) => [k]), [daten.formen, zeilenJe]);
+  // Auf dem Handy nie kleiner als 8 px - die Rechnung laeuft mit derselben Groesse wie die Schrift.
+  const schrift = Math.max(groesse, (8 / Math.max(breitePx, 1)) * 100);
+  const zeilenLage = useMemo(() => {
+    const beschriftungen: Beschriftung[] = daten.formen.filter((f) => zeilenJe[f.id]?.length).map((f) => {
+      const r = formRahmen(f.punkte);
+      const a = anker(f.punkte);
+      return { id: f.id, oben: r.oben, hoehe: r.hoehe, breite: r.breite, ax: a.x, ay: a.y, verteilt: false, punkte: f.punkte,
+        zeilen: zeilenJe[f.id].map((x) => ({ x: a.x, breite: x.text.length * 0.68 * schrift })) };
+    });
+    const verteilt = verteilteBeschriftungen(beschriftungen, schrift, 1.45, (b) => (je.get(b.id)?.length ?? 0) > 1);
+    const fertig = beschriftungen.map((b) => ({ ...b, verteilt: verteilt.has(b.id) }));
+    const vers = versatzBei(fertig, schrift, 1.45, z);
+    return fertig.flatMap((b) => zeilenMitten(b, schrift, z).map((m, i) => ({
+      form: b.id, i, team: zeilenJe[b.id][i].team, text: zeilenJe[b.id][i].text,
+      x: m.x - z * v.x + (vers[b.id]?.x ?? 0), y: m.y - z * v.y + (vers[b.id]?.y ?? 0),
+    })));
+  }, [daten.formen, zeilenJe, je, schrift, z, v.x, v.y]);
   const masz = (l: number) => `${(l / v.s) * 100}%`;
 
   return (
@@ -173,26 +207,21 @@ function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, be
             );
           })}
         </svg>
-        {/* Die Namen in den Formen - eine Zeile je Team, Alata mit schwarzer Kontur wie auf jeder Karte. */}
-        {daten.formen.map((f) => {
-          const auf = je.get(f.id) ?? [];
-          if (!auf.length) return null;
-          const k = kasten(f);
+        {/*
+          * Die Namen in den Formen nach den Regeln unserer Trios-Drop-Maps (dieselbe Rechnung wie app/globals-solos/Bausteine Karte, lib/prognoseKarte):
+          * ein Team allein - seine Spieler untereinander mittig in der Form; mehrere Teams (rot) - je Team eine Zeile, ueber die Hoehe verteilt (oben,
+          * Mitte, unten - verteilteBeschriftungen), ausser die verteilten Namen kaemen den Namen einer Nachbarstelle zu nah: dann mittig. Was sich dann
+          * noch ueberdeckt, schiebt versatzBei als Ganzes auseinander.
+          */}
+        {zeilenLage.map((zl) => {
+          const darf = ziehbar(zl.team);
           return (
-            <div key={f.id} className="pointer-events-none absolute z-10 flex flex-col items-center justify-center gap-px overflow-visible text-center"
-              style={{ left: bild(k.x0), top: bild(k.y0), width: masz(k.x1 - k.x0), height: masz(k.y1 - k.y0) }}>
-              {auf.map((t) => {
-                const darf = ziehbar(t.schluessel);
-                return (
-                  <span key={t.schluessel} data-name={t.schluessel}
-                    onPointerDown={darf ? (e) => beimGreifen(t.schluessel, e) : undefined}
-                    className={`karten-name pointer-events-auto rounded px-0.5 ${darf ? 'cursor-grab touch-none hover:bg-white/15' : ''} ${t.schluessel === eigenes ? 'text-sky-300' : ''}`}
-                    style={{ fontSize: 'clamp(8px, 1.35cqw, 15px)' }}>
-                    {t.spieler.map((n) => kartenName(n)).join(' ')}
-                  </span>
-                );
-              })}
-            </div>
+            <span key={`${zl.form}-${zl.team}-${zl.i}`} data-name={zl.team}
+              onPointerDown={darf ? (e) => beimGreifen(zl.team, e) : undefined}
+              className={`karten-name pointer-events-auto absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded px-0.5 ${darf ? 'cursor-grab touch-none hover:bg-white/15' : ''} ${zl.team === eigenes ? 'text-sky-300' : ''}`}
+              style={{ left: `${zl.x}%`, top: `${zl.y}%`, fontSize: `${schrift}cqw` }}>
+              {zl.text}
+            </span>
           );
         })}
         <div className="absolute bottom-2 right-2 z-20 flex flex-col gap-1">
@@ -368,11 +397,14 @@ export default function DropKarte({ daten, solo, ansicht, eigenes = null, beansp
   const istHost = ansicht === 'host' && Boolean(host);
   const darfSelbst = ansicht === 'spieler' && Boolean(eigenes && beanspruchen) && !daten.gesperrt;
   // Gesetzt, aber vom Server noch nicht bestaetigt - so springt nach dem Loslassen nichts zurueck.
-  const [lokal, setLokal] = useState<{ basis: DropKartenTeam[]; werte: Record<string, string | null> }>({ basis: daten.teams, werte: {} });
-  const teams = useMemo(() => {
-    const w = lokal.basis === daten.teams ? lokal.werte : {};
-    return daten.teams.map((t) => (t.schluessel in w ? { ...t, form: w[t.schluessel] } : t));
-  }, [daten.teams, lokal]);
+  /*
+   * Optimistisch (Betreiber, 30.11.2026: "nach dem ersten Namen blockiert es"): ein gesetzter Name steht sofort da, gespeichert wird im Hintergrund
+   * der Reihe nach (eine Warteschlange - nie zwei Saves zugleich, nie ein Ziehen blockiert). Der lokale Wert gilt, bis sein Save fertig ist (dann
+   * hat der Aufrufer die frischen Daten schon geholt); ein fehlgeschlagener Save zeigt "Not saved - Retry" statt die Karte anzuhalten.
+   */
+  const [lokal, setLokal] = useState<Record<string, { form: string | null; nr: number }>>({});
+  const [offen, setOffen] = useState<Record<string, string | null>>({});
+  const teams = useMemo(() => daten.teams.map((t) => (t.schluessel in lokal ? { ...t, form: lokal[t.schluessel].form } : t)), [daten.teams, lokal]);
   const [bearbeiten, setBearbeiten] = useState(false);
   const [gewaehlt, setGewaehlt] = useState<string | null>(null);
   const [landen, setLanden] = useState<string | null>(null);
@@ -382,14 +414,28 @@ export default function DropKarte({ daten, solo, ansicht, eigenes = null, beansp
   const listeRef = useRef<HTMLDivElement | null>(null);
   const wegRef = useRef<HTMLDivElement | null>(null);
 
-  const ziehbar = useCallback((k: string) => (istHost ? !laeuft : darfSelbst && k === eigenes && !laeuft), [istHost, darfSelbst, eigenes, laeuft]);
+  // Nie vom Speichern abhaengig: waehrend ein Save laeuft, darf weiter gezogen werden.
+  const ziehbar = useCallback((k: string) => (istHost ? true : darfSelbst && k === eigenes), [istHost, darfSelbst, eigenes]);
 
-  const setzen = useCallback(async (team: string, form: string | null) => {
+  const schlange = useRef<Promise<void>>(Promise.resolve());
+  const zaehler = useRef(0);
+  const speichernRef = useRef({ istHost, host, beanspruchen });
+  useEffect(() => { speichernRef.current = { istHost, host, beanspruchen }; }, [istHost, host, beanspruchen]);
+  const setzen = useCallback((team: string, form: string | null) => {
+    const nr = ++zaehler.current;
     setFehler('');
-    setLokal((l) => ({ basis: daten.teams, werte: { ...(l.basis === daten.teams ? l.werte : {}), [team]: form } }));
-    const ok = istHost ? await host!.teamSetzen(team, form) : await beanspruchen!(form);
-    if (!ok) { setFehler('That did not work - try again.'); setLokal({ basis: daten.teams, werte: {} }); }
-  }, [istHost, host, beanspruchen, daten.teams]);
+    setLokal((l) => ({ ...l, [team]: { form, nr } }));
+    setOffen((o) => { const n = { ...o }; delete n[team]; return n; });
+    schlange.current = schlange.current.then(async () => {
+      const sp = speichernRef.current;
+      let ok = false;
+      try { ok = sp.istHost ? await sp.host!.teamSetzen(team, form) : await sp.beanspruchen!(form); } catch { ok = false; }
+      // Nur loesen, wenn seither kein neuerer Wert fuer dieses Team gesetzt wurde.
+      setLokal((l) => { if (l[team]?.nr !== nr) return l; const n = { ...l }; delete n[team]; return n; });
+      if (!ok) setOffen((o) => ({ ...o, [team]: form }));
+    });
+    return schlange.current;
+  }, []);
 
   // Ziehen ueber das ganze Fenster (Maus und Touch): Ziel unter dem Zeiger, beim Loslassen setzen, verschieben oder herunternehmen.
   // Die Handler kommen sofort beim Greifen ans Fenster (nicht erst nach dem naechsten Zeichnen) - sonst ginge ein schneller Klick verloren.
@@ -490,6 +536,12 @@ export default function DropKarte({ daten, solo, ansicht, eigenes = null, beansp
         </p>
       )}
       {fehler && <p className="text-sm text-rose-300">{fehler}</p>}
+      {Object.keys(offen).length > 0 && (
+        <p className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-100">
+          ⚠ {Object.keys(offen).length} change{Object.keys(offen).length === 1 ? '' : 's'} not saved.
+          <button type="button" className="ml-2 font-bold underline" onClick={() => { for (const [t, f] of Object.entries(offen)) void setzen(t, f); }}>Retry</button>
+        </p>
+      )}
       {gewaehlt && istHost && (
         <p className="rounded-lg border border-amber-400/50 bg-amber-400/10 px-3 py-1.5 text-xs text-amber-100">
           Tap a spot for <b>{teamText(teams.find((t) => t.schluessel === gewaehlt) ?? { spieler: [] })}</b>.
