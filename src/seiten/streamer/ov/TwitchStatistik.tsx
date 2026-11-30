@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion';
 import { Laedt, Leer, Marke, Segment } from '../../../ds/Bausteine';
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import T from './T';
 import LadeSchirm from './LadeSchirm';
 import NurVip from './NurVip';
@@ -132,7 +133,7 @@ export default function TwitchStatistik() {
           <p className="ueber">Twitch · Statistics</p>
           <h1 className="titel mt-1 truncate text-6xl lg:text-7xl">{a?.name ?? <T>Twitch-Statistik</T>}</h1>
           {a && <p className="mt-2 text-[15px] text-white/55"><span className="zahl font-semibold text-white">{zahl(a.follower)}</span> <T>Follower</T>{a.zaehltSeit ? <> · <T>gezählt seit</T> {new Date(a.zaehltSeit).toLocaleDateString(ort)}</> : null}
-            {' · '}<a href={`https://twitch.tv/${a.login}`} target="_blank" rel="noreferrer" className="text-akz hover:brightness-125">twitch.tv/{a.login}</a></p>}
+            {' · '}<Link to={`/streamer/page/${a.login}`} className="text-akz hover:brightness-125">Streamer page</Link></p>}
         </motion.div>
         <div className="flex flex-wrap items-center gap-2">
           {d && d.kanaele.length > 1 && (

@@ -105,6 +105,22 @@ export default function Home({ buehne }: { buehne?: MultiviewProps['buehne'] } =
   const [folders, setFolders] = useState<Folder[]>([]);
   const [activeFolderId, setActiveFolderId] = useState<string>('fortnite-eu');
   const [activeStreamerTwitch, setActiveStreamerTwitchRoh] = useState<string>('');
+  const searchParams = useSearchParams();
+  /*
+   * Ein Kanal aus der Adresse (?kanal=<login>).
+   *
+   * Von der Eventseite fuehrt jeder laufende Stream hierher - auf die eigene
+   * Streamerseite mit Chat und Ordnern, nicht nach Twitch hinaus. Der
+   * Betreiber: "Ich soll eigentlich auf meine Streamer-Seite gehen und den
+   * Streamer oeffnen, nicht auf Twitch direkt." (30.11.2026 fuer den Hub:
+   * "nur auf MEINER Seite bleiben") - jeder "Watch"-Knopf im Hub fuehrt hierher.
+   *
+   * Was in der Adresse steht, gilt vor dem zuletzt gemerkten Kanal und vor der
+   * gemerkten Ansicht: wie auf main oeffnet sich die Einzelansicht mit Chat.
+   */
+  const kanalAusUrl = (searchParams.get('kanal') ?? '').trim().toLowerCase();
+  const kanalAusUrlRef = useRef(kanalAusUrl);
+  kanalAusUrlRef.current = kanalAusUrl;
   /**
    * Das Pro-POV, das gerade in der Einzelansicht laeuft (Kennung) - leer: ein Twitch-Stream.
    *
@@ -145,7 +161,8 @@ export default function Home({ buehne }: { buehne?: MultiviewProps['buehne'] } =
    * Mal oeffnet, will einen Stream sehen und nicht sechs gleichzeitig.
    */
   // Hub: Live Streams und Multiview sind eine Seite - ohne gespeicherte Wahl beginnt sie mit der Wand (Einzelansicht per Knopf in der Leiste)
-  const [mehrfach, setMehrfach] = useState<boolean>(true);
+  // Mit ?kanal= in der Adresse gleich die Einzelansicht - sonst baute sich erst die Wand auf.
+  const [mehrfach, setMehrfach] = useState<boolean>(() => !kanalAusUrl);
   /**
    * Von Hand fuer die Kachelansicht gewaehlte Streamer.
    *
@@ -330,23 +347,12 @@ export default function Home({ buehne }: { buehne?: MultiviewProps['buehne'] } =
   const [autoSortByLive, setAutoSortByLive] = useState<boolean>(true);
   const [playerTwitterMap, setPlayerTwitterMap] = useState<{ [key: string]: string }>({});
   const [windowSize, setWindowSize] = useState({ width: 0, height: 0 });
-  const searchParams = useSearchParams();
   const previewMode = searchParams.get('preview') === '1';
-  /*
-   * Ein Kanal aus der Adresse.
-   *
-   * Von der Eventseite fuehrt jeder laufende Stream hierher - auf die eigene
-   * Streamerseite mit Chat und Ordnern, nicht nach Twitch hinaus. Der
-   * Betreiber: "Ich soll eigentlich auf meine Streamer-Seite gehen und den
-   * Streamer oeffnen, nicht auf Twitch direkt."
-   *
-   * Was in der Adresse steht, gilt vor dem zuletzt gemerkten Kanal.
-   */
-  const kanalAusUrl = (searchParams.get('kanal') ?? '').trim().toLowerCase();
 
   useEffect(() => {
-    if (kanalAusUrl) setActiveStreamerTwitch(kanalAusUrl);
-  }, [kanalAusUrl]);
+    // Nicht gespeichert: die gemerkte Ansicht (Wand oder Einzelansicht) bleibt fuer den naechsten Besuch ohne Kanal.
+    if (kanalAusUrl) { setActiveStreamerTwitch(kanalAusUrl); setMehrfach(false); }
+  }, [kanalAusUrl, setActiveStreamerTwitch]);
   const tourMode = searchParams.get('tour') === '1';
   const [tourOpen, setTourOpen] = useState<boolean>(tourMode);
   const [tourStep, setTourStep] = useState<number>(0);
@@ -896,12 +902,13 @@ const response = await fetch(getApiUrl(`/api/search?q=${encodeURIComponent(twitc
         }
       }
 
-      if (savedActiveStreamer && !removedStreamers.has(savedActiveStreamer) && initialFolders.flatMap(f => f.streamers).some(s => s.twitch === savedActiveStreamer)) {
+      if (!kanalAusUrlRef.current && savedActiveStreamer && !removedStreamers.has(savedActiveStreamer) && initialFolders.flatMap(f => f.streamers).some(s => s.twitch === savedActiveStreamer)) {
         setActiveStreamerTwitch(savedActiveStreamer);
       }
 
       // Wenn ein Stream live ist, wähle automatisch dessen Ordner/Stream
-      void selectFirstLiveStreamerIfAny(loadedFolders);
+      // Ein Kanal aus der Adresse bleibt - kein anderer Live-Stream drueber.
+      if (!kanalAusUrlRef.current) void selectFirstLiveStreamerIfAny(loadedFolders);
 
       if (savedHidden) {
         setHiddenStreamers(JSON.parse(savedHidden));
@@ -912,7 +919,7 @@ const response = await fetch(getApiUrl(`/api/search?q=${encodeURIComponent(twitc
         setHiddenStats(JSON.parse(savedHiddenStats));
       }
 
-        if (savedMehrfach !== null) setMehrfach(savedMehrfach === 'true');
+        if (savedMehrfach !== null && !kanalAusUrlRef.current) setMehrfach(savedMehrfach === 'true');
         if (savedKachelWahl) {
           try {
             const liste = JSON.parse(savedKachelWahl);

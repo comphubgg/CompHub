@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Flaeche, Marke, Zaehler } from '../../ds/Bausteine';
 import { SEITE, flagge } from '../../teile/Glas';
+import { StreamFenster, einbettung, type FensterZiel } from '../../teile/StreamFenster';
 import { zahl } from './events/gemeinsam';
 
 /*
@@ -113,7 +114,8 @@ async function holen<T>(url: string, versuche = 3): Promise<T> {
 
 const SOZIAL: Array<{ feld: 'x' | 'twitch' | 'youtube' | 'tiktok' | 'liquipedia'; name: string; url: (h: string) => string }> = [
   { feld: 'x', name: 'X', url: (h) => `https://x.com/${h}` },
-  { feld: 'twitch', name: 'Twitch', url: (h) => `https://twitch.tv/${h}` },
+  // Twitch fuehrt nicht hinaus: der Chip oeffnet den Kanal im Fenster (StreamFenster)
+  { feld: 'twitch', name: 'Twitch', url: () => '' },
   { feld: 'youtube', name: 'YouTube', url: (h) => (h.startsWith('http') ? h : `https://youtube.com/@${h.replace(/^@/, '')}`) },
   { feld: 'tiktok', name: 'TikTok', url: (h) => `https://tiktok.com/@${h.replace(/^@/, '')}` },
   { feld: 'liquipedia', name: 'Liquipedia', url: (h) => `https://liquipedia.net/fortnite/${h}` },
@@ -164,6 +166,8 @@ export default function Spieler() {
   const [ranked, setRanked] = useState<Rang[]>([]);
   const [galerie, setGalerie] = useState<Galerie | null>(null);
   const [bildKaputt, setBildKaputt] = useState(false);
+  // Twitch-Kanal und Clips laufen im Fenster auf CompHub, nicht auf Twitch/YouTube (Betreiber, 30.11.2026)
+  const [fenster, setFenster] = useState<FensterZiel | null>(null);
   const [filter, setFilter] = useState<Filter>('alle');
   const [zeige, setZeige] = useState(25);
   const [nochmal, setNochmal] = useState(0);
@@ -375,7 +379,9 @@ export default function Spieler() {
                   {org.name}{orgSp?.seit && <span className="text-xs font-normal text-white/45">since {new Date(orgSp.seit).getFullYear()}</span>}
                 </span>
               )}
-              {sozial.map((s) => <a key={s.feld} href={s.url(s.h as string)} target="_blank" rel="noreferrer" className="chip">{s.name}{s.feld === 'x' ? ` @${s.h}` : ''} ↗</a>)}
+              {sozial.map((s) => (s.feld === 'twitch'
+                ? <button key={s.feld} type="button" onClick={() => setFenster({ kanal: String(s.h).replace(/^.*twitch\.tv\//i, '').replace(/[/?#].*$/, ''), titel: String(s.h) })} className="chip">▶ {s.name}</button>
+                : <a key={s.feld} href={s.url(s.h as string)} target="_blank" rel="noreferrer" className="chip">{s.name}{s.feld === 'x' ? ` @${s.h}` : ''} ↗</a>))}
             </div>
             </div>
             <div className={`mt-5 flex flex-wrap gap-x-7 gap-y-4 ${mitFoto ? '' : 'lg:shrink-0 lg:justify-end'}`}>
@@ -679,7 +685,13 @@ export default function Spieler() {
                 </div>
                 {videos.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 border-t border-white/[0.06] px-4 py-3">
-                    {videos.slice(0, 8).map((v) => <a key={v.id} href={v.url} target="_blank" rel="noreferrer" className="chip !py-1 !text-xs">▶ {v.titel || 'Clip'}{galEvent(v) ? ` · ${galEvent(v)!.name}` : ''}</a>)}
+                    {videos.slice(0, 8).map((v) => {
+                      const text = <>▶ {v.titel || 'Clip'}{galEvent(v) ? ` · ${galEvent(v)!.name}` : ''}</>;
+                      // Twitch-/YouTube-/Kick-Clips spielen hier; nur was sich nicht einbetten laesst (z. B. TikTok, X), oeffnet die Quelle
+                      return einbettung(v.url!)
+                        ? <button key={v.id} type="button" onClick={() => setFenster({ url: v.url!, titel: v.titel || 'Clip' })} className="chip !py-1 !text-xs">{text}</button>
+                        : <a key={v.id} href={v.url} target="_blank" rel="noreferrer" className="chip !py-1 !text-xs">{text} ↗</a>;
+                    })}
                   </div>
                 )}
               </Karte>
@@ -695,6 +707,7 @@ export default function Spieler() {
         <AnimatePresence>{laedtZeit && <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="text-xs text-white/45">Loading {zeitName} …</motion.span>}</AnimatePresence>
         <span className="ml-auto font-mono text-[11px] text-white/30">{id}</span>
       </Flaeche>
+      <StreamFenster ziel={fenster} zu={() => setFenster(null)} />
     </div>
   );
 }

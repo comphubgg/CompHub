@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { useWer } from '../../teile/Anmeldung';
+import { schauenPfad } from '../../teile/StreamFenster';
 import { vorOrt } from './ov/ort';
 import type { OverlayEintrag } from './ov/OverlayGeruest';
 import type { Probe } from './ov/proben';
@@ -65,7 +67,7 @@ export function StreamBild({ k, takt, gross = false, className = '', children }:
 }
 
 /** Karte eines laufenden Streams (Bild oben 16:9, fester dunkler Teil unten). `unten` sind die Knoepfe der Seite, `aufBild` liegt auf dem Bild. */
-export function StreamKarte({ k, takt, an = false, onBild, aufBild, unten, titelBild = 'Open on Twitch' }: {
+export function StreamKarte({ k, takt, an = false, onBild, aufBild, unten, titelBild = 'Watch on CompHub' }: {
   k: Kanal; takt: number; an?: boolean; onBild?: () => void; aufBild?: ReactNode; unten?: ReactNode; titelBild?: string;
 }) {
   const bild = <StreamBild k={k} takt={takt}>{aufBild}</StreamBild>;
@@ -73,12 +75,12 @@ export function StreamKarte({ k, takt, an = false, onBild, aufBild, unten, titel
     <article className={`fl-fest fl-klick group flex h-full flex-col overflow-hidden ${an ? '!border-akz/60 shadow-[0_0_34px_-12px_rgb(var(--akz)/0.9)]' : ''}`}>
       {onBild
         ? <button type="button" onClick={onBild} title={titelBild} className="block w-full text-left">{bild}</button>
-        : <a href={`https://twitch.tv/${k.login}`} target="_blank" rel="noreferrer" title={titelBild} className="block">{bild}</a>}
+        : <Link to={schauenPfad(k.login)} title={titelBild} className="block">{bild}</Link>}
       <div className="flex flex-1 items-start gap-3 px-4 pb-4 pt-3">
         <Kanalbild src={k.bild} className="h-10 w-10 rounded-xl ring-1 ring-white/10" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <a href={`https://twitch.tv/${k.login}`} target="_blank" rel="noreferrer" className="truncate text-[15px] font-bold text-white transition hover:text-akz">{k.anzeige || k.login}</a>
+            <Link to={schauenPfad(k.login)} className="truncate text-[15px] font-bold text-white transition hover:text-akz">{k.anzeige || k.login}</Link>
             <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/35">{GRUPPEN[k.gruppe] ?? k.gruppe}</span>
           </div>
           <p className="mt-0.5 line-clamp-1 text-xs text-white/50" title={k.title}>{k.title || 'Live on Twitch'}</p>
@@ -198,7 +200,6 @@ const PFADE: Record<string, string> = {
   plus: 'M12 5v14M5 12h14',
   auge: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   kopie: 'M9 9h11v11H9zM5 15H4V4h11v1',
-  aussen: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
 };
 /** Linien-Symbol eines Werkzeugs. */
 export function Zeichen({ name, className = 'h-5 w-5' }: { name: keyof typeof PFADE | string; className?: string }) {

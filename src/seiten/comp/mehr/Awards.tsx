@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Flaeche, Marke } from '../../../ds/Bausteine';
 import { AnmeldeKarte } from '../tools/Gemeinsam';
+import { StreamFenster, einbettung, type FensterZiel } from '../../../teile/StreamFenster';
 import { FehlerZeile, Laedt, SEITE, flaggenPfad, useDaten, useJetzt } from './teile';
 
 /*
@@ -152,6 +153,8 @@ export function AwardsKategorie() {
   const [wahl, setWahl] = useState<string | null>(null);
   const [sendet, setSendet] = useState(false);
   const [meldung, setMeldung] = useState('');
+  // Ein Clip (Twitch/YouTube/Kick) laeuft im Fenster auf CompHub (Betreiber, 30.11.2026)
+  const [fenster, setFenster] = useState<FensterZiel | null>(null);
   const k = s.art === 'ok' && s.d.ok ? s.d.awards.kategorien.find((x) => x.id === kategorie) : undefined;
   const abstimmbar = !!k && stimmtAb(k);
   useEffect(() => {
@@ -190,7 +193,9 @@ export function AwardsKategorie() {
   const verweise = (x: Nominierter) => (
     <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold">
       {x.x && <a href={`https://x.com/${x.x}`} target="_blank" rel="noreferrer" className="text-white/45 hover:text-amber-200">@{x.x}</a>}
-      {x.link && <a href={x.link} target="_blank" rel="noreferrer" className="text-amber-300 hover:text-amber-200">{x.art === 'clip' ? '▶ Watch the play' : 'Link'}</a>}
+      {x.link && (einbettung(x.link)
+        ? <button type="button" onClick={() => setFenster({ url: x.link!, titel: x.name })} className="text-amber-300 hover:text-amber-200">{x.art === 'clip' ? '▶ Watch the play' : '▶ Watch'}</button>
+        : <a href={x.link} target="_blank" rel="noreferrer" className="text-amber-300 hover:text-amber-200">{x.art === 'clip' ? '▶ Watch the play' : 'Link'}</a>)}
       {x.epicId && <Link to={`/competitive/player/${x.epicId}`} className="text-white/45 hover:text-amber-200">Profile</Link>}
     </div>
   );
@@ -296,6 +301,7 @@ export function AwardsKategorie() {
         {vor ? <Link to={`/competitive/awards/${vor.id}`} className="knopf">← {vor.name}</Link> : <span />}
         {nach ? <Link to={`/competitive/awards/${nach.id}`} className="knopf">{nach.name} →</Link> : <span />}
       </nav>
+      <StreamFenster ziel={fenster} zu={() => setFenster(null)} />
     </div>
   );
 }

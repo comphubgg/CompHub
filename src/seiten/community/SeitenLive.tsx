@@ -5,6 +5,7 @@ import { Abschnitt, Bild, dauer, Flaeche, Kennzahl, Laedt, Leer, Marke, Segment,
 import { cupLink, datum, lageVon, MODUS_NAME, modiVon, REGIONEN, REGION_NAME, stufeName, istRanked, ART_NAME, type Cup, type Fenster, type Modus } from '../comp/events/gemeinsam';
 import { CupBild, LiveMarke, RegionMarke, Uhrwerk } from '../comp/events/teile';
 import { KalenderKnopf } from './Bausteine';
+import { einbettung } from '../../teile/StreamFenster';
 
 /*
  * Live-Seiten ohne Inseln (Design-System 3.0, neu komponiert 28.11.2026):
@@ -37,6 +38,7 @@ export function News() {
   const [archiv, setArchiv] = useState<Meldung[] | null>(null);
   const [fehler, setFehler] = useState(false);
   const [offen, setOffen] = useState<Meldung | null>(null);
+  const video = offen?.quelle === 'video' && offen.link ? einbettung(offen.link) : null;
   const [quelle, setQuelle] = useState<'alle' | Meldung['quelle']>('alle');
   const [q, setQ] = useState(''); const [n, setN] = useState(24);
   const [meine, setMeine] = useState<Record<string, string>>(() => { try { return JSON.parse(localStorage.getItem('hub-news-reaktion') ?? '{}'); } catch { return {}; } });
@@ -110,14 +112,17 @@ export function News() {
         {offen && (
           <motion.div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setOffen(null)}>
             <motion.div onClick={(e) => e.stopPropagation()} initial={{ y: 24, scale: 0.97 }} animate={{ y: 0, scale: 1 }} exit={{ y: 12, opacity: 0 }} className="fl-fest max-h-[90vh] w-full max-w-3xl overflow-y-auto">
-              <div className="relative aspect-video overflow-hidden rounded-t-3xl"><Bild src={offen.bild} className="absolute inset-0 h-full w-full" /><button type="button" onClick={() => setOffen(null)} aria-label="Close" className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-xl bg-black/70 text-white/80 backdrop-blur hover:text-white">✕</button></div>
+              <div className="relative aspect-video overflow-hidden rounded-t-3xl">{video
+                ? <iframe title={offen.titel} src={video.src} allowFullScreen allow="autoplay; fullscreen; encrypted-media; picture-in-picture" className="absolute inset-0 h-full w-full bg-black" />
+                : <Bild src={offen.bild} className="absolute inset-0 h-full w-full" />}<button type="button" onClick={() => setOffen(null)} aria-label="Close" className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-xl bg-black/70 text-white/80 backdrop-blur hover:text-white">✕</button></div>
               <div className="p-6">
                 <p className="ueber">{QUELLE_NAME[offen.quelle]}{offen.zeit ? ` · ${tagText(offen.zeit)}` : ''}</p>
                 <h2 className="titel mt-1 text-4xl">{offen.titel}</h2>
                 {offen.text && <p className="mt-3 whitespace-pre-line text-[15px] leading-relaxed text-white/65">{offen.text}</p>}
                 <div className="mt-5 flex flex-wrap items-center gap-3">
                   <Reaktionsleiste id={offen.id} meine={meine} reagieren={reagieren} />
-                  {offen.link && <a href={offen.link} target="_blank" rel="noreferrer" className="knopf-prim">{offen.quelle === 'video' ? 'Watch on YouTube ↗' : 'Read on fortnite.com ↗'}</a>}
+                  {/* Ein Video laeuft oben im Fenster (Betreiber, 30.11.2026: auf CompHub bleiben) - nur der Artikel fuehrt zu fortnite.com */}
+                  {offen.link && !video && offen.quelle !== 'video' && <a href={offen.link} target="_blank" rel="noreferrer" className="knopf-prim">Read on fortnite.com ↗</a>}
                 </div>
               </div>
             </motion.div>

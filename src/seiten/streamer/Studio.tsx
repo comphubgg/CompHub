@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Flaeche, Leer } from '../../ds/Bausteine';
 import { useWer } from '../../teile/Anmeldung';
+import { schauenPfad } from '../../teile/StreamFenster';
 import { ARTEN, FREIE_ARTEN, darfArt, overlayAdresse } from './ov/OverlayGeruest';
 import { MARKE } from './ov/ort';
 import { REIHENFOLGE, probeVon, useProbeDaten } from './ov/proben';
@@ -170,7 +171,6 @@ export default function Studio() {
                     <div className="flex flex-wrap gap-2 md:pointer-events-auto">
                       <button type="button" onClick={() => schauen(programm.login)} className="knopf-prim"><Zeichen name="wand" className="h-4 w-4" />Watch in multiview</button>
                       <button type="button" onClick={() => aufWand(programm.login)} className={`knopf ${wand.includes(programm.login) ? '!border-akz/50 !text-akz' : ''}`}><Zeichen name={wand.includes(programm.login) ? 'haken' : 'plus'} className="h-4 w-4" />{wand.includes(programm.login) ? 'On your wall' : 'Add to wall'}</button>
-                      <a href={`https://twitch.tv/${programm.login}`} target="_blank" rel="noreferrer" className="knopf" title="Open on Twitch"><Zeichen name="aussen" className="h-4 w-4" /></a>
                     </div>
                   </div>
                 </div>
@@ -235,7 +235,8 @@ export default function Studio() {
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Link to="/streamer/my-page" className="knopf"><Zeichen name="seite" className="h-4 w-4" />My page</Link>
                   {z.vip && <Link to={`/streamer/page/${kanal}`} className="knopf">Streamer page</Link>}
-                  <a href={`https://twitch.tv/${kanal}`} target="_blank" rel="noreferrer" className="knopf" title="Open on Twitch"><Zeichen name="aussen" className="h-4 w-4" /></a>
+                  {/* Zuschauen bleibt auf CompHub (Betreiber, 30.11.2026) - kein "Open on Twitch" mehr */}
+                  {mein?.isLive && <Link to={schauenPfad(kanal)} className="knopf"><Zeichen name="auge" className="h-4 w-4" />Watch</Link>}
                 </div>
               </>
             ) : <p className="mt-3 text-sm text-white/55">Tell CompHub your Twitch channel on <Link to="/streamer/my-page" className="font-semibold text-akz">My page</Link> – it then shows up here with its live status.</p>}

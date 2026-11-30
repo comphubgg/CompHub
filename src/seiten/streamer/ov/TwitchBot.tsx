@@ -128,7 +128,7 @@ export default function TwitchBot() {
                     <select value={e.id} onChange={(ev) => setKanal(ev.target.value)} className="eingabe mt-1 w-full !py-1.5">
                       {d.kanaele.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
                     </select>
-                  ) : <a href={`https://twitch.tv/${e.login}`} target="_blank" rel="noreferrer" className="block truncate text-lg font-bold hover:text-akz">{e.login}</a>}
+                  ) : <Link href={`/streamer/page/${e.login}`} className="block truncate text-lg font-bold hover:text-akz">{e.login}</Link>}
                 </div>
               </div>
               <div className="space-y-3 p-5">

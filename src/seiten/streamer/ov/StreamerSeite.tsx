@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Bild, Laedt, Leer, Marke } from '../../../ds/Bausteine';
 import { Kanalbild, LiveMarke, Zeichen, Zuschauer } from '../Teile';
 import { vorschaubild } from '../live';
+import { StreamFenster, playerAdresse, schauenPfad, type FensterZiel } from '../../../teile/StreamFenster';
 
 /*
  * Streamer-Seite (main: app/streamer/[kanal], lib/streamerSeite, /api/streamer-seite) - im Hub unter /streamer/page/:kanal und als Herz von
@@ -35,6 +36,7 @@ function KanalBuehne({ login, name, bild, banner, text, live, unter, knoepfe, ta
   login: string; name: string; bild?: string | null; banner?: string | null; text?: ReactNode; unter?: ReactNode; knoepfe?: ReactNode;
   live: { titel: string; zuschauer: number; vorschau?: string } | null; takt?: number;
 }) {
+  const [schauen, setSchauen] = useState(false);
   return (
     <motion.header initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: SANFT }}
       className={`fl-fest relative isolate overflow-hidden ${live ? '!border-red-500/30' : ''}`}>
@@ -53,18 +55,29 @@ function KanalBuehne({ login, name, bild, banner, text, live, unter, knoepfe, ta
           </div>
           {text && <p className="mt-4 line-clamp-3 max-w-3xl text-[15px] leading-relaxed text-white/60">{text}</p>}
           <div className="mt-5 flex flex-wrap gap-2">
-            <a href={`https://twitch.tv/${login}`} target="_blank" rel="noreferrer" className="knopf-prim"><Zeichen name="aussen" className="h-4 w-4" />Open on Twitch</a>
+            {/* Zuschauen bleibt auf CompHub (Betreiber, 30.11.2026): kein "Open on Twitch" - Live Streams mit Player und Chat */}
+            {live && <Link to={schauenPfad(login)} className="knopf-prim"><Zeichen name="auge" className="h-4 w-4" />Watch with chat</Link>}
             {knoepfe}
           </div>
         </div>
         {live && (
-          <a href={`https://twitch.tv/${login}`} target="_blank" rel="noreferrer" className="group relative block aspect-video overflow-hidden rounded-2xl border border-white/10 bg-black">
-            <Bild src={live.vorschau || vorschaubild(login, takt, 1280, 720)} className="absolute inset-0 h-full w-full transition duration-700 group-hover:scale-[1.04]" />
-            <span className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-            <span className="absolute left-3 top-3"><LiveMarke /></span>
-            <span className="absolute right-3 top-3"><Zuschauer n={live.zuschauer} /></span>
-            <span className="absolute inset-x-4 bottom-3 line-clamp-2 text-sm font-semibold text-white">{live.titel}</span>
-          </a>
+          // Der laufende Stream gleich hier im eingebetteten Player (stumm, bis man ihn anmacht) - statt eines Bildes, das nach Twitch fuehrt
+          <div className="relative aspect-video overflow-hidden rounded-2xl border border-white/10 bg-black">
+            {schauen
+              ? <iframe title={`${name} – live`} src={playerAdresse(login, true)} allowFullScreen allow="autoplay; fullscreen" className="absolute inset-0 h-full w-full" />
+              : (
+                <button type="button" onClick={() => setSchauen(true)} title="Watch here" className="group absolute inset-0 block text-left">
+                  <Bild src={live.vorschau || vorschaubild(login, takt, 1280, 720)} className="absolute inset-0 h-full w-full transition duration-700 group-hover:scale-[1.04]" />
+                  <span className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+                  <span className="absolute left-3 top-3"><LiveMarke /></span>
+                  <span className="absolute right-3 top-3"><Zuschauer n={live.zuschauer} /></span>
+                  <span className="absolute left-1/2 top-1/2 grid h-16 w-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/55 text-white ring-1 ring-white/20 backdrop-blur transition group-hover:scale-105">
+                    <svg viewBox="0 0 24 24" className="h-7 w-7 translate-x-0.5" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+                  </span>
+                  <span className="absolute inset-x-4 bottom-3 line-clamp-2 text-sm font-semibold text-white">{live.titel}</span>
+                </button>
+              )}
+          </div>
         )}
       </div>
     </motion.header>
@@ -90,13 +103,15 @@ function NurVorschau({ kanal, grund, knoepfe }: { kanal: string; grund: string; 
   );
 }
 
-/** Die ganze Seite eines Kanals - fuer /streamer/page/:kanal und fuer "My page". `knoepfe` stehen neben "Open on Twitch". */
+/** Die ganze Seite eines Kanals - fuer /streamer/page/:kanal und fuer "My page". `knoepfe` stehen neben "Watch with chat". */
 export function KanalAnsicht({ kanal, knoepfe, grund = 'Schedule, top clips and posts are only visible to the admin for now.' }: { kanal: string; knoepfe?: ReactNode; grund?: string }) {
   const k = kanal.toLowerCase();
   const [d, setD] = useState<Daten | null>(null);
   const [fehler, setFehler] = useState<{ text: string; status: number } | null>(null);
   const [text, setText] = useState('');
   const [art, setArt] = useState<'post' | 'frage'>('post');
+  // Ein Clip laeuft im Fenster auf der Seite, nicht auf Twitch
+  const [clip, setClip] = useState<FensterZiel | null>(null);
 
   const laden = useCallback(() => {
     fetch(`/api/streamer-seite?kanal=${encodeURIComponent(k)}`, { cache: 'no-store' })
@@ -135,8 +150,8 @@ export function KanalAnsicht({ kanal, knoepfe, grund = 'Schedule, top clips and 
             {d.clips.length === 0 ? <Leer text="No clips in the last 30 days." /> : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-3">
                 {d.clips.map((c, i) => (
-                  <motion.a key={c.url} href={c.url} target="_blank" rel="noreferrer" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 8) * 0.04, duration: 0.4 }}
-                    className="fl-fest fl-klick group block overflow-hidden">
+                  <motion.button type="button" key={c.url} onClick={() => setClip({ url: c.url, titel: c.titel })} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 8) * 0.04, duration: 0.4 }}
+                    className="fl-fest fl-klick group block w-full overflow-hidden text-left">
                     <span className="relative block aspect-video overflow-hidden bg-black">
                       <Bild src={c.bild} className="absolute inset-0 h-full w-full transition duration-700 group-hover:scale-[1.05]" />
                       <span className="zahl absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 text-[11px] font-bold text-white">{Math.round(c.dauer)} s</span>
@@ -145,7 +160,7 @@ export function KanalAnsicht({ kanal, knoepfe, grund = 'Schedule, top clips and 
                       <span className="line-clamp-2 text-sm font-bold text-white">{c.titel}</span>
                       <span className="zahl mt-0.5 block text-xs text-white/45">{c.aufrufe.toLocaleString('en')} views · {new Date(c.datum).toLocaleDateString('en-GB')}</span>
                     </span>
-                  </motion.a>
+                  </motion.button>
                 ))}
               </div>
             )}
@@ -197,6 +212,7 @@ export function KanalAnsicht({ kanal, knoepfe, grund = 'Schedule, top clips and 
           )}
         </aside>
       </div>
+      <StreamFenster ziel={clip} zu={() => setClip(null)} />
     </div>
   );
 }

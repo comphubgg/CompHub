@@ -2,6 +2,7 @@ import { motion } from 'framer-motion';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Bild, Flaeche, Laedt, Leer, Marke, Segment } from '../../../ds/Bausteine';
+import { StreamFenster, einbettung, playerAdresse, type FensterZiel } from '../../../teile/StreamFenster';
 
 /*
  * Creator-Seiten auf V2 (Paritaet mit V1 /c/<slug>, Stand 30.11.2026 - app/c/[slug]/CreatorSeite.tsx auf main), gleiche Schnittstelle
@@ -51,6 +52,8 @@ export function CreatorSeite() {
   const { slug = '' } = useParams();
   const [d, setD] = useState<Antwort | null>(null);
   const [fehler, setFehler] = useState('');
+  // Twitch/YouTube/Kick aus den Links laufen im Fenster auf CompHub (Betreiber, 30.11.2026)
+  const [fenster, setFenster] = useState<FensterZiel | null>(null);
   const [suche, setSuche] = useSearchParams();
   const reiter = (['home', 'sessions', 'about'].includes(suche.get('tab') ?? '') ? suche.get('tab') : 'home') as ReiterId;
   const waehle = (r: ReiterId) => { const p = new URLSearchParams(suche); if (r === 'home') p.delete('tab'); else p.set('tab', r); setSuche(p, { replace: true }); };
@@ -110,7 +113,7 @@ export function CreatorSeite() {
 
       <div className="fl-fest flex flex-wrap items-center justify-between gap-3 p-2">
         <Segment id="creator-reiter" wert={reiter} onWahl={waehle} wahl={[{ k: 'home', titel: <>Home{(d.twitch?.live || live.length > 0) && <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-red-500 align-middle" />}</> }, { k: 'sessions', titel: `Sessions ${d.sessions.length || ''}` }, { k: 'about', titel: 'About' }]} />
-        {Object.keys(socials).length > 0 && <div className="flex flex-wrap gap-1.5 pr-1">{Object.entries(socials).map(([k, url]) => <a key={k} href={url} target="_blank" rel="noreferrer noopener" className="chip">{SOCIAL_NAMEN[k] ?? k}</a>)}</div>}
+        {Object.keys(socials).length > 0 && <div className="flex flex-wrap gap-1.5 pr-1">{Object.entries(socials).map(([k, url]) => einbettung(url) ? <button key={k} type="button" onClick={() => setFenster({ url, titel: d.creator.name })} className="chip">▶ {SOCIAL_NAMEN[k] ?? k}</button> : <a key={k} href={url} target="_blank" rel="noreferrer noopener" className="chip">{SOCIAL_NAMEN[k] ?? k}</a>)}</div>}
       </div>
 
       <motion.div key={reiter} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-7">
@@ -118,7 +121,7 @@ export function CreatorSeite() {
           <>
             {d.twitch?.live && (
               <Flaeche fest className="overflow-hidden">
-                <iframe title={`twitch.tv/${d.twitch.login}`} className="aspect-video w-full" allowFullScreen src={`https://player.twitch.tv/?channel=${encodeURIComponent(d.twitch.login)}&parent=${window.location.hostname}&muted=true`} />
+                <iframe title={`twitch.tv/${d.twitch.login}`} className="aspect-video w-full" allowFullScreen src={playerAdresse(d.twitch.login, true)} />
                 <p className="px-5 py-3 text-sm text-white/60">{d.twitch.live.titel} · <span className="zahl">{d.twitch.live.zuschauer.toLocaleString('en')}</span> watching</p>
               </Flaeche>
             )}
@@ -149,6 +152,7 @@ export function CreatorSeite() {
           </div>
         )}
       </motion.div>
+      <StreamFenster ziel={fenster} zu={() => setFenster(null)} />
     </div>
   );
 }

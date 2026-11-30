@@ -2,6 +2,7 @@ import { motion } from 'framer-motion';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { LinkKopieren } from '../Bausteine';
+import { StreamFenster, type FensterZiel } from '../../../teile/StreamFenster';
 import { Flaeche, Laedt, SeitenKopf } from '../../../ds/Bausteine';
 import { auftritte, datumKurz, FAPI, REITER, seltenVon, tageSeit, teileLaden, useSpind, useTeile, useWunschliste, type Art, type Teil } from './daten';
 import { Kachel, Raster, Reaktionen, ZuletztImShop } from './Raster';
@@ -45,6 +46,8 @@ export function KosmetikDetail() {
   const [alle, setAlle] = useState<Teil[]>([]);
   const [extra, setExtra] = useState<Extra | null>(null);
   const [bild, setBild] = useState<string | null>(null);
+  // Das Showcase-Video laeuft im Fenster auf CompHub, nicht auf YouTube (Betreiber, 30.11.2026)
+  const [fenster, setFenster] = useState<FensterZiel | null>(null);
   const wunsch = useWunschliste(); const spind = useSpind();
   useEffect(() => {
     let weg = false; setTeil(null); setNicht(false); setBild(null); setExtra(null);
@@ -130,7 +133,7 @@ export function KosmetikDetail() {
               <div className="space-y-1.5 text-xs">
                 {extra?.customExclusiveCallout && <p className="text-amber-200/80">{extra.customExclusiveCallout}</p>}
                 {extra?.unlockRequirements && <p className="text-white/50">{extra.unlockRequirements}</p>}
-                {teil.video && <a href={`https://www.youtube.com/watch?v=${teil.video}`} target="_blank" rel="noreferrer" className="knopf-leer">Watch Epic's showcase video ↗</a>}
+                {teil.video && <button type="button" onClick={() => setFenster({ url: `https://www.youtube.com/watch?v=${teil.video}`, titel: `${teil.name} – showcase` })} className="knopf-leer">▶ Watch Epic's showcase video</button>}
               </div>
             )}
           </div>
@@ -177,6 +180,7 @@ export function KosmetikDetail() {
       ) : null}
       {emotes.length > 0 && <Gruppe titel="Built-in emotes" liste={emotes} />}
       {imSet.length > 0 && <Gruppe titel={<>More from the <span style={{ color: s.a }}>{teil.set}</span> set</>} liste={imSet} />}
+      <StreamFenster ziel={fenster} zu={() => setFenster(null)} />
     </div>
   );
 }

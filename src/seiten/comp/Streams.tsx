@@ -147,7 +147,8 @@ function StreamKachel({ k, i, takt, an, klick }: { k: Kanal; i: number; takt: nu
         <Kanalbild src={k.stand?.bild} className="h-10 w-10 rounded-xl ring-1 ring-white/10" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <a href={`https://twitch.tv/${k.twitch}`} target="_blank" rel="noreferrer" className="truncate text-[15px] font-bold text-white transition hover:text-akz">{k.name}</a>
+            {/* Der Name fuehrt nicht nach Twitch hinaus (Betreiber, 30.11.2026) - er legt wie das Bild auf die Wand */}
+            <button type="button" onClick={klick} className="truncate text-left text-[15px] font-bold text-white transition hover:text-akz">{k.name}</button>
             <Regionen k={k} />
           </div>
           <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-white/50" title={k.stand?.title}>{k.stand?.title || 'Live on Twitch'}</p>
@@ -197,7 +198,7 @@ function Offline({ liste, aufWand, umschalten, schmal = false }: { liste: Kanal[
                 return (
                   <div key={k.twitch} className={`group flex items-center gap-2 rounded-xl px-2 py-1.5 transition hover:bg-white/[0.04] ${an ? 'bg-akz/10' : ''}`}>
                     <Kanalbild src={k.stand?.bild} className="h-7 w-7 rounded-lg opacity-60 grayscale" />
-                    <a href={`https://twitch.tv/${k.twitch}`} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-xs text-white/60 hover:text-white">{k.name}</a>
+                    <button type="button" onClick={() => umschalten(k.twitch)} className="min-w-0 flex-1 truncate text-left text-xs text-white/60 hover:text-white">{k.name}</button>
                     <button type="button" title={an ? 'Remove from your wall' : 'Add to your wall anyway'} onClick={() => umschalten(k.twitch)}
                       className={`grid h-6 w-6 shrink-0 place-items-center rounded-md transition ${an ? 'text-akz' : 'text-white/30 hover:text-white sm:opacity-0 sm:group-hover:opacity-100'}`}>
                       <Zeichen name={an ? 'haken' : 'plus'} className="h-3.5 w-3.5" />

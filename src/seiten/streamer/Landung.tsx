@@ -7,6 +7,7 @@ import { MARKE, vorOrt } from './ov/ort';
 import { REIHENFOLGE, probeVon, useProbeDaten, type Probe } from './ov/proben';
 import { Kanalbild, LiveMarke, ProbeBuehne, StufenMarke, Zeichen, Zuschauer } from './Teile';
 import { GRUPPEN, kurzZahl, useLive, vorschaubild, type Kanal } from './live';
+import { StreamFenster, type FensterZiel } from '../../teile/StreamFenster';
 
 /*
  * Die Landung des Streamer-Bereichs - fuer alle, die nicht angemeldet sind (Betreiber: "kein blosses Tor"). Sie zeigt, was drin ist:
@@ -93,6 +94,8 @@ export default function Landung({ wunsch }: { wunsch?: string }) {
   const gewaehlt = arten.find((a) => a.schluessel === art) ?? arten[0];
   const gewaehltVip = !FREIE_ARTEN.includes(gewaehlt.schluessel);
   const wand = live.slice(vorn ? 1 : 0, vorn ? 5 : 4);
+  // Ohne Anmeldung laeuft ein Stream im Fenster auf der Seite (Player + Chat) - nie auf Twitch (Betreiber, 30.11.2026)
+  const [fenster, setFenster] = useState<FensterZiel | null>(null);
 
   return (
     <div className="space-y-8">
@@ -169,8 +172,8 @@ export default function Landung({ wunsch }: { wunsch?: string }) {
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {wand.map((k, i) => (
-                  <motion.a key={k.login} href={`https://twitch.tv/${k.login}`} target="_blank" rel="noreferrer" initial={{ opacity: 0, scale: 0.98 }} whileInView={{ opacity: 1, scale: 1 }} viewport={{ once: true }} transition={{ delay: i * 0.05 }}
-                    className="group relative aspect-video overflow-hidden rounded-2xl bg-black ring-1 ring-white/[0.07] transition hover:ring-akz/50">
+                  <motion.button type="button" key={k.login} onClick={() => setFenster({ kanal: k.login, titel: k.anzeige || k.login })} title="Watch here" initial={{ opacity: 0, scale: 0.98 }} whileInView={{ opacity: 1, scale: 1 }} viewport={{ once: true }} transition={{ delay: i * 0.05 }}
+                    className="group relative block aspect-video w-full overflow-hidden rounded-2xl bg-black text-left ring-1 ring-white/[0.07] transition hover:ring-akz/50">
                     <WandBild k={k} takt={takt} />
                     <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/90 to-transparent" />
                     <div className="absolute left-3 top-3 flex items-center gap-2"><LiveMarke klein /><Zuschauer n={k.viewers} /></div>
@@ -178,7 +181,7 @@ export default function Landung({ wunsch }: { wunsch?: string }) {
                       <Kanalbild src={k.bild} className="h-9 w-9 rounded-lg ring-1 ring-white/15" />
                       <div className="min-w-0"><p className="truncate font-bold text-white">{k.anzeige || k.login}</p><p className="truncate text-xs text-white/55">{k.title}</p></div>
                     </div>
-                  </motion.a>
+                  </motion.button>
                 ))}
               </div>
               <Flaeche fest className="flex max-h-[560px] flex-col overflow-hidden">
@@ -186,11 +189,11 @@ export default function Landung({ wunsch }: { wunsch?: string }) {
                 <ul className="ohne-leiste flex-1 overflow-y-auto">
                   {live.map((k) => (
                     <li key={k.login}>
-                      <a href={`https://twitch.tv/${k.login}`} target="_blank" rel="noreferrer" className="flex items-center gap-3 px-4 py-2.5 transition hover:bg-white/[0.04]">
+                      <button type="button" onClick={() => setFenster({ kanal: k.login, titel: k.anzeige || k.login })} className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-white/[0.04]">
                         <Kanalbild src={k.bild} className="h-8 w-8 rounded-lg ring-1 ring-white/10" />
                         <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-white">{k.anzeige || k.login}</span><span className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-white/35">{GRUPPEN[k.gruppe] ?? k.gruppe}</span></span>
                         <span className="zahl text-xs font-bold text-red-300">{kurzZahl(k.viewers)}</span>
-                      </a>
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -228,6 +231,7 @@ export default function Landung({ wunsch }: { wunsch?: string }) {
           </div>
         </Flaeche>
       </Abschnitt>
+      <StreamFenster ziel={fenster} zu={() => setFenster(null)} weiter={false} />
     </div>
   );
 }

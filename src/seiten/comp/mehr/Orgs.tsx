@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Bild, Flaeche, Leer, Marke, Segment, Zaehler } from '../../../ds/Bausteine';
 import { useWer } from '../../../teile/Anmeldung';
+import { StreamFenster, einbettung, type FensterZiel } from '../../../teile/StreamFenster';
 import { AnmeldeKarte } from '../tools/Gemeinsam';
 import { FehlerZeile, Laedt, TeamFlagge, chip, useDaten } from './teile';
 import { REGION_FARBE } from '../events/gemeinsam';
@@ -149,6 +150,8 @@ export function TeamSeite() {
   const { org = '' } = useParams();
   const [d, setD] = useState<TAntwort | null>(null);
   const [offen, setOffen] = useState<TSpieler | null>(null);
+  // Twitch (oder ein anderer Stream) laeuft im Fenster auf CompHub, nicht auf Twitch (Betreiber, 30.11.2026)
+  const [fenster, setFenster] = useState<FensterZiel | null>(null);
   useEffect(() => {
     let weg = false; setD(null); setOffen(null);
     fetch(`/api/team?org=${encodeURIComponent(org)}`).then((r) => r.json()).then((j: TAntwort) => {
@@ -181,7 +184,9 @@ export function TeamSeite() {
             <p className="ueber mt-2" style={{ color: f }}>{o.region ?? ''} Team</p>
             <h1 className="titel mt-1 text-6xl sm:text-7xl">{o.name}</h1>
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {Object.entries(o.links).filter(([, v]) => v).map(([k, v]) => <a key={k} href={v!} target="_blank" rel="noreferrer" className="chip capitalize">{k === 'x' ? 'X' : k} ↗</a>)}
+              {Object.entries(o.links).filter(([, v]) => v).map(([k, v]) => (einbettung(v!)
+                ? <button key={k} type="button" onClick={() => setFenster({ url: v!, titel: o.name })} className="chip capitalize">▶ {k}</button>
+                : <a key={k} href={v!} target="_blank" rel="noreferrer" className="chip capitalize">{k === 'x' ? 'X' : k} ↗</a>))}
             </div>
           </div>
           <div className="flex gap-7">
@@ -235,7 +240,7 @@ export function TeamSeite() {
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {gewaehlt.epicId && <Link to={`/competitive/player/${gewaehlt.epicId}`} className="knopf-prim !px-3.5 !py-1.5 !text-xs">Full profile →</Link>}
                   {gewaehlt.x && <a href={`https://x.com/${gewaehlt.x}`} target="_blank" rel="noreferrer" className="chip">X ↗</a>}
-                  {gewaehlt.twitch && <a href={`https://twitch.tv/${gewaehlt.twitch}`} target="_blank" rel="noreferrer" className="chip">Twitch ↗</a>}
+                  {gewaehlt.twitch && <button type="button" onClick={() => setFenster({ kanal: gewaehlt.twitch!, titel: gewaehlt.name })} className="chip">▶ Twitch</button>}
                 </div>
               </div>
             </div>
@@ -251,6 +256,7 @@ export function TeamSeite() {
           </motion.aside>
         )}
       </div>
+      <StreamFenster ziel={fenster} zu={() => setFenster(null)} />
     </div>
   );
 }
