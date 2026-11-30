@@ -63,6 +63,20 @@ function belegung(teams: DropKartenTeam[]) {
   return je;
 }
 
+/**
+ * Das CompHub-Logo oben rechts, immer ueber allem (auch ueber einer roten Form in der Ecke), am Rahmen festgemacht - zoomt nicht mit und faengt keine
+ * Zeigerereignisse ab. Dasselbe Bild und Mass wie auf den Turnierkarten (app/globals-solos/Bausteine Karte).
+ */
+function LogoEcke() {
+  return (
+    <div aria-hidden className="pointer-events-none absolute right-3 top-3 z-30 flex flex-col items-end opacity-90" style={{ width: 'clamp(48px, 9%, 110px)' }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/logos/CompHub-Logo-frei.png" alt="" draggable={false} className="w-full drop-shadow-[0_2px_6px_rgba(0,0,0,0.55)]" />
+      <span className="mt-0.5 whitespace-nowrap text-[10px] font-semibold text-white/85 drop-shadow-[0_1px_3px_rgba(0,0,0,0.6)] sm:text-[11px]">thecomphub.com</span>
+    </div>
+  );
+}
+
 /** Der Hinweis ueber der Karte - so sieht ihn jeder Spieler. */
 export function SperrHinweis({ gesperrt, solo }: { gesperrt: boolean; solo: boolean }) {
   return gesperrt ? (
@@ -194,7 +208,8 @@ function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, be
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={kartenQuelle(daten.bild)} alt="Map" draggable={false} className="pointer-events-none absolute max-w-none"
           style={{ left: bild(0), top: bild(0), width: masz(100), height: masz(100) }} />
-        <KartenWasserzeichen />
+        {/* Ebenen (Betreiber, 30.11.2026): Kartenbild -> Wasserzeichen direkt darauf, UNTER Formen und Namen -> Formen -> Namen -> Logo ganz oben. */}
+        <KartenWasserzeichen dicht />
         <svg viewBox={`${v.x} ${v.y} ${v.s} ${v.s}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
           {daten.formen.map((f) => {
             const n = je.get(f.id)?.length ?? 0;
@@ -234,7 +249,8 @@ function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, be
           {v.s < 100 && <button type="button" className={steuer} onClick={() => setSicht({ x: 0, y: 0, s: 100 })}>Whole map</button>}
           {(v.s !== start.s || v.x !== start.x || v.y !== start.y) && <button type="button" className={steuer} onClick={() => setSicht(null)}>Fit island</button>}
         </div>
-        {kopfRechts && <div className="absolute right-2 top-2 z-20">{kopfRechts}</div>}
+        {kopfRechts && <div className="absolute left-2 top-2 z-20">{kopfRechts}</div>}
+        <LogoEcke />
       </div>
     </div>
   );
@@ -355,7 +371,8 @@ function FormenBearbeiten({ daten, teams, host, fertig }: { daten: DropKartenDat
       ) : (
         <p className="text-[11px] text-slate-500">{modus === 'rechteck' ? `Drag on the map to draw a ${quadrat ? 'square' : 'rectangle'}.` : 'Tap a spot to select it (rename, delete), drag it to move, drag a corner to resize.'}</p>
       )}
-      <Zeichenflaeche bild={daten.bild} formen={zForm} wahl={wahl} modus={modus} leerDunkel ausschnitt={start}
+      <div className="relative mx-auto" style={{ maxWidth: 'min(100%, calc(100vh - 9rem))' }}>
+      <Zeichenflaeche bild={daten.bild} formen={zForm} wahl={wahl} modus={modus} leerDunkel ausschnitt={start} logo={false}
         onWahl={setWahl}
         onNeueForm={(punkte: DP[]) => {
           const xs = punkte.map((q) => q.x), ys = punkte.map((q) => q.y);
@@ -374,6 +391,8 @@ function FormenBearbeiten({ daten, teams, host, fertig }: { daten: DropKartenDat
         }}
         onLoeschen={loeschen}
         onModus={(m) => setModus(m === 'polygon' ? 'rechteck' : m)} />
+        <LogoEcke />
+      </div>
     </div>
   );
 }

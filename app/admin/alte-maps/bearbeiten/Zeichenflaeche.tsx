@@ -48,7 +48,7 @@ const klemme = (p: Punkt): Punkt => ({ x: rund(p.x), y: rund(p.y) });
 /** Die vier Ecken eines Rechtecks aus zwei gegenueberliegenden - in der Reihenfolge, in der der Editor sie zeichnet. */
 const rechteckEcken = (a: Punkt, b: Punkt): Punkt[] => [{ x: a.x, y: a.y }, { x: b.x, y: a.y }, { x: b.x, y: b.y }, { x: a.x, y: b.y }];
 
-export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNeueForm, onFormAendern, onLoeschen, onModus, rotAb = 2, bearbeitbar = true, leerDunkel = false, ausschnitt }: {
+export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNeueForm, onFormAendern, onLoeschen, onModus, rotAb = 2, bearbeitbar = true, leerDunkel = false, ausschnitt, logo = true }: {
   bild: string | null;
   formen: ZForm[];
   wahl: string | null;
@@ -67,6 +67,8 @@ export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNe
   leerDunkel?: boolean;
   /** Der Ausschnitt beim Oeffnen (Prozent des Bildes), z. B. der Kasten um alle Formen einer Drop Map; "Ganze Karte" und Minus zoomen heraus. */
   ausschnitt?: { x0: number; y0: number; x1: number; y1: number } | null;
+  /** false: kein Logo im Wasserzeichen (die Drop Map setzt ihr Logo selbst ueber die Formen). */
+  logo?: boolean;
 }) {
   const t = useT();
   const flaeche = useRef<HTMLDivElement | null>(null);
@@ -402,7 +404,7 @@ export default function Zeichenflaeche({ bild, formen, wahl, modus, onWahl, onNe
           className="pointer-events-none absolute inset-0 h-full w-full object-cover" />
 
         {/* thecomphub.com, wie auf jeder Karte - unter den Formen. */}
-        <div className="pointer-events-none absolute inset-0 overflow-hidden"><KartenWasserzeichen /></div>
+        <div className="pointer-events-none absolute inset-0 overflow-hidden"><KartenWasserzeichen logo={logo} /></div>
 
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
           {spots.map((sp) => {
