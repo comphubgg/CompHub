@@ -180,7 +180,7 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
           <h1 className="schrift-anzeige mt-2 text-4xl font-extrabold leading-tight sm:text-5xl">{s.name}</h1>
           <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {([
-              [s.modusName, 'Mode'], [`${s.gespielt}/${s.spieleZahl}`, 'Games'], [`${s.angemeldet}/${s.plaetze}`, 'Players'],
+              [s.modusName, 'Mode'], [`${s.gespielt}/${s.spieleZahl}`, 'Games'], s.angemeldet || !d.spiele.length ? [`${s.angemeldet}/${s.plaetze}`, 'Signed up'] : [String(Math.max(...d.spiele.map((x) => x.menschen))), 'Players'],
               s.karteArt === 'reload' ? [s.karteTitel.replace(/^Reload: /, ''), 'Reload map'] : ['Battle Royale', 'Map'],
             ] as Array<[string, string]>).map(([wert, titel]) => (
               <div key={titel} className="rounded-2xl border border-zinc-800 bg-zinc-900/85 px-3 py-4 text-center">
@@ -210,7 +210,7 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
           {s.zugang === 'qualifiziert' && <p className="mt-2 text-xs text-slate-500">{s.qualifiziertZahl} qualified Epic account{s.qualifiziertZahl === 1 ? '' : 's'}{s.qualiQuelle ? ` - top ${s.qualiQuelle.topN} of “${s.qualiQuelle.name ?? 'an earlier session'}”` : ''}.</p>}
         </section>
 
-        <section>
+        {(s.phase !== 'vorbei' || d.drop.formen.length > 0) && <section>
           <h2 className="schrift-anzeige text-2xl font-extrabold">Drop map</h2>
           <p className="mt-1 text-sm text-slate-400">{s.karteTitel} · {d.drop.teams.filter((t) => t.form !== null).length} of {d.teams.length} {solo ? 'players' : 'teams'} placed</p>
           <div className="mt-4">
@@ -218,7 +218,7 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
               eigener={meine?.status === 'drin' && s.phase !== 'vorbei' ? meine.drop : undefined}
               setzen={(p) => schicke({ was: 'drop', punkt: p })} />
           </div>
-        </section>
+        </section>}
 
         <section>
           <h2 className="schrift-anzeige text-2xl font-extrabold">Leaderboard</h2>

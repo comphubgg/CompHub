@@ -155,7 +155,7 @@ export function Bestenliste({ zeilen, spieleZahl, solo }: { zeilen: Zeile[]; spi
         </table>
       </div>
       <p className="mt-2 text-xs text-slate-500">
-        {nummern.length} of {spieleZahl} game{spieleZahl === 1 ? '' : 's'} counted · ties: wins, then average placement, then elims.
+        {nummern.length} of {spieleZahl} game{spieleZahl === 1 ? '' : 's'} counted · ties: wins, then elims per game, then average placement (like Epic).
         {zeilen.length > 25 && <button type="button" onClick={() => setAlle(!alle)} className="ml-2 font-semibold text-sky-400 hover:underline">{alle ? 'Show top 25' : `Show all ${zeilen.length}`}</button>}
       </p>
     </div>
@@ -237,29 +237,38 @@ export interface Endkarte {
   zonen: Array<{ x: number; y: number; r: number }>;
 }
 
-/** Die letzten Zonen (Kreise), wo gelandet wurde (Punkte; Sieger gold) und wo das Siegerteam das Spiel beendete (Stern). */
+/**
+ * Die letzten Zonen (Kreise), wo gelandet wurde (Punkte; Sieger gold) und wo das Siegerteam das Spiel beendete (Stern). Gezeigt wird der Ausschnitt um
+ * alle Punkte und Zonen (mit Rand, quadratisch) - die ganze Karte hat viel Meer, die Endzone waere sonst winzig.
+ */
 export function EndKarte({ bild, k }: { bild: string; k: Endkarte }) {
-  const letzte = k.zonen[k.zonen.length - 1];
+  const punkte = [...k.landungen, ...k.sieger, ...k.zonen.map((z) => ({ x: z.x, y: z.y }))];
+  const xs = punkte.map((p) => p.x); const ys = punkte.map((p) => p.y);
+  const rand = 4;
+  const x0 = Math.max(0, Math.min(...xs, 100) - rand); const x1 = Math.min(100, Math.max(...xs, 0) + rand);
+  const y0 = Math.max(0, Math.min(...ys, 100) - rand); const y1 = Math.min(100, Math.max(...ys, 0) + rand);
+  const seite = Math.max(20, x1 - x0, y1 - y0);
+  const vx = Math.min(Math.max(0, (x0 + x1) / 2 - seite / 2), 100 - seite);
+  const vy = Math.min(Math.max(0, (y0 + y1) / 2 - seite / 2), 100 - seite);
+  const m = seite / 100; // Groesse der Zeichen mit dem Ausschnitt mitnehmen
+  const letzte = k.zonen.length - 1;
   return (
     <div>
-      <div className="relative mx-auto aspect-square w-full max-w-[760px] overflow-hidden rounded-2xl border border-zinc-800 bg-[#0b3a66]">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={bild} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />
-        <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full">
-          {k.zonen.map((z, i) => (
-            <circle key={i} cx={z.x} cy={z.y} r={Math.max(z.r, 0.3)} fill={i === k.zonen.length - 1 ? 'rgba(250,204,21,.28)' : 'rgba(8,8,12,.18)'}
-              stroke={i === k.zonen.length - 1 ? '#facc15' : 'rgba(255,255,255,.65)'} strokeWidth={i === k.zonen.length - 1 ? '.35' : '.2'} />
-          ))}
-          {k.landungen.map((l, i) => (
-            <circle key={`l${i}`} cx={l.x} cy={l.y} r={l.sieger ? '.9' : '.55'} fill={l.sieger ? '#fbbf24' : '#38bdf8'} stroke="#09090b" strokeWidth=".18"><title>{`${l.name} landed here`}</title></circle>
-          ))}
-          {k.sieger.map((s, i) => (
-            <text key={`s${i}`} x={s.x} y={s.y + 1} textAnchor="middle" fontSize="3" fill="#fbbf24" stroke="#09090b" strokeWidth=".25"><title>{`${s.name} - end of the game`}</title>★</text>
-          ))}
-        </svg>
-      </div>
+      <svg viewBox={punkte.length ? `${vx} ${vy} ${seite} ${seite}` : '0 0 100 100'} className="mx-auto block aspect-square w-full max-w-[760px] rounded-2xl border border-zinc-800 bg-[#0b3a66]">
+        <image href={bild} x="0" y="0" width="100" height="100" preserveAspectRatio="none" />
+        {k.zonen.map((z, i) => (
+          <circle key={i} cx={z.x} cy={z.y} r={Math.max(z.r, 0.15)} fill={i === letzte ? 'rgba(250,204,21,.28)' : 'rgba(8,8,12,.16)'}
+            stroke={i === letzte ? '#facc15' : 'rgba(255,255,255,.7)'} strokeWidth={(i === letzte ? 0.4 : 0.25) * m} />
+        ))}
+        {k.landungen.map((l, i) => (
+          <circle key={`l${i}`} cx={l.x} cy={l.y} r={(l.sieger ? 1 : 0.6) * m} fill={l.sieger ? '#fbbf24' : '#38bdf8'} stroke="#09090b" strokeWidth={0.2 * m}><title>{`${l.name} landed here`}</title></circle>
+        ))}
+        {k.sieger.map((s, i) => (
+          <text key={`s${i}`} x={s.x} y={s.y + 1.1 * m} textAnchor="middle" fontSize={3.2 * m} fill="#fbbf24" stroke="#09090b" strokeWidth={0.25 * m}><title>{`${s.name} - end of the game`}</title>★</text>
+        ))}
+      </svg>
       <p className="mt-2 text-xs text-slate-500">
-        <span className="text-sky-300">●</span> landing spots ({k.landungen.length}) · <span className="text-amber-300">●</span> winners&apos; landing · <span className="text-amber-300">★</span> where the winners ended the game · circles: last zones{letzte ? '' : ' (none in the replay)'}
+        <span className="text-sky-300">●</span> landing spots ({k.landungen.length}) · <span className="text-amber-300">●</span> winners&apos; landing · <span className="text-amber-300">★</span> where the winners ended the game · circles: last zones{k.zonen.length ? '' : ' (none in the replay)'}
       </p>
     </div>
   );
