@@ -1,25 +1,32 @@
 import { cookies } from 'next/headers';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import { kontoAus, nachId } from '@/lib/konten';
-import { GAST_COOKIE, gastAus } from '@/lib/epicGast';
-import { OEFFENTLICH } from '@/lib/awards';
+import { awardsOeffentlich } from '@/lib/awardsStart';
 
-/** Darf diese Anfrage die Awards-Seiten sehen? Solange sie nicht oeffentlich sind: nur der Admin. */
+/** Darf diese Anfrage die Awards-Seiten sehen? Ab dem Start (lib/awardsStart) jeder, vorher nur der Admin. */
 export async function awardsSichtbar(): Promise<boolean> {
-  return OEFFENTLICH || istAdminAnfrage();
+  return awardsOeffentlich() || istAdminAnfrage();
 }
 
 /*
- * Wer abstimmt: nur ein von Epic selbst bestaetigtes Konto (der bestehende "Mit Epic Games verbinden"-Weg, app/api/auth/epic). Entweder ein
- * CompHub-Konto mit verifizierter Epic-Id oder der signierte Gast-Cookie (lib/epicGast). Gezaehlt wird je Epic-Konto, nicht je CompHub-Konto:
- * zwei CompHub-Konten mit derselben Epic-Id haben zusammen eine Stimme. Eine von Hand zugewiesene, nicht verifizierte Id zaehlt nicht.
+ * Wer abstimmt (Betreiber, 30.11.2026: "nur angemeldete, registrierte Nutzer zaehlen"): ein angemeldetes CompHub-Konto, nicht gesperrt, mit
+ * bestaetigter E-Mail-Adresse oder einem verknuepften Dienst (Discord, Twitch, Google) oder einem bei Epic bestaetigten Konto - ein frisch
+ * erfundenes, nie bestaetigtes Konto zaehlt nicht.
+ *
+ * Gezaehlt wird je Epic-Konto, wenn das Konto bei Epic bestaetigt ist (zwei CompHub-Konten mit derselben Epic-Id sind zusammen ein Waehler),
+ * sonst je CompHub-Konto. Die Kennung bleibt im privaten Archiv (lib/awards), sie geht nie an den Browser.
  */
-export async function waehlerEpicId(): Promise<string> {
+export type Waehler = { ok: true; id: string } | { ok: false; grund: 'abgemeldet' | 'unbestaetigt' | 'gesperrt' };
+
+export async function waehler(): Promise<Waehler> {
   const laden = await cookies();
   const kid = kontoAus(laden.get('streamer_dashboard_konto')?.value);
   const konto = kid ? await nachId(kid) : null;
-  if (konto && !konto.gesperrt && konto.epicVerifiziert && konto.epicId && /^[0-9a-f]{32}$/i.test(konto.epicId.replace(/-/g, ''))) {
-    return konto.epicId.replace(/-/g, '').toLowerCase();
-  }
-  return gastAus(laden.get(GAST_COOKIE)?.value);
+  if (!konto) return { ok: false, grund: 'abgemeldet' };
+  if (konto.gesperrt) return { ok: false, grund: 'gesperrt' };
+  const epic = konto.epicVerifiziert && konto.epicId ? konto.epicId.replace(/-/g, '').toLowerCase() : '';
+  if (/^[0-9a-f]{32}$/.test(epic)) return { ok: true, id: `e:${epic}` };
+  const dienst = Object.values(konto.dienste ?? {}).some(Boolean);
+  if (!konto.bestaetigt && !dienst) return { ok: false, grund: 'unbestaetigt' };
+  return { ok: true, id: `k:${konto.id}` };
 }

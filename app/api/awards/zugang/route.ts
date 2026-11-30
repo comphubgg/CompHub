@@ -3,7 +3,7 @@ import { awardsSichtbar } from '@/lib/awardsZugang';
 
 /*
  * Darf diese Anfrage /awards sehen? 200 oder 404 - fragt middleware.ts, bevor /awards gebaut wird (wie /api/finest/zugang).
- * Solange die Awards nicht oeffentlich sind (lib/awards OEFFENTLICH), nur der Admin.
+ * Vor dem Start (lib/awardsStart OEFFENTLICH_AB) nur der Admin, danach jeder.
  */
 
 export const dynamic = 'force-dynamic';

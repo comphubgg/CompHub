@@ -16,6 +16,7 @@ import Lieblinge from '@/app/components/Lieblinge';
 import LiveDemnaechst from '@/app/components/LiveDemnaechst';
 import KopfSuche from '@/app/components/KopfSuche';
 import CupBanner from '@/app/components/CupBanner';
+import AwardsBanner from '@/app/components/AwardsBanner';
 
 /** Ein Platz in der Preisgeldliste der Startseite. */
 interface Geldplatz {
@@ -384,6 +385,8 @@ export default function Startseite() {
             <DiscordKnopf art="rand" />
           </div>
 
+          {/* CompHub Awards 2026 (Betreiber, 30.11.2026): waehrend der Abstimmung gross unter den Wegen hinein - app/components/AwardsBanner. */}
+          <AwardsBanner />
           {/* Der erste offizielle CompHub-Cup (Betreiber, 30.11.2026) - gross angekuendigt, fuehrt auf /cup. */}
           <CupBanner />
         </div>

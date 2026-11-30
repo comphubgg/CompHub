@@ -12,6 +12,13 @@ export const MEDIEN: Record<string, string> = {
   'hiw-match-replays.jpg': 'image/jpeg',
   'hiw-prediction.mp4': 'video/mp4',
   'hiw-prediction.jpg': 'image/jpeg',
+  // CompHub Awards 2026 (Betreiber, 30.11.2026): Play-of-the-Year-Clips von Shxrk - Mitschnitte von Twitch, abgelegt vom Ablauf awards-clips.yml.
+  'awards-shxrk-clips-malibuca.mp4': 'video/mp4',
+  'awards-shxrk-clips-malibuca.jpg': 'image/jpeg',
+  'awards-shxrk-1v2-pollo-peterbot.mp4': 'video/mp4',
+  'awards-shxrk-1v2-pollo-peterbot.jpg': 'image/jpeg',
+  'awards-shxrk-t3eny-vs-vico-malibuca-globals.mp4': 'video/mp4',
+  'awards-shxrk-t3eny-vs-vico-malibuca-globals.jpg': 'image/jpeg',
 };
 
 export function medienQuelle(datei: string) {

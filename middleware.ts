@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { awardsOeffentlich } from '@/lib/awardsStart';
 
 /*
  * Den aufgerufenen Pfad an den Rahmen weiterreichen.
@@ -122,10 +123,11 @@ async function finestErlaubt(request: NextRequest): Promise<boolean> {
 }
 
 /*
- * CompHub Awards 2026 (lib/awards): vorerst nur fuer den Admin. Fuer alle anderen ist /awards ein echter 404 - dieselbe Seite wie jede unbekannte
- * Adresse, entschieden bevor etwas gebaut wird. Die Seite prueft auf dem Server noch einmal.
+ * CompHub Awards 2026 (lib/awards): bis zum Start (lib/awardsStart) nur fuer den Admin. Fuer alle anderen ist /awards bis dahin ein echter 404 -
+ * dieselbe Seite wie jede unbekannte Adresse, entschieden bevor etwas gebaut wird. Die Seite prueft auf dem Server noch einmal. Ab dem Start offen.
  */
 async function awardsErlaubt(request: NextRequest): Promise<boolean> {
+  if (awardsOeffentlich()) return true;
   for (const adresse of auskunftAdressen(request, '/api/awards/zugang')) {
     try {
       const r = await fetch(adresse, {

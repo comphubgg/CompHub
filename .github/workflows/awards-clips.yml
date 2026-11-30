@@ -1,0 +1,39 @@
+# CompHub Awards 2026 (Betreiber, 30.11.2026): die Play-of-the-Year-Clips aus dem oeffentlichen Google-Drive-Ordner des Betreibers holen,
+# auf 720p H.264 (~5-6 Mbit/s, +faststart) umwandeln, je ein Vorschaubild schneiden und im Release "medien" ablegen.
+# Ausgeliefert ueber app/media/[datei]/route.ts (lib/hiwMedien.ts, Liste MEDIEN). Die Videos sind Mitschnitte von Twitch - Quelle "Twitch".
+# Nicht im Git: die lange Fassung hat ~100 MB.
+name: Awards-Clips
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  clips:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - name: Holen und umwandeln
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/clips && cd /tmp/clips
+          quelle() { echo "https://drive.usercontent.google.com/download?id=$1&export=download&confirm=t"; }
+          # Shxrk clippt Malibuca (Global Championship, 4K -> 720p)
+          ffmpeg -hide_banner -loglevel error -nostdin -y -i "$(quelle 1l7kDDF2lMsfizfxngCPThSDwif_NMUvT)" -vf "scale=-2:720" -c:v libx264 -preset slow -b:v 6M -maxrate 7M -bufsize 12M -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart awards-shxrk-clips-malibuca.mp4
+          # Shxrk 1v2 gegen Pollo und Peterbot (schon 720p - nur umpacken)
+          ffmpeg -hide_banner -loglevel error -nostdin -y -i "$(quelle 1pAbSuHptcPnSOiwRzSUy861KYFxFbIdu)" -c copy -movflags +faststart awards-shxrk-1v2-pollo-peterbot.mp4
+          # Der ganze Kampf Shxrk/T3eny gegen Vico/Malibuca (1,6 GB 4K, gestreamt gelesen -> 720p)
+          ffmpeg -hide_banner -loglevel error -nostdin -y -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 10 -i "$(quelle 1ZRQP3HDU-_8EhK7suQdy4-NVGeEwKopi)" -vf "scale=-2:720" -c:v libx264 -preset medium -b:v 5M -maxrate 6M -bufsize 10M -pix_fmt yuv420p -profile:v high -c:a aac -b:a 160k -movflags +faststart awards-shxrk-t3eny-vs-vico-malibuca-globals.mp4
+          ffmpeg -hide_banner -loglevel error -y -ss 8.2 -i awards-shxrk-clips-malibuca.mp4 -frames:v 1 -q:v 3 awards-shxrk-clips-malibuca.jpg
+          ffmpeg -hide_banner -loglevel error -y -ss 24 -i awards-shxrk-1v2-pollo-peterbot.mp4 -frames:v 1 -q:v 3 awards-shxrk-1v2-pollo-peterbot.jpg
+          ffmpeg -hide_banner -loglevel error -y -ss 60 -i awards-shxrk-t3eny-vs-vico-malibuca-globals.mp4 -frames:v 1 -q:v 3 awards-shxrk-t3eny-vs-vico-malibuca-globals.jpg
+          for f in *.mp4; do echo "$f $(ffprobe -v error -show_entries format=duration,size,bit_rate -of csv=p=0 "$f")"; done
+          ls -la
+      - name: Ablegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /tmp/clips
+          gh release view medien -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create medien -R "$GITHUB_REPOSITORY" --title "Medien" --notes "Videos und Bilder fuer Posts" --prerelease
+          gh release upload medien -R "$GITHUB_REPOSITORY" awards-*.mp4 awards-*.jpg --clobber

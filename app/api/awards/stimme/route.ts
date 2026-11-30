@@ -1,34 +1,40 @@
 import { NextResponse } from 'next/server';
 import { anschlussAus } from '@/lib/fehlversuche';
-import { gebremst, liesAwards, liesStimmen, phaseVon, stimmeEintragen, stimmtAb } from '@/lib/awards';
-import { awardsSichtbar, waehlerEpicId } from '@/lib/awardsZugang';
+import { gebremst, liesAwards, liesTag, naechsterTag, phaseVon, stimmeEintragen, stimmtAb, tagVon } from '@/lib/awards';
+import { awardsSichtbar, waehler } from '@/lib/awardsZugang';
 
 /*
  * Die Community-Abstimmung der Awards (lib/awards).
  *
- *   GET  -> { angemeldet, meine: { kategorie: nominierter } }   nur die eigenen Stimmen - fremde Stimmen und Zahlen gibt es hier nie
- *   POST { kategorie, nominierter } -> { ok } | { ok: false, error }
+ *   GET  -> { darf, grund, heute: { kategorie: nominierter }, tag, naechsterTag }   nur die EIGENEN Stimmen von heute - fremde Stimmen und Zahlen nie
+ *   POST { kategorie, nominierter } -> { ok, naechsterTag } | { ok: false, error, heute? }
  *
- * Abstimmen darf nur ein bei Epic bestaetigtes Konto (lib/awardsZugang waehlerEpicId), nur waehrend der Abstimmungs-Phase, nur in Kategorien mit
- * Community-Abstimmung, eine Stimme je Epic-Konto und Kategorie (endgueltig). Gebremst je Anschluss und Konto. Solange die Awards nicht oeffentlich
- * sind, gibt es diese Adresse nur fuer den Admin.
+ * Abstimmen darf nur ein angemeldetes, bestaetigtes CompHub-Konto (lib/awardsZugang waehler), nur waehrend der Abstimmung, nur fuer bestaetigte
+ * Nominierte; je Kategorie eine Stimme je Berliner Tag (Betreiber, 30.11.2026), die Stimmen sammeln sich. Gebremst je Anschluss und Konto.
+ * Vor dem Start (lib/awardsStart) gibt es diese Adresse nur fuer den Admin.
  */
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 const NEIN = { 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex' };
-const nein = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status, headers: NEIN });
+const nein = (error: string, status = 400, mehr: Record<string, unknown> = {}) => NextResponse.json({ ok: false, error, ...mehr }, { status, headers: NEIN });
+
+async function meineVonHeute(id: string, tag: string): Promise<Record<string, string>> {
+  const s = await liesTag(tag);
+  const meine: Record<string, string> = {};
+  for (const [k, wer] of Object.entries(s)) if (wer?.[id]) meine[k] = wer[id];
+  return meine;
+}
 
 export async function GET() {
   if (!await awardsSichtbar()) return nein('Not found', 404);
-  const epicId = await waehlerEpicId();
-  if (!epicId) return NextResponse.json({ ok: true, angemeldet: false, meine: {} }, { headers: NEIN });
+  const w = await waehler();
+  const tag = tagVon();
+  const grundlage = { tag, naechsterTag: naechsterTag() };
+  if (!w.ok) return NextResponse.json({ ok: true, darf: false, grund: w.grund, heute: {}, ...grundlage }, { headers: NEIN });
   try {
-    const s = await liesStimmen();
-    const meine: Record<string, string> = {};
-    for (const [k, wer] of Object.entries(s)) if (wer[epicId]) meine[k] = wer[epicId];
-    return NextResponse.json({ ok: true, angemeldet: true, meine }, { headers: NEIN });
+    return NextResponse.json({ ok: true, darf: true, grund: null, heute: await meineVonHeute(w.id, tag), ...grundlage }, { headers: NEIN });
   } catch {
     return nein('Votes are unavailable right now.', 424);
   }
@@ -36,9 +42,9 @@ export async function GET() {
 
 export async function POST(request: Request) {
   if (!await awardsSichtbar()) return nein('Not found', 404);
-  const epicId = await waehlerEpicId();
-  if (!epicId) return nein('Sign in with Epic Games to vote.', 401);
-  if (gebremst(anschlussAus(request), epicId)) return nein('Too many requests - please try again in a few minutes.');
+  const w = await waehler();
+  if (!w.ok) return nein(w.grund === 'abgemeldet' ? 'Sign in to vote.' : w.grund === 'unbestaetigt' ? 'Confirm your email address first.' : 'This account cannot vote.', 401);
+  if (gebremst(anschlussAus(request), w.id)) return nein('Too many requests - please try again in a few minutes.');
   const roh = await request.text();
   if (roh.length > 2_000) return nein('Invalid request.');
   let k: { kategorie?: unknown; nominierter?: unknown };
@@ -47,11 +53,15 @@ export async function POST(request: Request) {
     const awards = await liesAwards();
     const kat = awards.kategorien.find((x) => x.id === k.kategorie);
     if (!kat || !stimmtAb(kat)) return nein('This category has no community vote.');
-    if (!kat.nominierte.some((n) => n.id === k.nominierter)) return nein('Unknown nominee.');
+    if (!kat.nominierte.some((n) => n.id === k.nominierter && !n.entwurf)) return nein('Unknown nominee.');
     if (phaseVon(awards) !== 'abstimmung') return nein('Voting is not open.');
-    const r = await stimmeEintragen(kat.id, epicId, k.nominierter as string);
-    if (r === 'schon') return nein('You have already voted in this category.', 409);
-    return NextResponse.json({ ok: true }, { headers: NEIN });
+    const tag = tagVon();
+    const r = await stimmeEintragen(tag, kat.id, w.id, k.nominierter as string);
+    if (r === 'schon') {
+      const heute = (await meineVonHeute(w.id, tag).catch(() => ({} as Record<string, string>)))[kat.id] ?? null;
+      return nein('You already voted in this category today - you can vote again tomorrow.', 409, { heute, naechsterTag: naechsterTag() });
+    }
+    return NextResponse.json({ ok: true, naechsterTag: naechsterTag() }, { headers: NEIN });
   } catch {
     return nein('Your vote could not be saved - please try again.', 424);
   }
