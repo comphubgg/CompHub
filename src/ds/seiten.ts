@@ -31,6 +31,7 @@ export const BEREICHE: Record<'competitive' | 'community' | 'streamer' | 'admin'
       { titel: 'Now', seiten: [
         { pfad: '', titel: 'Overview', text: 'Live cup, next cups, rankings', haupt: true },
         { pfad: 'events', titel: 'Events', text: 'Every cup and live leaderboard', auch: ['match'], haupt: true },
+        { pfad: 'cup', titel: 'CompHub Cup', text: 'Register, vote the mode, $100 prize pool', haupt: true },
         { pfad: 'rankings', titel: 'Rankings', text: 'Power Rankings, top 10,000', auch: ['player'], haupt: true },
       ] },
       { titel: 'Stats', seiten: [
