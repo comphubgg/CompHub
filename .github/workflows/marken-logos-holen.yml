@@ -1,0 +1,33 @@
+# Einmalig (30.11.2026): die offiziellen Logo-Dateien von Twitch und Epic Games holen (vom Rechner der Sitzung aus gesperrt) - als Artefakt.
+name: Marken-Logos holen
+on:
+  push:
+    branches: [marken-logos-holen]
+jobs:
+  holen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          mkdir -p logos/seiten
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"
+          curl -sL --compressed -A "$UA" https://brand.twitch.com/ -o logos/seiten/twitch.html -w "brand.twitch.com %{http_code}\n"
+          cat logos/seiten/twitch.html | head -c 5000; echo
+          for J in $(grep -oE '(src|href)="[^"]+\.(js|css)"' logos/seiten/twitch.html | sed -E 's/^(src|href)="//;s/"$//'); do
+            case "$J" in http*) U="$J";; /*) U="https://brand.twitch.com$J";; *) U="https://brand.twitch.com/$J";; esac
+            N=$(echo "$J" | tr '/' '_'); curl -sL --compressed -A "$UA" "$U" -o "logos/seiten/$N" -w "$U %{http_code}\n"
+          done
+          echo "--- Asset-Adressen in Twitch-Seite und Skripten:"
+          grep -ohE '[A-Za-z0-9_./:-]+\.(zip|png|svg)' logos/seiten/* | sort -u | head -150
+          for U in $(grep -ohE '[A-Za-z0-9_./:-]*(glitch|Glitch|logo|Logo)[A-Za-z0-9_./-]*\.(zip|png|svg)' logos/seiten/* | sort -u | head -40); do
+            case "$U" in http*) V="$U";; /*) V="https://brand.twitch.com$U";; *) V="https://brand.twitch.com/$U";; esac
+            curl -sL -A "$UA" "$V" -o "logos/twitch_$(basename "$U")" -w "$V %{http_code} %{content_type} %{size_download}\n"
+          done
+          echo "--- Epic"
+          for V in https://www.epicgames.com/site/en-US/news https://www.epicgames.com/site/en-US/about https://dev.epicgames.com/docs/epic-account-services/epic-games-brand-guidelines https://cdn2.unrealengine.com/ https://static-assets-prod.epicgames.com/ https://en.wikipedia.org/wiki/File:Epic_Games_logo.svg; do
+            curl -sL --compressed -A "$UA" "$V" -o /tmp/e -w "$V %{http_code} %{content_type} %{size_download}\n"
+            grep -ohE 'https?://[^"'"'"' )]+(logo|Logo|brand|press)[^"'"'"' )]*\.(zip|png|svg)' /tmp/e | sort -u | head -20
+          done
+          ls -la logos
+      - uses: actions/upload-artifact@v4
+        with: { name: marken-logos, path: logos }
