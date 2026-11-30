@@ -5,7 +5,7 @@ import { kartenWahl } from '@/lib/creator';
 import { nachId, type Konto } from '@/lib/konten';
 import { sendeMail, versandDa } from '@/lib/mail';
 import {
-  pruefeAnmeldung, auszaehlen, teamsBilden, gruppenBilden, ersteAuswahl, stellung, drinText, nichtDrinText, startText,
+  pruefeAnmeldung, auszaehlen, alleStimmen, teamsBilden, gruppenBilden, ersteAuswahl, stellung, drinText, nichtDrinText, startText,
   MODI, CUP_NAME, CUP_ZIEL, CUP_X, SEITE,
 } from '@/lib/cupAnmeldung.mjs';
 import { handSetzen, teamVon, auftraegeBauen, vorfreundeMeldungen, freundHinweiseFaellig, lobbyNachrichtenFaellig } from '@/lib/cupLobby.mjs';
@@ -47,6 +47,8 @@ export interface CupStand {
    */
   drop?: { formen?: DropFlaeche[]; gesperrt?: boolean; teams?: Record<string, { form: string; zeit: number; vonHost?: boolean }> };
   anmeldungen: Record<string, CupEintrag>;
+  /** Modus-Stimmen je Konto-Id (seit 30.11.2026 darf jedes angemeldete CompHub-Konto waehlen, auch ohne Cup-Anmeldung). Oeffentlich nur gezaehlt. */
+  stimmen?: Record<string, { modus: Modus; zeit: number }>;
   /** Die Schluessel der ausgewaehlten Teams (sortierte Konto-Ids mit "+"). */
   auswahl: string[];
   /** Wer welche Nachricht schon hat - je Konto: wie und mit welchem Stand. */
@@ -123,7 +125,7 @@ const twitchVon = (k: Konto | null) => k?.dienste?.twitch ? (k.dienstNamen?.twit
 /** Die Auskunft fuer /cup: oeffentliche Zaehler, die eigene Anmeldung und - nur fuer den Admin - die ganze Liste. */
 export async function cupAuskunft(konto: Konto | null, admin: boolean) {
   const s = await liesCup();
-  const stimmen = auszaehlen(s.anmeldungen);
+  const stimmen = auszaehlen(alleStimmen(s.anmeldungen, s.stimmen));
   const liste = Object.values(s.anmeldungen).sort((a, b) => a.zeit - b.zeit);
   const eigen = konto ? s.anmeldungen[konto.id] : undefined;
   const gruppe = eigen ? gruppenBilden(s.anmeldungen).find((g) => g.spieler.some((x: CupEintrag) => x.id === eigen.id)) : undefined;
@@ -160,7 +162,7 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
     drop: s.cupTag || admin ? await cupDrop(s, konto) : null,
     ziel: CUP_ZIEL,
     follower: await cupFollower(),
-    stimmen: { zahl: stimmen.zahl, gesamt: stimmen.gesamt },
+    stimmen: { zahl: stimmen.zahl, gesamt: stimmen.gesamt, sieger: stimmen.sieger, vorn: stimmen.vorn },
     angemeldet: liste.length,
     streams,
     /** Wie der Lobby-Bot ins Team kommt (fuer die Anleitung auf /cup): Weg und ob der Partyleiter ihn befoerdern muss. */
@@ -171,9 +173,11 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
       epicName: konto.epicName ?? null,
       discord: Boolean(konto.dienste?.discord),
       twitch: twitchVon(konto),
+      /** Die eigene Modus-Stimme - auch ohne Cup-Anmeldung. */
+      stimme: (s.stimmen?.[konto.id]?.modus ?? eigen?.stimme ?? null) as Modus | null,
       anmeldung: eigen ? {
         mitspieler: eigen.mitspieler ?? [],
-        stimme: eigen.stimme ?? null,
+        stimme: s.stimmen?.[konto.id]?.modus ?? eigen.stimme ?? null,
         zeit: eigen.zeit,
         platz: liste.findIndex((a) => a.id === eigen.id) + 1,
         gruppe: ((gruppe?.spieler ?? []) as CupEintrag[]).filter((x) => x.id !== eigen.id).map((x) => x.epic),
@@ -244,9 +248,12 @@ export async function cupAbstimmen(k: Konto, modus: string): Promise<{ ok: boole
   let ergebnis: { ok: boolean; fehler?: string } = { ok: false };
   await aendereCup((s) => {
     if (s.phase !== 'offen') { ergebnis = { ok: false, fehler: 'The vote is closed.' }; return; }
+    // Jedes CompHub-Konto hat eine Stimme (Betreiber, 30.11.2026) - Anmeldung und Epic-Bestaetigung braucht nur, wer spielen will.
+    s.stimmen = s.stimmen ?? {};
+    s.stimmen[k.id] = { modus: modus as Modus, zeit: Date.now() };
+    // Angemeldete: auch auf der Anmeldung (die Admin-Liste zeigt sie dort).
     const a = s.anmeldungen[k.id];
-    if (!a) { ergebnis = { ok: false, fehler: 'Register first - then you can vote.' }; return; }
-    a.stimme = modus as Modus;
+    if (a) a.stimme = modus as Modus;
     ergebnis = { ok: true };
   });
   return ergebnis;
@@ -276,7 +283,7 @@ export async function cupSchliessen(gewaehlt?: string): Promise<{ ok: boolean; t
   const sperre = await sperrlisteLesen('comphub');
   await aendereCup((s) => {
     if (s.phase === 'geschlossen') { ergebnis = { ok: false, text: 'The vote is already closed.' }; return; }
-    const z = auszaehlen(s.anmeldungen);
+    const z = auszaehlen(alleStimmen(s.anmeldungen, s.stimmen));
     const modus = (MODUS_LISTE.includes(gewaehlt as Modus) ? gewaehlt : z.sieger) as Modus | null;
     if (!modus) { ergebnis = { ok: false, text: z.vorn.length ? `Tie between ${z.vorn.map((m) => MODI[m as Modus].name).join(' and ')} - pick the mode.` : 'No votes yet - pick the mode.' }; return; }
     s.phase = 'geschlossen';
@@ -292,7 +299,7 @@ export async function cupSchliessen(gewaehlt?: string): Promise<{ ok: boolean; t
     // Die Meldung in #cup-announcements - geht das nicht (Token), bleibt die Auswahl trotzdem stehen.
     const { cupAnkuendigen } = await import('@/lib/discord');
     const s = await liesCup();
-    const d = await cupAnkuendigen(startText(ergebnis.modus, auszaehlen(s.anmeldungen).zahl)).catch((e) => ({ ok: false, text: (e as Error).message }));
+    const d = await cupAnkuendigen(startText(ergebnis.modus, auszaehlen(alleStimmen(s.anmeldungen, s.stimmen)).zahl)).catch((e) => ({ ok: false, text: (e as Error).message }));
     ergebnis.text += ` Discord: ${d.text}`;
   }
   return ergebnis;

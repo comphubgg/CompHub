@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { teamsBilden, MODI } from '@/lib/cupAnmeldung.mjs';
 import { zustandText } from '@/lib/lobbyAuftraege.mjs';
-import type { Auskunft } from './page';
+import type { Auskunft } from './CupSeite';
 
 /*
  * Cup-Tag: die Lobby-Bots auf der Admin-Tafel (/cup). Gehobene Haende, Custom-Schluessel, "Dispatch", und je Team der Stand des Auftrags beim

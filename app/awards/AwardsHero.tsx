@@ -14,7 +14,8 @@ import Countdown from './Countdown';
 const CUPS = ['/hero/cup-performance.webp', '/hero/cup-division.webp', '/hero/cup-global.webp', '/hero/cup-reload.webp'];
 const KARTEN = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `/hero/karte-${n}.webp`);
 
-const STIL = `
+/** Die Buehne (Waende, Licht, Dunst, Boden) - auch fuer den Kopf von /cup (app/cup/CupBuehne). */
+export const STIL = `
 .awh{position:relative;isolation:isolate;overflow:hidden;min-height:600px;display:flex;align-items:center}
 .awh-buehne{position:absolute;inset:0;z-index:-1;perspective:1100px;perspective-origin:50% 42%;pointer-events:none}
 .awh-wand{position:absolute;top:4%;height:84%;width:64%;transform-style:preserve-3d}
@@ -46,7 +47,7 @@ const STIL = `
 @media (prefers-reduced-motion:reduce){.awh-raster{animation:none}}
 `;
 
-function Wand({ bilder, seite }: { bilder: string[]; seite: 'l' | 'r' }) {
+export function Wand({ bilder, seite }: { bilder: string[]; seite: 'l' | 'r' }) {
   return (
     <div className={`awh-wand ${seite}`}>
       <div className="awh-raster">
@@ -60,7 +61,7 @@ function Wand({ bilder, seite }: { bilder: string[]; seite: 'l' | 'r' }) {
 }
 
 /** Banner, Karten und Fotos reihum mischen - fest (gleiche Reihenfolge auf Server und Browser). */
-function mischen(fotos: string[], versatz: number): string[] {
+export function mischen(fotos: string[], versatz: number): string[] {
   const grund = [...CUPS, ...KARTEN];
   const aus: string[] = [];
   const n = Math.max(grund.length, fotos.length, 15);

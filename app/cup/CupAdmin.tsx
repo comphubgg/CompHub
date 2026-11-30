@@ -1,8 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { teamsBilden, auszaehlen, MODI } from '@/lib/cupAnmeldung.mjs';
-import type { Auskunft } from './page';
+import { teamsBilden, MODI } from '@/lib/cupAnmeldung.mjs';
+import type { Auskunft } from './CupSeite';
 import LobbyTafel from './LobbyTafel';
 import DropKarte from '@/app/components/drop/DropKarte';
 import SperrlisteTafel from '@/app/components/SperrlisteTafel';
@@ -24,7 +24,8 @@ export default function CupAdmin({ stand, neu }: { stand: Auskunft; neu: () => P
   const [karte, setKarte] = useState(a.karte);
 
   const alle = useMemo(() => Object.fromEntries(a.anmeldungen.map((x) => [x.id, x])), [a.anmeldungen]);
-  const z = auszaehlen(alle);
+  // Die Zaehlung aller Stimmen (seit 30.11.2026 jedes CompHub-Konto, nicht nur Angemeldete) - vom Server, wie fuer alle.
+  const z = stand.stimmen;
   const ansicht: Modus = (stand.modus as Modus | null) ?? (wahl || (z.sieger as Modus | null) || 'duo');
   const teams = teamsBilden(alle, ansicht);
   const geschlossen = stand.phase === 'geschlossen';
