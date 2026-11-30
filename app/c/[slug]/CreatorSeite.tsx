@@ -1,8 +1,10 @@
 'use client';
 
 /*
- * Die oeffentliche Seite eines Creators (Betreiber, 30.11.2026): Profil (Banner, Avatar, Bio, Socials), Twitch-Player wenn live, dazu die
- * Sessions - laufend, kommend, vergangen - je mit Link auf ihre Seite (Anmeldung, Drop Map, Leaderboard, Endkarte).
+ * Die oeffentliche Seite eines Creators (Betreiber, 30.11.2026) - in Reitern statt einer langen Seite (app/components/event/EventReiter, ?tab=):
+ *   Home      Twitch-Player wenn live, die laufende bzw. naechste Session, das letzte Ergebnis
+ *   Sessions  kommende und vergangene Sessions, je mit Link auf ihre Seite
+ *   About     Bio, Socials, so funktioniert es
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -10,6 +12,8 @@ import Link from 'next/link';
 import Fusszeile from '@/app/components/Fusszeile';
 import { sichtbarerTakt } from '@/app/lib/takt';
 import { Kopf, TwitchLive, DemoHinweis, karte, randKnopf, datum, type CreatorKopf, type Twitch } from '../Teile';
+import EventReiter, { useReiter } from '@/app/components/event/EventReiter';
+import EventRahmen from '@/app/components/event/EventRahmen';
 
 interface SessionKurz {
   id: string; name: string; beginn: number; modusName: string; spieleZahl: number; gespielt: number; zugang: string; anmeldungOffen: boolean;
@@ -39,9 +43,14 @@ function SessionKarte({ slug, s }: { slug: string; s: SessionKurz }) {
   );
 }
 
+const REITER = ['home', 'sessions', 'about'] as const;
+type ReiterId = typeof REITER[number];
+const SOCIAL_NAMEN: Record<string, string> = { x: 'X', youtube: 'YouTube', tiktok: 'TikTok', twitch: 'Twitch', instagram: 'Instagram', discord: 'Discord', website: 'Website' };
+
 export default function CreatorSeite({ slug }: { slug: string }) {
   const [d, setD] = useState<Antwort | null>(null);
   const [fehler, setFehler] = useState('');
+  const [reiter, waehle] = useReiter<ReiterId>(REITER, 'home');
   const holen = useCallback(async () => {
     try {
       const r = await fetch(`/api/creator?slug=${encodeURIComponent(slug)}`, { cache: 'no-store', credentials: 'include' });
@@ -58,43 +67,70 @@ export default function CreatorSeite({ slug }: { slug: string }) {
   const live = d.sessions.filter((s) => s.phase === 'live');
   const kommend = d.sessions.filter((s) => s.phase === 'kommt');
   const vorbei = d.sessions.filter((s) => s.phase === 'vorbei').reverse();
+  const bio = d.creator.bio || d.twitch?.bio || '';
+  const socials = { ...(d.creator.twitch ? { twitch: `https://www.twitch.tv/${d.creator.twitch}` } : {}), ...d.creator.socials };
+
+  const liste = (titel: string, eintraege: SessionKurz[], leer: string) => (
+    <div>
+      <h2 className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">{titel} <span className="text-slate-600">{eintraege.length || ''}</span></h2>
+      {eintraege.length
+        ? <div className="mt-3 grid gap-3 sm:grid-cols-2">{eintraege.map((s) => <SessionKarte key={s.id} slug={slug} s={s} />)}</div>
+        : <p className="mt-2 text-sm text-slate-500">{leer}</p>}
+    </div>
+  );
 
   return (
     <main className="min-h-screen bg-zinc-950 pb-4 text-slate-100">
-      <Kopf c={d.creator} twitch={d.twitch} rechts={d.verwalter ? <Link href={`/c/${slug}/manage`} prefetch={false} className={randKnopf}>Manage</Link> : null} />
-      <div className="mx-auto mt-8 max-w-5xl space-y-8 px-4 pb-12">
+      <Kopf c={d.creator} twitch={d.twitch} kurz rechts={d.verwalter ? <Link href={`/c/${slug}/manage`} prefetch={false} className={randKnopf}>Manage</Link> : null} />
+      <div className="mx-auto mt-6 max-w-5xl space-y-5 px-4 pb-12">
         {d.creator.demo && <DemoHinweis />}
-        {d.twitch?.live && <TwitchLive twitch={d.twitch} />}
-
-        {live.length > 0 && (
-          <section>
-            <h2 className="schrift-anzeige text-2xl font-extrabold">Live now</h2>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">{live.map((s) => <SessionKarte key={s.id} slug={slug} s={s} />)}</div>
-          </section>
-        )}
-
-        <section>
-          <h2 className="schrift-anzeige text-2xl font-extrabold">Upcoming customs</h2>
-          {kommend.length
-            ? <div className="mt-4 grid gap-3 sm:grid-cols-2">{kommend.map((s) => <SessionKarte key={s.id} slug={slug} s={s} />)}</div>
-            : <p className="mt-3 text-sm text-slate-400">No upcoming session right now{d.creator.twitch ? ' - follow the stream to hear about the next one.' : '.'}</p>}
-        </section>
-
-        <section>
-          <h2 className="schrift-anzeige text-2xl font-extrabold">Past sessions</h2>
-          {vorbei.length
-            ? <div className="mt-4 grid gap-3 sm:grid-cols-2">{vorbei.map((s) => <SessionKarte key={s.id} slug={slug} s={s} />)}</div>
-            : <p className="mt-3 text-sm text-slate-400">No past sessions yet.</p>}
-        </section>
-
-        <section className={`${karte} text-sm text-slate-400`}>
-          <h2 className="text-sm font-bold uppercase tracking-[0.16em] text-slate-300">How it works</h2>
-          <ol className="mt-3 grid gap-2 sm:grid-cols-3">
-            <li><b className="text-slate-200">1. Sign up</b> with your free CompHub account and your verified Epic account - the session is bound to it, links can&apos;t be passed on.</li>
-            <li><b className="text-slate-200">2. Claim your drop</b> on the session&apos;s drop map and join the custom lobby the host shares.</li>
-            <li><b className="text-slate-200">3. Results</b> come from the host&apos;s replay of each game - the leaderboard updates by itself.</li>
-          </ol>
-        </section>
+        <div>
+          <EventReiter reiter={[
+            { id: 'home', titel: 'Home', live: Boolean(d.twitch?.live || live.length) },
+            { id: 'sessions', titel: 'Sessions', zahl: d.sessions.length || null },
+            { id: 'about', titel: 'About' },
+          ]} aktiv={reiter} waehle={(r) => waehle(r)} label="Creator" />
+          <EventRahmen>
+            <div className="space-y-6 py-5 sm:px-5">
+              {reiter === 'home' && (
+                <>
+                  {d.twitch?.live && <TwitchLive twitch={d.twitch} />}
+                  {live.length > 0 && liste('Live now', live, '')}
+                  {!live.length && liste('Next session', kommend.slice(0, 2), `No upcoming session right now${d.creator.twitch ? ' - follow the stream to hear about the next one.' : '.'}`)}
+                  {vorbei[0] && liste('Latest result', vorbei.slice(0, 1), '')}
+                  {(kommend.length > 2 || vorbei.length > 1) && <button type="button" onClick={() => waehle('sessions')} className="text-sm font-semibold text-sky-400 hover:underline">All sessions →</button>}
+                </>
+              )}
+              {reiter === 'sessions' && (
+                <>
+                  {live.length > 0 && liste('Live now', live, '')}
+                  {liste('Upcoming', kommend, 'No upcoming session right now.')}
+                  {liste('Past', vorbei, 'No past sessions yet.')}
+                </>
+              )}
+              {reiter === 'about' && (
+                <>
+                  {bio ? <p className="max-w-3xl whitespace-pre-line text-sm leading-relaxed text-slate-300">{bio}</p> : <p className="text-sm text-slate-500">No bio yet.</p>}
+                  {Object.keys(socials).length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {Object.entries(socials).map(([k, url]) => (
+                        <a key={k} href={url} target="_blank" rel="noreferrer noopener" className="rounded-full border border-zinc-700 px-3 py-1 text-xs font-semibold text-slate-300 transition hover:border-sky-500/60 hover:text-sky-300">{SOCIAL_NAMEN[k] ?? k}</a>
+                      ))}
+                    </div>
+                  )}
+                  <div className={`${karte} text-sm text-slate-400`}>
+                    <h2 className="text-sm font-bold uppercase tracking-[0.16em] text-slate-300">How it works</h2>
+                    <ol className="mt-3 grid gap-2 sm:grid-cols-3">
+                      <li><b className="text-slate-200">1. Sign up</b> with your free CompHub account and your verified Epic account - the session is bound to it, links can&apos;t be passed on.</li>
+                      <li><b className="text-slate-200">2. Claim your drop</b> on the session&apos;s drop map and join the custom lobby the host shares.</li>
+                      <li><b className="text-slate-200">3. Results</b> come from the host&apos;s replay of each game - the leaderboard updates by itself.</li>
+                    </ol>
+                  </div>
+                </>
+              )}
+            </div>
+          </EventRahmen>
+        </div>
       </div>
       <Fusszeile />
     </main>

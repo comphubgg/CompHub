@@ -659,7 +659,8 @@ if (SENDEN) {
   // Die Teile von GitHub (app/api/sofort/match) alle drei Sekunden aus dem Eingang nehmen.
   setInterval(() => { try { eingangNehmen(); } catch (e) { log(`Eingang: ${e.message}`); } }, 3_000);
   // Creator-Seiten (30.11.2026): hochgeladene Replays von Custom Games aus dem Eingang lesen (lib/creatorReplay.mjs) - eines nach dem anderen.
-  setInterval(() => { creatorReplaysNehmen({ eingang: EINGANG, ziel: LIVE_ORT, leser: fs.existsSync(SCHADEN_LESER) ? SCHADEN_LESER : null, log }).catch((e) => log(`Creator-Replays: ${e.message}`)); }, 5_000);
+  // Alle 2 s nachsehen (ein readdir) - frueher 5 s; die Wartezeit bis zum Lesen war damit im Mittel 2,5 s (Messung 30.11.2026).
+  setInterval(() => { creatorReplaysNehmen({ eingang: EINGANG, ziel: LIVE_ORT, leser: fs.existsSync(SCHADEN_LESER) ? SCHADEN_LESER : null, log }).catch((e) => log(`Creator-Replays: ${e.message}`)); }, 2_000);
   void bauer();
 }
 if (NUR_BAUEN) await new Promise(() => {});

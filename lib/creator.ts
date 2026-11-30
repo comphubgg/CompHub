@@ -6,7 +6,7 @@ import { standardFlaechen } from '@/lib/dropStandard';
 import { BR_RAHMEN, type Rahmen } from '@/lib/zonenKarte';
 import { RELOAD_INSELN } from '@/app/replays/inselKarten';
 import {
-  MODI, STANDARD_PLATZ, STANDARD_ELIM, ZUGAENGE, slugPruefen, wertungLesen, bestenliste, topKonten, anmeldungPruefen, teamName,
+  MODI, STANDARD_PLATZ, STANDARD_ELIM, ZUGAENGE, platzAusBereichen, preisePruefen, vorlageVon, slugPruefen, wertungLesen, bestenliste, topKonten, anmeldungPruefen, teamName,
   teamsAusAnmeldungen, sessionPhase, manuellPruefen, epicIdNorm,
 } from '@/lib/creatorWertung.mjs';
 
@@ -52,7 +52,13 @@ export interface Anmeldung {
   drop?: { form?: string; x?: number; y?: number; zeit: number; vonHost?: boolean };
 }
 
-export interface SpielTeam { platz: number | null; spieler: Array<{ epicId: string | null; name: string; elims: number; schaden?: number }> }
+export interface SpielTeam {
+  platz: number | null;
+  spieler: Array<{ epicId: string | null; name: string; elims: number; schaden?: number; genommen?: number; treffer?: number; krit?: number; sturmSek?: number; strecke?: number }>;
+}
+/** Die weiteren Replay-Werte eines Spielers fuer die Statistik-Kacheln - nur die vorhandenen. */
+const extraWerte = (x: SpielTeam['spieler'][number]) => Object.fromEntries((['genommen', 'treffer', 'krit', 'sturmSek', 'strecke'] as const)
+  .filter((f) => Number.isFinite(x[f])).map((f) => [f, x[f] as number]));
 export interface Spiel {
   nr: number;
   quelle: 'replay' | 'manuell';
@@ -64,9 +70,13 @@ export interface Spiel {
   landungen?: Array<{ epicId: string | null; name: string; x: number; y: number }>;
   tode?: Array<{ epicId: string | null; name: string; x: number; y: number; platz: number | null }>;
   zonen?: Array<{ x: number; y: number; r: number }>;
+  /** Der Upload, aus dem das Spiel kam (Name im Eingang) - gegen doppeltes Uebernehmen. */
+  upload?: string;
   /** Woher die Daten stammen, wenn nicht aus einem eigenen Upload (Demo: ein echtes Turnier-Match aus den CompHub-Replays). */
   herkunft?: string;
 }
+
+export interface Preis { id: string; art: string; von: number | null; bis: number | null; name: string; text: string; betrag: string; bild: string | null }
 
 export interface CreatorSession {
   id: string;
@@ -75,7 +85,10 @@ export interface CreatorSession {
   modus: Modus;
   spieleZahl: number;
   karte: string;
-  wertung: { platz: number[]; elim: number };
+  /** Punkte je Platz (1..n), je Elim und - optional - hoechstens so viele Elims je Spiel (lib/creatorWertung). */
+  wertung: { platz: number[]; elim: number; elimMax?: number | null };
+  /** Eigene Preise des Creators (lib/creatorWertung preisePruefen) - nie CompHub-Leistungen. */
+  preise?: Preis[];
   qualiText: string;
   zugang: Zugang;
   anmeldungOffen: boolean;
@@ -86,7 +99,7 @@ export interface CreatorSession {
   spiele: Spiel[];
   beendet?: boolean;
   /** Ausstehende Replay-Uploads: Name im Eingang -> Spielnummer. */
-  uploads?: Record<string, { nr: number; zeit: number; datei: string; groesse: number }>;
+  uploads?: Record<string, { nr: number; zeit: number; datei: string; groesse: number; hash?: string }>;
   /** Eigener Satz Formen der Drop Map - fehlt: der Standard der Insel (lib/dropStandard). Beim ersten Beanspruchen wird der Standard hier festgehalten. */
   formen?: DropFlaeche[];
   /** Drop Map gesperrt: Spieler koennen ihre Stelle nicht mehr waehlen. */
@@ -278,10 +291,22 @@ async function sessionFelder(e: Record<string, unknown>, alt?: CreatorSession): 
     if (!k) return { fehler: 'Pick a map.' };
     f.karte = k.id;
   }
-  if (e.platz !== undefined || e.elim !== undefined || !alt) {
-    const w = wertungLesen(e.platz ?? alt?.wertung.platz ?? STANDARD_PLATZ, e.elim ?? alt?.wertung.elim ?? STANDARD_ELIM);
+  if (e.bereiche !== undefined) {
+    // Der Punkte-Editor schickt Bereiche ("2-5: 50") - daraus die Platzpunkte (lib/creatorWertung platzAusBereichen).
+    const b = platzAusBereichen(e.bereiche);
+    if (b.fehler) return { fehler: b.fehler };
+    e.platz = b.platz;
+  }
+  if (e.platz !== undefined || e.elim !== undefined || e.elimMax !== undefined || !alt) {
+    const w = wertungLesen((e.platz ?? alt?.wertung.platz ?? STANDARD_PLATZ) as number[] | string, e.elim ?? alt?.wertung.elim ?? STANDARD_ELIM,
+      e.elimMax !== undefined ? (e.elimMax as number | null) : (alt?.wertung.elimMax ?? null));
     if (w.fehler) return { fehler: w.fehler };
     f.wertung = w.wertung!;
+  }
+  if (e.preise !== undefined) {
+    const p = preisePruefen(e.preise);
+    if (p.fehler) return { fehler: p.fehler };
+    f.preise = p.preise!;
   }
   if (e.qualiText !== undefined) f.qualiText = String(e.qualiText ?? '').trim().slice(0, 400);
   if (e.zugang !== undefined || !alt) {
@@ -324,6 +349,25 @@ export async function sessionAendern(slug: string, id: string, e: Record<string,
     if (e.beendet !== undefined) x.beendet = Boolean(e.beendet);
     return { ok: true };
   });
+}
+
+/** Admin: einen Preis entfernen - mit seinem Bild (Text und Bild sind oeffentliche Inhalte des Creators). */
+export async function preisEntfernen(slug: string, sessionId: string, preisId: string): Promise<boolean> {
+  let bild: string | null = null;
+  const ok = await aendereSessions(slug, (liste) => {
+    const s = liste.find((x) => x.id === sessionId);
+    const p = s?.preise?.find((x) => x.id === preisId);
+    if (!s || !p) return false;
+    bild = p.bild;
+    s.preise = s.preise!.filter((x) => x.id !== preisId);
+    return true;
+  });
+  const datei = (bild as string | null)?.match(/datei=(creator-preise\/[a-z0-9-]+\.webp)$/)?.[1];
+  if (ok && datei) {
+    const { speicher } = await import('@/lib/ablage');
+    await speicher.loesche(datei).catch(() => {});
+  }
+  return ok;
 }
 
 export async function sessionLoeschen(slug: string, id: string): Promise<boolean> {
@@ -545,7 +589,7 @@ export async function spielLoeschen(slug: string, id: string, nr: number): Promi
   });
 }
 
-export async function uploadMerken(slug: string, id: string, name: string, eintrag: { nr: number; datei: string; groesse: number } | null) {
+export async function uploadMerken(slug: string, id: string, name: string, eintrag: { nr: number; datei: string; groesse: number; hash?: string } | null) {
   await aendereSessions(slug, (liste) => {
     const s = liste.find((x) => x.id === id);
     if (!s) return;
@@ -611,6 +655,26 @@ export async function creatorAuskunft(slug: string) {
 }
 
 /** Eine Session fuer /c/<slug>/<id>: alles Oeffentliche, die eigene Anmeldung und - fuer den Creator - die Liste mit Konten. */
+/*
+ * Fuer die Reiter der Session-Seite (Leaderboard nach Spiel N, Player/Team Stats, "nur mein Team") rechnet der Browser selbst (lib/creatorWertung
+ * bestenliste). Dafuer braucht jeder Spieler einen festen Schluessel - nicht die Epic-Konto-Id (die sieht nur der Creator), sondern ein Kuerzel daraus.
+ */
+const spielerKuerzel = (slug: string, epicId: string | null | undefined) =>
+  epicId ? crypto.createHash('sha256').update(`${slug}:${epicId}`).digest('hex').slice(0, 12) : null;
+
+/** Laender je Epic-Konto (Spielerprofile, sonst Epics Flagge) - zehn Minuten gemerkt. */
+async function laenderKarte(): Promise<Map<string, string>> {
+  const { gecacht } = await import('@/lib/epicCups');
+  return gecacht('creator-laender', 600_000, async () => {
+    const { profilKarte } = await import('@/lib/ergebnisPosts');
+    const k = await profilKarte();
+    const raus = new Map<string, string>();
+    for (const [id, p] of k.profile) if ((p as { land?: string }).land) raus.set(id, String((p as { land?: string }).land).toLowerCase());
+    for (const [id, e] of k.ersatz) if (e.land && !raus.has(id)) raus.set(id, e.land.toLowerCase());
+    return raus;
+  }).catch(() => new Map<string, string>());
+}
+
 export async function sessionAuskunft(slug: string, id: string, k: Konto | null, verwalter: boolean) {
   const c = await creatorNach(slug);
   if (!c) return null;
@@ -621,6 +685,17 @@ export async function sessionAuskunft(slug: string, id: string, k: Konto | null,
   const teams = teamsAusAnmeldungen(s.anmeldungen, s.modus);
   const eigen = k ? s.anmeldungen[k.id] : undefined;
   const liste = bestenliste(s.spiele, s.wertung);
+  const laender = await laenderKarte();
+  const landVon = (epicId: string | null | undefined) => (epicId && /^[a-z]{2}$/.test(laender.get(epicId) ?? '') ? laender.get(epicId)! : null);
+  const kz = (epicId: string | null | undefined) => spielerKuerzel(c.slug, epicId);
+  // Streams: Twitch der bestaetigten Spieler, die Twitch an ihr Konto gehaengt haben (wie die Watch-Party auf /cup).
+  const streams: Array<{ epic: string; twitch: string }> = [];
+  for (const a of Object.values(s.anmeldungen).filter((x) => x.status === 'drin')) {
+    const { nachId } = await import('@/lib/konten');
+    const kk = await nachId(a.kontoId);
+    const tw = kk?.dienste?.twitch ? kk.dienstNamen?.twitch : null;
+    if (tw && /^[a-z0-9_]{3,25}$/i.test(tw)) streams.push({ epic: a.epic, twitch: tw.toLowerCase() });
+  }
   // Der eigene Lobby-Bot (Vorab-Freundschaft), wenn man drin ist und der Dienst ihn kennt.
   let vorfreund: { botName: string | null; zustand: string | null; text: string } | null = null;
   if (eigen?.status === 'drin' && !s.demo && sessionPhase(s) !== 'vorbei' && /^[0-9a-f]{32}$/.test(eigen.epicId)) {
@@ -632,19 +707,20 @@ export async function sessionAuskunft(slug: string, id: string, k: Konto | null,
   return {
     creator: { slug: c.slug, name: c.name, avatar: c.avatar, twitch: c.twitch, demo: Boolean(c.demo), unlisted: c.unlisted },
     session: {
-      ...sessionKurz(s), wertung: s.wertung, qualiText: s.qualiText,
+      ...sessionKurz(s), wertung: { ...s.wertung, elimMax: s.wertung.elimMax ?? null }, vorlage: vorlageVon(s.wertung), preise: s.preise ?? [], qualiText: s.qualiText,
       karteTitel: karte?.titel ?? s.karte, karteArt: karte?.art ?? null, kalibriert: Boolean(karte?.rahmen),
       qualiQuelle: s.qualiQuelle ? { ...s.qualiQuelle, name: alle.find((x) => x.id === s.qualiQuelle!.session)?.name ?? null } : null,
       qualifiziertZahl: s.qualifiziert.length,
     },
-    teams: teams.map((t) => ({ name: t.name, spieler: (t.mitglieder as Anmeldung[]).map((m) => m.epic) })),
+    teams: teams.map((t) => ({ name: t.name, spieler: (t.mitglieder as Anmeldung[]).map((m) => m.epic), k: (t.mitglieder as Anmeldung[]).map((m) => kz(m.epicId)), land: (t.mitglieder as Anmeldung[]).map((m) => landVon(m.epicId)) })),
+    streams,
     warteZahl: Object.values(s.anmeldungen).filter((a) => a.status === 'wartet').length,
     drop: await dropMap(s, karte, k?.id ?? null),
     bestenliste: liste.map((z) => ({ ...z, spieler: z.spieler.map((x) => ({ name: x.name, elims: x.elims, schaden: x.schaden || null })), schluessel: undefined })),
     spiele: s.spiele.map((sp) => ({
       nr: sp.nr, quelle: sp.quelle, zeit: sp.zeit, herkunft: sp.herkunft ?? null, menschen: sp.menschen ?? sp.teams.reduce((a, t) => a + t.spieler.length, 0),
       laengeSek: sp.laengeSek ?? null,
-      teams: sp.teams.slice(0, 100).map((t) => ({ platz: t.platz, spieler: t.spieler.map((x) => ({ name: x.name, elims: x.elims, schaden: x.schaden ?? null })) })),
+      teams: sp.teams.slice(0, 100).map((t) => ({ platz: t.platz, spieler: t.spieler.map((x) => ({ name: x.name, elims: x.elims, schaden: x.schaden ?? null, k: kz(x.epicId), land: landVon(x.epicId), ...extraWerte(x) })) })),
       endkarte: endKarte(sp, karte),
     })),
     karteBild: karte?.bild ?? null,
@@ -654,6 +730,8 @@ export async function sessionAuskunft(slug: string, id: string, k: Konto | null,
       epicName: k.epicName ?? null,
       qualifiziert: s.zugang !== 'qualifiziert' || s.qualifiziert.includes(epicIdNorm(k.epicId)),
       anmeldung: eigen ? { status: eigen.status, team: eigen.team, drop: eigen.drop ?? null, zeit: eigen.zeit } : null,
+      /** Der eigene Spieler-Schluessel (fuer "nur mein Team"). */
+      k: k.epicId ? kz(epicIdNorm(k.epicId)) : null,
       vorfreund,
     } : null,
     verwalter: verwalter ? {

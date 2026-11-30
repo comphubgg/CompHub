@@ -8,6 +8,7 @@ import { kontoAus, nachId } from '@/lib/konten';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import { DATEN_ORT } from '@/lib/datenOrt';
 import { darfCreator, sessionsVon, spielSetzen, uploadMerken } from '@/lib/creator';
+import { liesJson, schreibJson } from '@/lib/ablage';
 import { webEingang, webErgebnis, webDienstStand, leserPfad, liesReplay, istReplay, MAX_BYTES, NAME_MUSTER, ERGEBNIS } from '@/lib/creatorReplay.mjs';
 
 /*
@@ -16,6 +17,10 @@ import { webEingang, webErgebnis, webDienstStand, leserPfad, liesReplay, istRepl
  *
  *   PUT ?slug=&session=&nr=   Rumpf = die .replay-Datei (hoechstens 80 MB)  -> { ok, name }
  *   GET ?slug=&session=&name=                                                -> { fertig, ok, fehler } - uebernimmt das Ergebnis in die Session
+ *
+ * Zwischenspeicher (30.11.2026): das gelesene Spiel liegt je Inhalt (SHA-256 der Datei) unter creator-replay-cache/<hash>.json. Kommt dieselbe Datei
+ * noch einmal (erneut hochgeladen, anderes Spiel derselben Datei, zweite Session), wird nichts gelesen - das Spiel steht sofort da. Punkte werden
+ * nie hier gerechnet: die Seite rechnet das Leaderboard aus den gespeicherten Spielen, ein Wechsel der Wertung liest kein Replay neu.
  *   GET ?bereit=1                                                            -> kann dieser Server Replays lesen lassen? (ohne Anmeldung, nur ja/nein)
  */
 
@@ -28,6 +33,7 @@ const LOKAL = path.join(DATEN_ORT, 'creator-eingang');
 const LOKAL_ERGEBNIS = path.join(DATEN_ORT, ERGEBNIS);
 /** So lange wird auf den Leser gewartet, dann gilt der Upload als gescheitert (erneut hochladen geht immer). */
 const GEDULD_MS = 20 * 60_000;
+const cacheName = (hash: string) => `creator-replay-cache/${hash}.json`;
 
 async function pruefen(p: URLSearchParams) {
   const slug = (p.get('slug') ?? '').toLowerCase();
@@ -63,6 +69,7 @@ export async function PUT(request: Request) {
   const teil = path.join(ordner, `${name}.replay.part`);
   // Gestreamt auf die Platte - eine Datei von 30 MB liegt so nie ganz im Speicher.
   let bytes = 0; let kopf: Buffer | null = null;
+  const pruef = crypto.createHash('sha256');
   try {
     await new Promise<void>((fertig, daneben) => {
       const aus = fs.createWriteStream(teil);
@@ -70,6 +77,7 @@ export async function PUT(request: Request) {
       ein.on('data', (stueck: Buffer) => {
         if (!kopf) kopf = stueck.subarray(0, 4);
         bytes += stueck.length;
+        pruef.update(stueck);
         if (bytes > MAX_BYTES) { ein.destroy(new Error('zu gross')); }
       });
       ein.on('error', daneben); aus.on('error', daneben); aus.on('finish', () => fertig());
@@ -83,9 +91,20 @@ export async function PUT(request: Request) {
     fs.rmSync(teil, { force: true });
     return NextResponse.json({ ok: false, fehler: 'This is not a Fortnite replay file (.replay).' }, { status: 400, headers: nie });
   }
+  const hash = pruef.digest('hex');
+  // Schon einmal gelesen? Dann sofort aus dem Zwischenspeicher - ohne Leser.
+  const vorher = await liesJson<{ spiel?: Record<string, unknown> } | null>(cacheName(hash), null).catch(() => null);
+  if (vorher?.spiel) {
+    fs.rmSync(teil, { force: true });
+    const sp = vorher.spiel as unknown as Parameters<typeof spielSetzen>[2];
+    const r = await spielSetzen(slug, s.id, { ...sp, nr, quelle: 'replay' });
+    return NextResponse.json({ ...r, name, bytes, fertig: true, aus: 'cache', spieler: (sp as { menschen?: number }).menschen ?? null }, { headers: nie });
+  }
   const datei = path.join(ordner, `${name}.replay`);
+  fs.writeFileSync(path.join(ordner, `${name}.hash`), hash);
   fs.renameSync(teil, datei);
-  await uploadMerken(slug, s.id, name, { nr, datei: String(p.get('datei') ?? 'replay').slice(0, 80), groesse: bytes });
+  // Nur fuer die Anzeige im Creator-Admin (Upload laeuft noch) - die Uebernahme braucht den Eintrag nicht (Nummer im Namen, Pruefsumme daneben).
+  await uploadMerken(slug, s.id, name, { nr, datei: String(p.get('datei') ?? 'replay').slice(0, 80), groesse: bytes, hash }).catch(() => {});
   if (leser) {
     // Lokal: selbst lesen, das Ergebnis liegt dann wie beim Dienst "live" bereit.
     void liesReplay(datei, leser).then((r) => {
@@ -114,22 +133,37 @@ export async function GET(request: Request) {
   const name = p.get('name') ?? '';
   if (!NAME_MUSTER.test(name)) return NextResponse.json({ ok: false, fehler: 'Unknown upload.' }, { status: 400, headers: nie });
   const auftrag = s.uploads?.[name];
+  /*
+   * Spielnummer und Inhalts-Pruefsumme stehen auch ausserhalb der Session: die Nummer im Namen (__g<nr>__), die Pruefsumme neben der Datei im Eingang
+   * (<name>.hash). Gemessen 30.11.2026: sechs Uploads zugleich in dieselbe Session - einer der sechs Eintraege in "uploads" ging beim gleichzeitigen
+   * Schreiben verloren, und das fertig gelesene Spiel waere nie in die Session gekommen. Darum haengt die Uebernahme nicht mehr an diesem Eintrag.
+   */
+  const nr = auftrag?.nr ?? Number(name.match(/__g(\d{1,2})__/)?.[1]);
+  const ordner = webEingang() ?? LOKAL;
+  const hashDatei = path.join(ordner, `${name}.hash`);
+  const hash = auftrag?.hash ?? (() => { try { return fs.readFileSync(hashDatei, 'utf8').trim(); } catch { return ''; } })();
   let roh: { ok: boolean; fehler?: string; spiel?: Record<string, unknown> } | null = null;
   for (const ort of [webErgebnis(), LOKAL_ERGEBNIS]) {
     try { roh = JSON.parse(fs.readFileSync(path.join(ort, `${name}.json`), 'utf8')); break; } catch { /* naechster Ort */ }
   }
   if (!roh) {
-    if (!auftrag) return NextResponse.json({ ok: true, fertig: true, schon: true }, { headers: nie });
-    if (Date.now() - auftrag.zeit > GEDULD_MS) {
+    const wartet = fs.existsSync(path.join(ordner, `${name}.replay`));
+    if (!auftrag && !wartet) return NextResponse.json({ ok: true, fertig: true, schon: true }, { headers: nie });
+    const seit = auftrag?.zeit ?? (() => { try { return fs.statSync(path.join(ordner, `${name}.replay`)).mtimeMs; } catch { return Date.now(); } })();
+    if (Date.now() - seit > GEDULD_MS) {
       await uploadMerken(slug, s.id, name, null);
       return NextResponse.json({ ok: false, fertig: true, fehler: 'The replay reader did not answer in 20 minutes - upload the file again or enter the results by hand.' }, { headers: nie });
     }
-    return NextResponse.json({ ok: true, fertig: false, seit: auftrag.zeit }, { headers: nie });
+    return NextResponse.json({ ok: true, fertig: false, seit }, { headers: nie });
   }
-  if (!auftrag) return NextResponse.json({ ok: true, fertig: true, schon: true }, { headers: nie });
-  await uploadMerken(slug, s.id, name, null);
+  // Schon uebernommen (zweite Abfrage, zweiter Tab)?
+  if (s.spiele.some((x) => x.nr === nr && x.upload === name)) return NextResponse.json({ ok: true, fertig: true, schon: true, nr }, { headers: nie });
+  if (!Number.isInteger(nr) || nr < 1) return NextResponse.json({ ok: false, fertig: true, fehler: 'Unknown game number.' }, { headers: nie });
+  if (auftrag) await uploadMerken(slug, s.id, name, null);
+  fs.rmSync(hashDatei, { force: true });
   if (!roh.ok || !roh.spiel) return NextResponse.json({ ok: false, fertig: true, fehler: roh.fehler ?? 'The replay could not be read.' }, { headers: nie });
   const sp = roh.spiel as unknown as Parameters<typeof spielSetzen>[2];
-  const r = await spielSetzen(slug, s.id, { ...sp, nr: auftrag.nr, quelle: 'replay' });
-  return NextResponse.json({ ...r, fertig: true, nr: auftrag.nr, spieler: (sp as { menschen?: number }).menschen ?? null }, { headers: nie });
+  const r = await spielSetzen(slug, s.id, { ...sp, nr, quelle: 'replay', upload: name });
+  if (/^[0-9a-f]{64}$/.test(hash)) await schreibJson(cacheName(hash), { spiel: roh.spiel, zeit: Date.now() }).catch(() => {});
+  return NextResponse.json({ ...r, fertig: true, nr, spieler: (sp as { menschen?: number }).menschen ?? null }, { headers: nie });
 }

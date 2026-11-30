@@ -12,7 +12,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { teamsAusAnmeldungen, platzPunkteLesen, wertungText } from '@/lib/creatorWertung.mjs';
+import { teamsAusAnmeldungen, wertungText } from '@/lib/creatorWertung.mjs';
+import Punkte from './Punkte';
+import Preise from './Preise';
 import { karte, knopf, randKnopf, eingabe, datum } from '../../Teile';
 import SperrlisteTafel, { type SperrEintragSicht } from '@/app/components/SperrlisteTafel';
 import DropKarte from '@/app/components/drop/DropKarte';
@@ -23,10 +25,10 @@ interface VAnmeldung { kontoId: string; epicId: string; epic: string; team: stri
 interface VSession {
   session: {
     id: string; name: string; beginn: number; modus: string; modusName: string; spieleZahl: number; gespielt: number; zugang: 'offen' | 'freigabe' | 'qualifiziert';
-    anmeldungOffen: boolean; phase: string; angemeldet: number; plaetze: number; wertung: { platz: number[]; elim: number }; qualiText: string; karteTitel: string;
+    anmeldungOffen: boolean; phase: string; angemeldet: number; plaetze: number; wertung: { platz: number[]; elim: number; elimMax?: number | null }; preise?: Array<{ id: string; art: string; von: number | null; bis: number | null; name: string; text: string; betrag: string; bild: string | null }>; qualiText: string; karteTitel: string;
     qualiQuelle: { session: string; topN: number; name: string | null } | null; qualifiziertZahl: number;
   };
-  spiele: Array<{ nr: number; quelle: 'replay' | 'manuell'; menschen: number; teams: Array<{ platz: number | null; spieler: Array<{ name: string; elims: number }> }> }>;
+  spiele: Array<{ nr: number; quelle: 'replay' | 'manuell'; menschen: number; teams: Array<{ platz: number | null; spieler: Array<{ name: string; elims: number; k?: string | null }> }> }>;
   drop: DropKartenDaten;
   verwalter: {
     anmeldungen: VAnmeldung[]; qualifiziert: string[]; uploads: Array<{ name: string; nr: number; zeit: number; groesse: number }>;
@@ -59,14 +61,12 @@ function SessionForm({ karten, vorgabe, alt, senden, abbrechen }: {
 }) {
   const [f, setF] = useState(() => ({
     name: alt?.name ?? '', beginn: lokal(alt?.beginn ?? Date.now() + 86_400_000), modus: alt?.modus ?? 'trio', spieleZahl: String(alt?.spieleZahl ?? 5),
-    karte: alt?.karte ?? karten[0]?.id ?? '', plaetze: String(alt?.plaetze ?? 100), platz: (alt?.wertung.platz ?? vorgabe.platz).join(', '),
-    elim: String(alt?.wertung.elim ?? vorgabe.elim), zugang: alt?.zugang ?? 'offen', qualiText: alt?.qualiText ?? '',
+    karte: alt?.karte ?? karten[0]?.id ?? '', plaetze: String(alt?.plaetze ?? 100), zugang: alt?.zugang ?? 'offen', qualiText: alt?.qualiText ?? '',
   }));
-  const p = platzPunkteLesen(f.platz);
   return (
     <form onSubmit={async (e) => {
       e.preventDefault();
-      const ok = await senden({ ...f, beginn: new Date(f.beginn).getTime(), spieleZahl: Number(f.spieleZahl), plaetze: Number(f.plaetze), elim: Number(f.elim) });
+      const ok = await senden({ ...f, beginn: new Date(f.beginn).getTime(), spieleZahl: Number(f.spieleZahl), plaetze: Number(f.plaetze) });
       if (ok && !alt) setF({ ...f, name: '' });
     }} className="grid gap-3 sm:grid-cols-2">
       <Feld titel="Session name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={60} placeholder="e.g. Friday Trios Customs #3" className={eingabe} /></Feld>
@@ -75,9 +75,7 @@ function SessionForm({ karten, vorgabe, alt, senden, abbrechen }: {
       <Feld titel="Number of games"><input type="number" min={1} max={20} value={f.spieleZahl} onChange={(e) => setF({ ...f, spieleZahl: e.target.value })} className={eingabe} /></Feld>
       <Feld titel="Map"><select value={f.karte} onChange={(e) => setF({ ...f, karte: e.target.value })} className={eingabe}>{karten.map((k) => <option key={k.id} value={k.id}>{k.titel}</option>)}</select></Feld>
       <Feld titel="Player slots (max. players)"><input type="number" min={2} max={100} value={f.plaetze} onChange={(e) => setF({ ...f, plaetze: e.target.value })} className={eingabe} /></Feld>
-      <Feld titel="Placement points (1st, 2nd, 3rd …)"><input value={f.platz} onChange={(e) => setF({ ...f, platz: e.target.value })} className={eingabe} /></Feld>
-      <Feld titel="Points per elimination"><input type="number" min={0} max={100} step="0.5" value={f.elim} onChange={(e) => setF({ ...f, elim: e.target.value })} className={eingabe} /></Feld>
-      <p className="text-xs text-slate-500 sm:col-span-2">{p.fehler ? <span className="text-rose-300">{p.fehler}</span> : wertungText({ platz: p.werte, elim: Number(f.elim) || 0 })}</p>
+      {!alt && <p className="text-xs text-slate-500 sm:col-span-2">Scoring starts as Epic standard ({wertungText(vorgabe).split(' · ').slice(0, 3).join(' · ')} …, {vorgabe.elim} per elim) - change it under “Scoring” after creating the session.</p>}
       <Feld titel="Access"><select value={f.zugang} onChange={(e) => setF({ ...f, zugang: e.target.value as typeof f.zugang })} className={eingabe}>{ZUGAENGE.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></Feld>
       <Feld titel="Qualification rule (shown on the page, optional)"><input value={f.qualiText} onChange={(e) => setF({ ...f, qualiText: e.target.value })} maxLength={400} placeholder="e.g. Top 10 of Friday Trios qualify for the final" className={eingabe} /></Feld>
       <div className="flex flex-wrap gap-3 sm:col-span-2">
@@ -132,6 +130,7 @@ function SessionVerwalten({ slug, v, d, senden, neu }: { slug: string; v: VSessi
   const s = v.session;
   const [bearbeiten, setBearbeiten] = useState(false);
   const [dropOffen, setDropOffen] = useState(false);
+  const [teil, setTeil] = useState<'punkte' | 'preise' | null>(null);
   const [manuell, setManuell] = useState<number | null>(null);
   const [ids, setIds] = useState('');
   const [vonSession, setVonSession] = useState(v.verwalter.andereSessions[0]?.id ?? '');
@@ -153,7 +152,7 @@ function SessionVerwalten({ slug, v, d, senden, neu }: { slug: string; v: VSessi
           return;
         }
         setUpload((u) => ({ ...u, [nr]: `Reading the replay… (${Math.round((Date.now() - (j?.seit ?? Date.now())) / 1000)} s)` }));
-        await new Promise((w) => setTimeout(w, 4000));
+        await new Promise((w) => setTimeout(w, 1500));
       }
     } finally { warte.current.delete(name); }
   }, [slug, s.id, neu]);
@@ -166,6 +165,7 @@ function SessionVerwalten({ slug, v, d, senden, neu }: { slug: string; v: VSessi
       const r = await fetch(`/api/creator/replay?slug=${slug}&session=${s.id}&nr=${nr}&datei=${encodeURIComponent(datei.name)}`, { method: 'PUT', credentials: 'include', body: datei, headers: { 'Content-Type': 'application/octet-stream' } });
       const j = await r.json().catch(() => ({}));
       if (!j?.ok) { setUpload((u) => ({ ...u, [nr]: `✗ ${j?.fehler ?? 'The upload did not work.'}` })); return; }
+      if (j.fertig) { setUpload((u) => ({ ...u, [nr]: `Read ✓ (already known file) - ${j.spieler ?? '?'} players imported into game ${nr}.` })); await neu(); return; }
       void pruefe(j.name, nr);
     } catch { setUpload((u) => ({ ...u, [nr]: '✗ The upload broke off - please try again.' })); }
   };
@@ -191,11 +191,25 @@ function SessionVerwalten({ slug, v, d, senden, neu }: { slug: string; v: VSessi
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" className={s.anmeldungOffen ? randKnopf : knopf} onClick={() => void senden({ was: 'session-aendern', session: s.id, felder: { anmeldungOffen: !s.anmeldungOffen } })}>{s.anmeldungOffen ? 'Close sign-ups' : 'Open sign-ups'}</button>
         <button type="button" className={randKnopf} onClick={() => setBearbeiten(!bearbeiten)}>{bearbeiten ? 'Close settings' : 'Edit settings'}</button>
+        <button type="button" className={randKnopf} onClick={() => setTeil(teil === 'punkte' ? null : 'punkte')}>{teil === 'punkte' ? 'Close scoring' : 'Scoring'}</button>
+        <button type="button" className={randKnopf} onClick={() => setTeil(teil === 'preise' ? null : 'preise')}>{teil === 'preise' ? 'Close prizes' : `Prizes${s.preise?.length ? ` (${s.preise.length})` : ''}`}</button>
         <button type="button" className={randKnopf} onClick={() => void senden({ was: 'session-aendern', session: s.id, felder: { beendet: !v.verwalter.beendet } })}>{v.verwalter.beendet ? 'Reopen session' : 'Mark as finished'}</button>
         <button type="button" className="ml-auto text-xs font-semibold text-slate-500 hover:text-rose-400" onClick={() => { if (window.confirm(`Delete "${s.name}" with all sign-ups and results?`)) void senden({ was: 'session-loeschen', session: s.id }); }}>Delete</button>
       </div>
       {bearbeiten && <div className="mt-4"><SessionForm karten={d.karten} vorgabe={d.vorgabe} alt={{ ...s, karte: v.verwalter.karte }} abbrechen={() => setBearbeiten(false)}
         senden={async (f) => { const ok = await senden({ was: 'session-aendern', session: s.id, felder: f }); if (ok) setBearbeiten(false); return ok; }} /></div>}
+      {teil === 'punkte' && (
+        <div className="mt-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+          <h4 className="mb-3 text-sm font-bold text-slate-200">Scoring</h4>
+          <Punkte wertung={s.wertung} spieleZahl={s.spieleZahl} spiele={v.spiele} senden={(f) => senden({ was: 'session-aendern', session: s.id, felder: f })} />
+        </div>
+      )}
+      {teil === 'preise' && (
+        <div className="mt-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+          <h4 className="mb-2 text-sm font-bold text-slate-200">Prize pool</h4>
+          <Preise slug={slug} creatorName={d.creator.name} preise={s.preise ?? []} senden={(f) => senden({ was: 'session-aendern', session: s.id, felder: f })} />
+        </div>
+      )}
 
       {s.zugang === 'qualifiziert' && (
         <div className="mt-5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">

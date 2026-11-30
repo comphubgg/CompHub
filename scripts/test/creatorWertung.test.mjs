@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   bestenliste, topKonten, kompaktAusReplay, manuellPruefen, anmeldungPruefen, teamsAusAnmeldungen, slugPruefen, platzPunkteLesen, RESERVIERT,
-  SLUG_MUSTER, sessionPhase, STANDARD_PLATZ,
+  SLUG_MUSTER, sessionPhase, STANDARD_PLATZ, VORLAGEN, vorlageVon, bereicheAus, platzAusBereichen, wertungLesen, preisePruefen,
 } from '../../lib/creatorWertung.mjs';
 
 const WURZEL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -28,7 +28,7 @@ test('Platzpunkte lesen', () => {
   assert.deepEqual(platzPunkteLesen('10, 8 7;6').werte, [10, 8, 7, 6]);
   assert.ok(platzPunkteLesen('').fehler);
   assert.ok(platzPunkteLesen('10, x').fehler);
-  assert.equal(STANDARD_PLATZ.length, 10);
+  assert.equal(STANDARD_PLATZ.length, 25); assert.equal(STANDARD_PLATZ[0], 65);
 });
 
 test('Bestenliste: Punkte, Teams ueber Spiele (auch mit fehlendem Spieler), Gleichstand', () => {
@@ -141,4 +141,35 @@ test('Elims wie Epic aus dem Kill-Feed: keine Bots, keine Kills nach dem eigenen
   // Fehlt der Taeter bei vielen Toden (Client-Replay), zaehlt "kills" des Lesers.
   const ohne = kompaktAusReplay({ ...roh, feed: roh.feed.map((f, i) => (i ? { ...f, taeter: undefined } : f)) });
   assert.equal(ohne.teams.find((t) => t.spieler[0].name === 'A').spieler[0].elims, 4);
+});
+
+test('Punkte: Vorlagen, Bereiche, Elim-Grenze - die Bestenliste rechnet aus denselben Spielen neu', () => {
+  const spiele = [{ nr: 1, teams: [
+    { platz: 1, spieler: [{ epicId: id('a'), name: 'A', elims: 2 }] },
+    { platz: 2, spieler: [{ epicId: id('b'), name: 'B', elims: 9 }] },
+  ] }];
+  const epic = bestenliste(spiele, VORLAGEN.epic);
+  assert.deepEqual(epic.map((z) => [z.spieler[0].name, z.punkte]), [['A', 67], ['B', 65]]);
+  const platz = bestenliste(spiele, VORLAGEN.platz);
+  assert.deepEqual(platz.map((z) => z.punkte), [65, 56]);
+  const kills = bestenliste(spiele, VORLAGEN.kills);
+  assert.deepEqual(kills.map((z) => [z.spieler[0].name, z.punkte]), [['B', 9], ['A', 2]]);
+  const cap = bestenliste(spiele, { ...VORLAGEN.kills, elimMax: 5 });
+  assert.deepEqual(cap.map((z) => [z.spieler[0].name, z.punkte]), [['B', 5], ['A', 2]]);
+  assert.equal(vorlageVon(VORLAGEN.epic), 'epic'); assert.equal(vorlageVon({ platz: [1], elim: 1 }), 'eigen');
+  assert.deepEqual(bereicheAus([10, 5, 5, 5, 1]), [{ von: 1, bis: 1, punkte: 10 }, { von: 2, bis: 4, punkte: 5 }, { von: 5, bis: 5, punkte: 1 }]);
+  assert.deepEqual(platzAusBereichen([{ von: 1, bis: 1, punkte: 10 }, { von: 2, bis: 4, punkte: 5 }]).platz, [10, 5, 5, 5]);
+  assert.ok(platzAusBereichen([{ von: 1, bis: 3, punkte: 1 }, { von: 3, bis: 3, punkte: 1 }]).fehler);
+  assert.ok(wertungLesen([], 0).fehler);
+  assert.ok(wertungLesen([1], 1, 0).fehler);
+  assert.equal(wertungLesen([1], 1, 3).wertung.elimMax, 3);
+});
+
+test('Preise: eigene Preise ja, CompHub-VIP nein', () => {
+  const ok = preisePruefen([{ von: 1, bis: 1, name: '$20 PayPal', betrag: '20' }, { art: 'mvp', name: 'Twitch VIP' }]);
+  assert.ok(!ok.fehler, ok.fehler); assert.equal(ok.preise.length, 2);
+  for (const n of ['CompHub VIP', 'thecomphub VIP', 'lifetime VIP on CompHub', 'Comp-Hub Premium', 'VIP auf thecomphub.com']) {
+    assert.match(preisePruefen([{ von: 1, bis: 1, name: n }]).fehler ?? '', /CompHub VIP can only be awarded by CompHub/, n);
+  }
+  assert.ok(preisePruefen([{ von: 3, bis: 1, name: 'x' }]).fehler);
 });

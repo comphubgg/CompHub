@@ -43,14 +43,14 @@ export function DemoHinweis() {
   );
 }
 
-export function Kopf({ c, twitch, rechts }: { c: CreatorKopf; twitch: Twitch | null; rechts?: React.ReactNode }) {
+export function Kopf({ c, twitch, rechts, kurz = false }: { c: CreatorKopf; twitch: Twitch | null; rechts?: React.ReactNode; /** ohne Bio und Socials (die stehen dann im Reiter About) */ kurz?: boolean }) {
   const banner = c.banner ?? twitch?.banner ?? null;
   const avatar = c.avatar ?? twitch?.bild ?? null;
   const bio = c.bio || twitch?.bio || '';
   const socials = { ...(c.twitch ? { twitch: `https://www.twitch.tv/${c.twitch}` } : {}), ...c.socials };
   return (
     <header>
-      <div className="relative h-36 w-full overflow-hidden bg-gradient-to-br from-sky-900/60 via-zinc-900 to-zinc-950 sm:h-56">
+      <div className={`relative w-full overflow-hidden bg-gradient-to-br from-sky-900/60 via-zinc-900 to-zinc-950 ${kurz ? 'h-28 sm:h-40' : 'h-36 sm:h-56'}`}>
         {banner && (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={banner} alt="" className="h-full w-full object-cover opacity-60" />
@@ -73,8 +73,8 @@ export function Kopf({ c, twitch, rechts }: { c: CreatorKopf; twitch: Twitch | n
           </div>
           <div className="flex flex-wrap items-center gap-2 pb-1">{rechts}<HostedBadge /></div>
         </div>
-        {bio && <p className="mt-4 max-w-3xl whitespace-pre-line text-sm leading-relaxed text-slate-300">{bio}</p>}
-        {Object.keys(socials).length > 0 && (
+        {!kurz && bio && <p className="mt-4 max-w-3xl whitespace-pre-line text-sm leading-relaxed text-slate-300">{bio}</p>}
+        {!kurz && Object.keys(socials).length > 0 && (
           <div className="mt-4 flex flex-wrap gap-2">
             {Object.entries(socials).map(([k, url]) => (
               <a key={k} href={url} target="_blank" rel="noreferrer noopener" className="rounded-full border border-zinc-700 px-3 py-1 text-xs font-semibold text-slate-300 transition hover:border-sky-500/60 hover:text-sky-300">
