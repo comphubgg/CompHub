@@ -32,6 +32,7 @@ import EventStatistik, { type EventStatSpieler } from '@/app/components/event/Ev
 import EventPreise, { platzText, type EventPreis } from '@/app/components/event/EventPreise';
 import { knopf, randKnopf, eingabe, datum, HostedBadge, DropMap, EndKarte, type Drop, type Endkarte } from '../../Teile';
 import SofortSpiele from '@/app/components/sofort/SofortSpiele';
+import { MeineWerte, DemoLeiste, type DemoStand, type MeineZeile } from './MeineWerte';
 
 type SpielSpieler = { name: string; elims: number; schaden: number | null; k: string | null; land: string | null; genommen?: number; treffer?: number; krit?: number; sturmSek?: number; strecke?: number };
 interface Antwort {
@@ -60,6 +61,7 @@ interface Antwort {
     vorfreund?: { botName: string | null; zustand: string | null; text: string } | null;
   };
   verwalter: unknown;
+  demo: DemoStand;
 }
 interface BZeile {
   schluessel: string; rang: number; punkte: number; elims: number; siege: number; schaden: number | null; schnittPlatz: number | null;
@@ -68,7 +70,7 @@ interface BZeile {
 }
 
 const ZUGANG = { offen: 'Open sign-up', freigabe: 'Host approves every sign-up', qualifiziert: 'Qualified players only' };
-const REITER_IDS = ['overview', 'leaderboard', 'matches', 'stats', 'players', 'teams', 'prizes', 'drop', 'streams'] as const;
+const REITER_IDS = ['overview', 'leaderboard', 'mine', 'matches', 'stats', 'players', 'teams', 'prizes', 'drop', 'streams'] as const;
 type ReiterId = typeof REITER_IDS[number];
 const fakt = 'rounded-xl border border-zinc-800 bg-zinc-950/60 px-4 py-3';
 
@@ -161,7 +163,9 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
 
   const hatSpiele = Boolean(d?.spiele.length);
   const mitStreams = Boolean(d?.streams.length); const mitPreisen = Boolean(d?.session.preise.length);
-  const erlaubt = useMemo(() => REITER_IDS.filter((r) => (r !== 'streams' || mitStreams) && (r !== 'prizes' || mitPreisen)), [mitStreams, mitPreisen]);
+  const meinK = d?.ich?.k ?? null;
+  const mitMir = Boolean(meinK && d?.spiele.some((sp) => sp.teams.some((t) => t.spieler.some((x) => x.k === meinK))));
+  const erlaubt = useMemo(() => REITER_IDS.filter((r) => (r !== 'streams' || mitStreams) && (r !== 'prizes' || mitPreisen) && (r !== 'mine' || mitMir)), [mitStreams, mitPreisen, mitMir]);
   const [reiter, waehle] = useReiter<ReiterId>(erlaubt, hatSpiele ? 'leaderboard' : 'overview');
   const spielNr = Number(params.get('game')) || null;
 
@@ -199,6 +203,8 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
     const t = d.teams.find((x) => x.k.includes(ich));
     return new Set((t?.k ?? [ich]).filter(Boolean) as string[]);
   }, [d]);
+  // Die eigene Zeile im Leaderboard (nach dem gewaehlten Spiel) - fuer "You · #N" und My Stats.
+  const meineZeile = useMemo(() => (meinTeam.size ? zeilen.find((z) => z.spieler.some((x) => x.epicId && meinTeam.has(x.epicId))) ?? null : null), [zeilen, meinTeam]);
   const laender = useMemo(() => [...new Set([...landVon.values()].filter(Boolean) as string[])].sort(), [landVon]);
 
   const bestenZeilen: BestenZeile[] = useMemo(() => {
@@ -278,6 +284,7 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
   const reiterListe: Array<Reiter<ReiterId>> = [
     { id: 'overview', titel: 'Overview' },
     { id: 'leaderboard', titel: 'Leaderboard', live: s.phase === 'live' },
+    ...(mitMir ? [{ id: 'mine' as const, titel: 'My Stats' }] : []),
     { id: 'matches', titel: 'Matches', zahl: d.spiele.length || null },
     { id: 'stats', titel: 'Statistics' },
     { id: 'players', titel: 'Player Stats' },
@@ -419,7 +426,7 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
       return (
         <>
           <EventWerkzeuge suche={suche} setSuche={setSuche} optionen={optionen(true)} aktiveFilter={filterZahl} />
-          <EventBestenliste zeilen={bestenZeilen} suche={suche}
+          <EventBestenliste zeilen={bestenZeilen} suche={suche} ich={meineZeile?.schluessel ?? null}
             titel="Leaderboard"
             unter={`${zeilen.length} ${wort} · ${hatSpiele ? (stand === letzte ? `after ${letzte} of ${s.spieleZahl} games` : `standings after game ${stand} of ${letzte}`) : 'no games yet'}`}
             leer={hatSpiele ? 'Nothing matches these options.' : 'No results yet - the leaderboard fills after game 1.'} />
@@ -485,6 +492,10 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
                     <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">Most elims</span>
                     <span className="block truncate text-sm font-semibold text-slate-200">{top ? `${top.name} · ${top.elims}` : '–'}</span>
                   </span>
+                  {(() => {
+                    const mein = meinK ? x.teams.find((t) => t.spieler.some((y) => y.k === meinK)) : null;
+                    return mein ? <span className="rounded-lg border border-sky-500/50 bg-sky-500/10 px-2.5 py-1 text-xs font-bold text-sky-200">You: #{mein.platz ?? '?'} · {mein.spieler.reduce((a, y) => a + y.elims, 0)} elim{mein.spieler.reduce((a, y) => a + y.elims, 0) === 1 ? '' : 's'}</span> : null;
+                  })()}
                   <span className="ml-auto text-xs font-bold text-sky-400">Placements & final map →</span>
                 </button>
               </li>
@@ -493,6 +504,15 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
         </ul>
         </>
       );
+    }
+    if (reiter === 'mine' && meineZeile && meinK) {
+      const schadenJeSpiel: Record<number, number | null> = {};
+      for (const sp of d.spiele) {
+        const t = sp.teams.find((x) => x.spieler.some((y) => y.k === meinK));
+        schadenJeSpiel[sp.nr] = t && t.spieler.some((y) => y.schaden !== null) ? t.spieler.reduce((a, y) => a + (y.schaden ?? 0), 0) : null;
+      }
+      return <MeineWerte zeile={meineZeile as unknown as MeineZeile} gesamt={zeilen.length} ich={meinK} statSpieler={statSpieler} schadenJeSpiel={schadenJeSpiel}
+        spieleZahl={s.spieleZahl} demo={d.demo.aktiv} oeffne={(nr) => waehle('matches', { game: String(nr) })} />;
     }
     if (reiter === 'stats') {
       return (
@@ -537,6 +557,8 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
       return (
         <div className="py-4 sm:px-4">
           <p className="mb-3 text-sm text-slate-400">{s.karteTitel} · {d.drop.teams.filter((t) => t.form !== null).length} of {d.teams.length} {wort} placed</p>
+          {d.demo.aktiv && d.demo.landung && <p className="mb-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-100">Your spot: where {d.demo.als?.name ?? 'you'} landed most often in this session (from the replays). The session is over, so the map is read-only.</p>}
+          {d.demo.aktiv && !d.spiele.length && <p className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-2.5 text-sm text-amber-100">Demo: drag your name onto a spot, drag it to another one to move, or off the map to remove it. Only you see your demo spot{s.phase === 'kommt' ? ' - when the host locks the map, nobody can move any more' : ''}.</p>}
           <DropMap drop={d.drop} titel={s.name} solo={solo}
             eigener={meine?.status === 'drin' && s.phase !== 'vorbei' ? meine.drop : undefined}
             setzen={(p) => schicke({ was: 'drop', punkt: p })} />
@@ -557,6 +579,9 @@ export default function SessionSeite({ slug, session }: { slug: string; session:
           <span className="ml-auto"><HostedBadge /></span>
         </div>
         <Hinweis />
+        <DemoLeiste demo={d.demo} angemeldet={Boolean(ich)} pfad={pfad} laeuft={laeuft}
+          starten={(als) => { void schicke({ was: 'demo-start', als }).then((ok) => { if (ok) waehle(d.spiele.length ? 'mine' : 'overview'); }); }}
+          beenden={() => { void schicke({ was: 'demo-ende' }); }} />
 
         <section className="relative overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-900 p-5 sm:p-7">
           <span aria-hidden className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full bg-sky-500/15 blur-3xl" />

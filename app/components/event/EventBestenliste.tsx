@@ -47,7 +47,9 @@ export function Rang({ rang }: { rang: number | null }) {
 
 export const passtSuche = (spieler: EventSpieler[], q: string) => !q || spieler.some((s) => s.name.toLowerCase().includes(q));
 
-export default function EventBestenliste({ zeilen, titel, unter, suche = '', seitenGroesse = 25, leer = 'No results yet.', rechts }: {
+export default function EventBestenliste({ zeilen, titel, unter, suche = '', seitenGroesse = 25, leer = 'No results yet.', rechts, ich }: {
+  /** Die eigene Zeile (schluessel): steht angeheftet ueber der Liste ("You · #N"), egal auf welcher Seite sie sonst stuende. */
+  ich?: string | null;
   zeilen: BestenZeile[];
   titel?: ReactNode;
   unter?: ReactNode;
@@ -65,6 +67,7 @@ export default function EventBestenliste({ zeilen, titel, unter, suche = '', sei
   const setSeite = (n: number) => setBlatt({ schluessel, seite: n });
   const seiten = Math.max(1, Math.ceil(gefiltert.length / seitenGroesse));
   const zeigen = gefiltert.slice(seite * seitenGroesse, (seite + 1) * seitenGroesse);
+  const eigene = ich ? zeilen.find((z) => z.schluessel === ich) ?? null : null;
   return (
     <div>
       {(titel || unter || seiten > 1 || rechts) && (
@@ -91,8 +94,15 @@ export default function EventBestenliste({ zeilen, titel, unter, suche = '', sei
             </tr>
           </thead>
           <tbody>
-            {zeigen.map((z) => (
-              <tr key={z.schluessel} className={`border-t border-zinc-800/70 transition ${z.markiert ? 'bg-sky-500/10 shadow-[inset_3px_0_0_rgb(14_165_233)]' : 'hover:bg-white/[0.03]'} ${z.rang === null ? 'opacity-60' : ''}`}>
+            {eigene && (
+              <tr className="border-b-2 border-sky-500/40 bg-sky-500/[0.12]">
+                {/* 5 Spalten auf dem Handy (Elims ist dort ausgeblendet) - ein colSpan ueber 6 machte die feste Tabelle breiter. */}
+                <td colSpan={5} className="px-3 pt-2 text-[10px] font-black uppercase tracking-[0.16em] text-sky-300 sm:px-4">You · #{eigene.rang ?? '–'}</td>
+                <td className="hidden sm:table-cell" />
+              </tr>
+            )}
+            {(eigene ? [{ ...eigene, schluessel: `ich:${eigene.schluessel}` }, ...zeigen] : zeigen).map((z) => (
+              <tr key={z.schluessel} className={`border-t border-zinc-800/70 transition ${z.schluessel.startsWith('ich:') ? 'bg-sky-500/[0.12]' : z.markiert ? 'bg-sky-500/10 shadow-[inset_3px_0_0_rgb(14_165_233)]' : 'hover:bg-white/[0.03]'} ${z.rang === null ? 'opacity-60' : ''}`}>
                 <td className="py-3 pl-3 align-middle sm:pl-4">
                   <Rang rang={z.rang} />
                   {z.diff ? <span className={`ml-1 block text-[10px] font-bold tabular-nums sm:inline ${z.diff > 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{z.diff > 0 ? `▲${z.diff}` : `▼${-z.diff}`}</span> : null}

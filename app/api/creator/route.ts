@@ -4,7 +4,7 @@ import { kontoAus, nachId } from '@/lib/konten';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import {
   creatorAuskunft, sessionAuskunft, darfCreator, creatorNach, kartenWahl, creatorAendern, sessionAnlegen, sessionAendern, sessionLoeschen,
-  qualiSetzen, anmelden, abmelden, dropSetzen, dropVerwalten, entscheiden, spielManuell, spielLoeschen, sessionsVon, creatorSperrliste, creatorSperre, creatorEntsperren,
+  qualiSetzen, anmelden, abmelden, dropSetzen, demoStart, demoEnde, demoDrop, imDemoModus, dropVerwalten, entscheiden, spielManuell, spielLoeschen, sessionsVon, creatorSperrliste, creatorSperre, creatorEntsperren,
 } from '@/lib/creator';
 import { epicNamenSuche } from '@/lib/konten';
 import { STANDARD_PLATZ, STANDARD_ELIM, MODI } from '@/lib/creatorWertung.mjs';
@@ -76,6 +76,19 @@ export async function POST(request: Request) {
   const was = String(e.was ?? '');
   const [k, admin] = await Promise.all([ich(), istAdminAnfrage()]);
   if (!(await creatorNach(slug))) return NextResponse.json({ ok: false, fehler: 'Unknown creator.' }, { status: 404, headers: nie });
+
+  // Demo-Spielermodus (nur Demo-Sessions des Demo-Creators, lib/creator demoUeberlagern): starten, beenden - und solange er laeuft, gehen
+  // "drop" und "abmelden" nur in den eigenen Demo-Zustand, nie in die echte Session.
+  if (was === 'anmelden' && await imDemoModus(slug, session, k)) {
+    return NextResponse.json({ ok: false, fehler: 'In demo player mode your sign-up is simulated - leave the demo to sign up for real.' }, { status: 400, headers: nie });
+  }
+  if (was === 'demo-start' || was === 'demo-ende' || (['abmelden', 'drop'].includes(was) && await imDemoModus(slug, session, k))) {
+    if (!k) return NextResponse.json({ ok: false, fehler: 'Please sign in to your CompHub account first.' }, { status: 401, headers: nie });
+    const r = was === 'demo-start' ? await demoStart(slug, session, k, e.als)
+      : was === 'drop' ? await demoDrop(slug, session, k, e.punkt === null || e.form === null ? null : typeof e.form === 'string' ? { form: e.form } : (e.punkt as { form?: unknown }) ?? null)
+        : await demoEnde(slug, session, k);
+    return NextResponse.json(r, { status: r.ok ? 200 : 400, headers: nie });
+  }
 
   // Spieler
   if (['anmelden', 'abmelden', 'drop'].includes(was)) {

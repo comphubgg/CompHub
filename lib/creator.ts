@@ -711,7 +711,7 @@ export async function sessionAuskunft(slug: string, id: string, k: Konto | null,
     const v = (await lobbyVorfreunde([eigen.epicId]))?.[eigen.epicId] ?? null;
     if (v) vorfreund = { botName: v.botName, zustand: v.zustand, text: vorfreundText(v, 'the session') as string };
   }
-  return {
+  const raus = {
     creator: { slug: c.slug, name: c.name, avatar: c.avatar, twitch: c.twitch, demo: Boolean(c.demo), unlisted: c.unlisted },
     session: {
       ...sessionKurz(s), wertung: { ...s.wertung, elimMax: s.wertung.elimMax ?? null }, vorlage: vorlageVon(s.wertung), preise: s.preise ?? [], qualiText: s.qualiText,
@@ -749,6 +749,7 @@ export async function sessionAuskunft(slug: string, id: string, k: Konto | null,
       zugang: s.zugang, plaetze: s.plaetze, karte: s.karte, beendet: Boolean(s.beendet),
     } : null,
   };
+  return demoUeberlagern(raus, { c, s, k, karte, liste, kz });
 }
 
 /* ------------------------------------------------------------ Sperrliste des Creators (lib/sperrliste.mjs, lib/sperrlisten.ts) */
@@ -765,4 +766,152 @@ export async function creatorSperre(slug: string, e: { epicId?: unknown; name?: 
 export async function creatorEntsperren(slug: string, epicId: string): Promise<{ ok: boolean; text?: string }> {
   const { sperrlisteEntfernen } = await import('@/lib/sperrlisten');
   return sperrlisteEntfernen(`creator-${slug}`, epicId);
+}
+
+
+/* ------------------------------------------------------------ Demo-Spieler (Betreiber, 30.11.2026: "Try it as a player") */
+
+/*
+ * Auf den Demo-Sessions des Demo-Creators (Creator UND Session als Demo markiert - nie echte Sessions, nie der CompHub Cup) kann jedes angemeldete
+ * CompHub-Konto ausprobieren, wie die Seite fuer einen Spieler aussieht: als angemeldet, ausgewaehlt ("You're in") und Epic-bestaetigt.
+ *   - beendete Demo-Session mit echten Ergebnissen: das Konto "spielt als" einer der echten Spieler der Lobby (Sieger, Mittelfeld, hinten) - eigene
+ *     Zeile, My Stats, die eigenen Matches, die eigene Landung auf der Drop Map;
+ *   - kommende Demo-Session: der Ablauf vor dem Spiel - "You're in", Team, die eigene Stelle auf der Drop Map setzen, verschieben, freigeben.
+ * Der Zustand liegt NUR in creator-sessions/<slug>-demo-spieler.json (je Konto, je Session) und wird nur in die Antwort fuer genau dieses Konto
+ * gemischt - Leaderboard, Karte und Anmeldungen aller anderen bleiben unveraendert. Nichts davon zaehlt: keine Anmeldung, keine Statistik, keine
+ * Discord-Nachricht, kein Lobby-Bot (der Demo-Zustand ist keine Anmeldung, und diese Wege lesen nur echte Anmeldungen).
+ */
+export interface DemoSpieler { seit: number; als?: string | null; drop?: { form: string; zeit: number } | null }
+type DemoAblage = Record<string, Record<string, DemoSpieler>>;
+const demoDatei = (slug: string) => `creator-sessions/${slug}-demo-spieler.json`;
+
+async function demoSession(slug: string, id: string) {
+  const c = await creatorNach(slug);
+  const s = c?.demo ? (await sessionsVon(slug)).find((x) => x.id === id && x.demo) : null;
+  return c && s ? { c, s } : null;
+}
+
+/** Die Spieler zur Wahl in einer beendeten Demo-Session: Sieger, Mittelfeld, hinten (nur Spieler mit Epic-Konto). */
+function demoAuswahl(liste: ReturnType<typeof bestenliste>, kz: (e: string | null | undefined) => string | null) {
+  const mit = liste.filter((z) => z.spieler.some((x) => x.epicId));
+  if (!mit.length) return [];
+  const stellen = [...new Set([0, Math.floor((mit.length - 1) / 2), mit.length - 1])];
+  return stellen.map((i) => ({ k: kz(mit[i].spieler.find((x) => x.epicId)!.epicId)!, name: mit[i].spieler.map((x) => x.name).join(' · '), rang: (mit[i] as { rang?: number }).rang ?? i + 1 }));
+}
+
+export async function demoStart(slug: string, id: string, k: Konto, als?: unknown): Promise<{ ok: boolean; fehler?: string }> {
+  const d = await demoSession(slug, id);
+  if (!d) return { ok: false, fehler: 'Demo player mode only works on demo sessions.' };
+  let epic: string | null = null;
+  if (d.s.spiele.length) {
+    // "als" ist der Schluessel eines echten Spielers (spielerKuerzel) - nie die Epic-Id im Browser.
+    const kz = (e: string | null | undefined) => spielerKuerzel(d.c.slug, e);
+    const wahl = demoAuswahl(bestenliste(d.s.spiele, d.s.wertung), kz);
+    const gesucht = typeof als === 'string' && als ? als : wahl[Math.min(1, wahl.length - 1)]?.k;
+    for (const sp of d.s.spiele) for (const t of sp.teams) for (const x of t.spieler) if (x.epicId && kz(x.epicId) === gesucht) epic = x.epicId;
+    if (!epic) return { ok: false, fehler: 'Pick one of the players in the list.' };
+  }
+  await aendereJson<DemoAblage>(demoDatei(slug), {}, (alle) => {
+    alle[k.id] = { ...(alle[k.id] ?? {}), [id]: { seit: Date.now(), als: epic, drop: null } };
+  }, 1);
+  return { ok: true };
+}
+
+export async function demoEnde(slug: string, id: string, k: Konto): Promise<{ ok: boolean }> {
+  await aendereJson<DemoAblage>(demoDatei(slug), {}, (alle) => {
+    if (alle[k.id]) { delete alle[k.id][id]; if (!Object.keys(alle[k.id]).length) delete alle[k.id]; }
+  }, 1);
+  return { ok: true };
+}
+
+/** Im Demo-Spielermodus die eigene Stelle setzen (form) oder freigeben (null) - nur im eigenen Demo-Zustand. */
+export async function demoDrop(slug: string, id: string, k: Konto, wahl: { form?: unknown } | null): Promise<{ ok: boolean; fehler?: string }> {
+  const d = await demoSession(slug, id);
+  if (!d) return { ok: false, fehler: 'Demo player mode only works on demo sessions.' };
+  if (sessionPhase(d.s) === 'vorbei') return { ok: false, fehler: 'This session is over - the drop map is read-only.' };
+  if (d.s.dropGesperrt) return { ok: false, fehler: 'The host locked the drop map.' };
+  const formen = await sessionFormen(d.s);
+  const form = wahl && typeof wahl.form === 'string' ? formen.find((f) => f.id === wahl.form) : null;
+  if (wahl && !form) return { ok: false, fehler: 'Pick one of the drop spots on the map.' };
+  let ok = false;
+  await aendereJson<DemoAblage>(demoDatei(slug), {}, (alle) => {
+    const z = alle[k.id]?.[id];
+    if (!z) return;
+    z.drop = form ? { form: form.id, zeit: Date.now() } : null;
+    ok = true;
+  }, 1);
+  return ok ? { ok: true } : { ok: false, fehler: 'Start the demo player mode first.' };
+}
+
+/** Ist dieses Konto in dieser Session im Demo-Spielermodus? */
+export async function imDemoModus(slug: string, id: string, k: Konto | null): Promise<boolean> {
+  if (!k) return false;
+  const alle = await liesJson<DemoAblage>(demoDatei(slug), {}).catch(() => ({} as DemoAblage));
+  return Boolean(alle[k.id]?.[id]) && Boolean(await demoSession(slug, id));
+}
+
+type Auskunft = {
+  teams: Array<{ name: string | null; spieler: string[]; k: Array<string | null>; land: Array<string | null> }>;
+  drop: DropKartenDaten;
+  ich: Record<string, unknown> | null;
+  [feld: string]: unknown;
+};
+
+/** Den Demo-Zustand des Kontos in seine eigene Antwort mischen (sonst unveraendert) - und sagen, ob die Session den Modus anbietet. */
+async function demoUeberlagern<T extends Auskunft>(raus: T, z: {
+  c: CreatorProfil; s: CreatorSession; k: Konto | null; karte: KartenWahl | null; liste: ReturnType<typeof bestenliste>; kz: (e: string | null | undefined) => string | null;
+}): Promise<T & { demo: { moeglich: boolean; aktiv: boolean; als: { name: string; rang: number | null } | null; auswahl: Array<{ k: string; name: string; rang: number }>; landung: boolean } }> {
+  const moeglich = Boolean(z.c.demo && z.s.demo);
+  const auswahl = moeglich && z.s.spiele.length ? demoAuswahl(z.liste, z.kz) : [];
+  const leer = { ...raus, demo: { moeglich, aktiv: false, als: null, auswahl, landung: false } };
+  if (!moeglich || !z.k) return leer;
+  const zustand = (await liesJson<DemoAblage>(demoDatei(z.c.slug), {}).catch(() => ({} as DemoAblage)))[z.k.id]?.[z.s.id];
+  if (!zustand) return leer;
+  const name = z.k.epicName || z.k.name || 'You';
+  const beendet = z.s.spiele.length > 0;
+  let als: { name: string; rang: number | null } | null = null;
+  let k: string | null;
+  let teamName = '';
+  let landung = false;
+  const drop: DropKartenDaten = { ...raus.drop, teams: [...raus.drop.teams] };
+  const teams = [...raus.teams];
+  if (beendet && zustand.als) {
+    // Als echter Spieler: seine Zeile, seine Spiele - und auf der Drop Map seine haeufigste Landung (die Form darunter).
+    k = z.kz(zustand.als);
+    const zeile = z.liste.find((x) => x.spieler.some((y) => y.epicId === zustand.als));
+    als = { name: zeile?.spieler.map((y) => y.name).join(' · ') ?? name, rang: (zeile as { rang?: number } | undefined)?.rang ?? null };
+    if (z.karte?.rahmen) {
+      const r = z.karte.rahmen;
+      const zaehler = new Map<string, number>();
+      for (const sp of z.s.spiele) for (const l of sp.landungen ?? []) {
+        if (l.epicId !== zustand.als) continue;
+        const f = flaecheZu(inProzent(r, l.x, l.y), drop.formen);
+        if (f) zaehler.set(f.id, (zaehler.get(f.id) ?? 0) + 1);
+      }
+      const form = [...zaehler.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+      if (form) {
+        landung = true;
+        drop.teams.push({ schluessel: 'demo:ich', name: null, spieler: [als.name], form, quelle: 'landung' });
+      }
+    }
+  } else {
+    // Vor dem Spiel: ein eigenes Demo-Team (bei Duos/Trios/Squads mit Platzhaltern), die eigene Stelle aus dem Demo-Zustand.
+    k = `demo-${crypto.createHash('sha256').update(z.k.id).digest('hex').slice(0, 10)}`;
+    const groesse = MODI[z.s.modus].groesse;
+    teamName = groesse > 1 ? 'Demo team' : '';
+    const spieler = [name, ...Array.from({ length: groesse - 1 }, (_, i) => `Demo teammate ${i + 1}`)];
+    teams.push({ name: teamName || null, spieler, k: [k, ...spieler.slice(1).map(() => null)], land: spieler.map(() => null) });
+    const form = zustand.drop && drop.formen.some((f) => f.id === zustand.drop!.form) ? zustand.drop.form : null;
+    // Bei Teams setzt nur, wer das Team angemeldet hat (kapitaen) - in der Demo ist das das eigene Konto.
+    drop.teams.push({ schluessel: 'demo:ich', name: teamName || null, spieler, ...(groesse > 1 ? { kapitaen: name } : {}), form, quelle: form ? 'claim' : null });
+    drop.eigenes = 'demo:ich';
+    drop.eigenesDarf = true;
+  }
+  const ich = {
+    ...(raus.ich ?? {}),
+    epicVerifiziert: true, epicName: als?.name ?? name, qualifiziert: true, k,
+    anmeldung: { status: 'drin' as const, team: teamName, drop: null, zeit: zustand.seit },
+    vorfreund: null,
+  };
+  return { ...raus, teams, drop, ich, demo: { moeglich, aktiv: true, als, auswahl, landung } };
 }
