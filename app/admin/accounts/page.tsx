@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import OrgWahl from './OrgWahl';
 import CreatorWahl from './CreatorWahl';
 import DiscordVerbinden from './DiscordVerbinden';
+import V2Verwaltung from './V2Verwaltung';
 import Link from 'next/link';
 import T from '@/app/components/T';
 import SeitenKopf from '@/app/components/SeitenKopf';
@@ -1260,6 +1261,8 @@ ${k.name}`)) return;
 
         <VipZugaenge />
 
+        <V2Verwaltung />
+
         <section className="mb-6 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
           <DiscordVerbinden />
         </section>
@@ -1605,6 +1608,25 @@ ${k.name}`)) return;
                   </div>
                 </div>
               )}
+
+              {/* V2 (lib/v2Zugang): fuer jedes Konto, nicht nur VIPs. Der Admin hat V2 immer. */}
+              <label title={k.rolle === 'admin' ? t('Die Adminrolle schließt diesen Bereich ein') : undefined}
+                className={`mt-3 flex items-start gap-2 rounded-lg border border-sky-500/20 px-3 py-2 transition ${k.rolle === 'admin'
+                  ? 'cursor-default' : 'cursor-pointer hover:bg-zinc-900'} ${k.rolle === 'admin' || k.rechte.includes('v2') ? 'bg-sky-500/10' : ''}`}>
+                <input type="checkbox" checked={k.rolle === 'admin' || k.rechte.includes('v2')} disabled={k.rolle === 'admin'}
+                  onChange={() => {
+                    const an = k.rechte.includes('v2');
+                    setzen(k, k.rolle,
+                      k.vip ? (k.vipBis ? Math.max(1, Math.ceil(
+                        (k.vipBis - Date.now()) / 86_400_000)) : 0) : null,
+                      an ? k.rechte.filter((x) => x !== 'v2') : [...k.rechte, 'v2']);
+                  }}
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-sky-500" />
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold text-sky-300">V2 access</span>
+                  <span className="block text-[10px] text-slate-600">Can switch to the new CompHub under /v2</span>
+                </span>
+              </label>
 
               <div className="mt-3 flex flex-wrap items-center gap-3
                               border-t border-zinc-900 pt-3">

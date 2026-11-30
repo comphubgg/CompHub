@@ -19,6 +19,7 @@ on:
     paths-ignore:
       - 'data/**'
       - '**/*.md'
+  # Auch ohne Push auf main: ein Push auf hub-vorschau stoesst diesen Lauf an (dort .github/workflows/v2-anstossen.yml), damit V2 nachzieht.
   workflow_dispatch:
 
 # Kein Abbrechen mehr (16.11.2026): bei vielen Pushes hintereinander brach jeder neue Build den laufenden ab, und es kam stundenlang nichts live.
@@ -41,6 +42,25 @@ jobs:
       - name: Gesperrte Quelle
         run: node scripts/fremdquellen-sperre.mjs
 
+      # V2 (app/v2): der Hub vom Stand des Zweigs hub-vorschau, als eigener Bau-Kontext fuer Dockerfile.web (Stufe v2bau).
+      - uses: actions/checkout@v4
+        with:
+          ref: hub-vorschau
+          path: v2-quelle
+
+      - name: V2-Quelle vorbereiten
+        run: |
+          cd v2-quelle
+          echo "V2: hub-vorschau $(git rev-parse --short HEAD)"
+          # Dieselbe Sperre wie fuer main. Faellt der Hub durch, kommt das Image ohne V2 - die Seite selbst baut weiter.
+          if ! node ../scripts/fremdquellen-sperre.mjs; then
+            echo "::warning::V2: gesperrte Quelle auf hub-vorschau - dieses Image kommt ohne V2"
+            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          fi
+          # Nie ein Spieldateien-Export ins Image (auch nicht die Beispiele unter public/hub-daten).
+          rm -rf .git public/hub-daten node_modules dist
+          printf 'node_modules\ndist\n.git\n**/hub-daten\n' > .dockerignore
+
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
@@ -55,7 +75,10 @@ jobs:
           context: .
           file: Dockerfile.web
           target: web
-          push: true
+          build-contexts: |
+            hub=./v2-quelle
+          # Veroeffentlicht (und damit live) nur von main - ein Probelauf auf einem anderen Zweig baut nur.
+          push: ${{ github.ref == 'refs/heads/main' }}
           tags: |
             ghcr.io/comphubgg/comphub-web:latest
             ghcr.io/comphubgg/comphub-web:${{ github.sha }}
@@ -70,7 +93,8 @@ jobs:
           context: .
           file: Dockerfile.web
           target: voll
-          push: true
+          # Veroeffentlicht (und damit live) nur von main - ein Probelauf auf einem anderen Zweig baut nur.
+          push: ${{ github.ref == 'refs/heads/main' }}
           # Damit scripts/live-spur.mjs seine Teile mit dem Code-Stand stempeln kann.
           build-args: |
             COMPHUB_SHA=${{ github.sha }}
@@ -82,6 +106,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Render Bescheid geben
+        if: github.ref == 'refs/heads/main'
         # Render ist gesperrt (409): das Bild ist trotzdem gebaut und der Lauf soll nicht rot werden.
         continue-on-error: true
         env:

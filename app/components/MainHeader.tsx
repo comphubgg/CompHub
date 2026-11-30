@@ -11,6 +11,7 @@ import SpielerPlatzhalter from '@/app/components/SpielerPlatzhalter';
 import { useT } from '@/app/components/SprachProvider';
 import { useSektionen, zustandFuer } from '@/app/lib/sektionen-stand';
 import { sichtbarerTakt, geteilterAbruf, vergissAbruf } from '@/app/lib/takt';
+import V2Schalter from './V2Schalter';
 
 /*
  * Die Leiste und die schaltbaren Bereiche sind dieselbe Liste.
@@ -387,6 +388,8 @@ export default function MainHeader({ sektionenAnfang }: {
               * sechsunddreissig Pixeln waere jede Schrift unlesbar. Zwei
               * Marken hoechstens: die Rolle und das VIP.
               */}
+            {/* V2 (lib/v2Zugang): nur fuer Konten mit Zugang sichtbar, sonst nichts. */}
+            <V2Schalter angemeldet={angemeldet} />
             {angemeldet ? (
               /*
                * Das Profilbild fuehrt direkt ins Dashboard (Betreiber, 27.10.2026: "um unter das Dashboard zu kommen, muss man nur auf das Profilbild druecken - keine Wahl zwischen

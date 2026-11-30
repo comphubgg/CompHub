@@ -155,6 +155,16 @@ const nextConfig: NextConfig = {
         { source: '/tierlist/solos', destination: '/tierlist?modus=solo' },
         { source: '/tierlist/duos', destination: '/tierlist?modus=duo' },
         { source: '/tierlist/trios', destination: '/tierlist?modus=trio' },
+        /*
+         * V2 (app/v2, lib/v2Dienste): der Hub fragt dieselben Adressen wie lokal am Vite-Server. Sie fuehren in die Pruefung unter /v2 - ohne
+         * V2-Zugang 403/404, fuer Main aendert sich nichts (diese Adressen gab es hier nie).
+         */
+        { source: '/slider/:datei', destination: '/v2/slider/:datei' },
+        { source: '/hub-daten/:pfad*', destination: '/v2/_hub/daten/:pfad*' },
+        { source: '/hub-quellen/:pfad*', destination: '/v2/_hub/quellen/:pfad*' },
+        { source: '/epic-daten/:pfad*', destination: '/v2/_hub/epic/:pfad*' },
+        { source: '/fandom/:pfad*', destination: '/v2/_hub/fandom/:pfad*' },
+        { source: '/wikia/:pfad*', destination: '/v2/_hub/wikia/:pfad*' },
       ],
       fallback: [
         { source: '/spielerbilder/:datei', destination: '/api/spielerbild/hochladen?datei=:datei' },
@@ -176,6 +186,8 @@ const nextConfig: NextConfig = {
       { source: '/discord', destination: 'https://discord.gg/8jQ3tf37sQ', permanent: false },  // dieselbe Einladung wie lib/marke.ts (laeuft nie ab)
       // How we count ist seit dem 15.11.2026 ein Abschnitt von How it works (app/how-it-works).
       { source: '/how-we-count', destination: '/how-it-works#how-we-count', permanent: true },
+      // V2: die Admin-Seiten des Hubs zeigen echte Seiten in einem Rahmen unter /site/<pfad> (lokal ueber den Vite-Proxy) - online ist das die Seite selbst.
+      { source: '/site/:pfad*', destination: '/:pfad*', permanent: false },
       ...ALTE_ADRESSEN.flatMap(([alt, neu]) => [
         { source: alt, destination: neu, permanent: true },
         { source: `${alt}/:pfad*`, destination: `${neu}/:pfad*`, permanent: true },

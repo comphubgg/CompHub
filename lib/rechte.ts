@@ -81,6 +81,12 @@ export const PRIVATE_VIP_SCHLUESSEL = ['finest'] as const;
 
 const VIP_SCHLUESSEL: string[] = [...VIP_BEREICHE.map((b) => b.schluessel), ...PRIVATE_VIP_SCHLUESSEL];
 
+/*
+ * V2 (die neue Fassung unter /v2, lib/v2Zugang): ein Haken fuer jedes Konto, nicht nur fuer VIPs - darum nicht in VIP_SCHLUESSEL
+ * (wirksameRechte wuerde ihn sonst einem Konto ohne VIP wieder nehmen). Der Admin hat V2 immer.
+ */
+export const V2_RECHT = 'v2';
+
 /**
  * Was von den angehakten Bereichen gespeichert wird.
  *
@@ -100,8 +106,8 @@ export function rechteBereinigen(
   // "overlays" traegt ein geteilter Manager-Zugang fuer die Overlays eines
   // Streamers (lib/discord) - er bleibt, wie er angelegt wurde.
   const erlaubt = rolle === 'manager'
-    ? [...(ALLE_BEREICHE as string[]), ...VIP_SCHLUESSEL, 'overlays']
-    : VIP_SCHLUESSEL;
+    ? [...(ALLE_BEREICHE as string[]), ...VIP_SCHLUESSEL, V2_RECHT, 'overlays']
+    : [...VIP_SCHLUESSEL, V2_RECHT];
   return [...new Set(bereiche.map((x) => String(x)).filter((x) => erlaubt.includes(x)))]
     .slice(0, 20);
 }

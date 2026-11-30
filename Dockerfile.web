@@ -60,6 +60,25 @@ ENV COMPHUB_SHA=$COMPHUB_SHA
 EXPOSE 3200
 CMD ["node", "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "3200"]
 
+# V2 - der Hub (Zweig hub-vorschau) unter /v2, ausgeliefert nur an Konten mit V2-Zugang (app/v2, lib/v2Zugang).
+# Die Quelle kommt als eigener Bau-Kontext "hub" (web-image.yml: build-contexts hub=./v2-quelle) und ersetzt diese leere Stufe; ohne ihn
+# (lokaler Bau) bleibt V2 leer und /v2 antwortet "not part of this build". Spieldateien-Exporte (public/hub-daten) kommen nie hinein: sie
+# werden vor dem Bau entfernt und danach im Ergebnis noch einmal gesucht. Scheitert der Bau des Hubs (z. B. ein Typfehler auf hub-vorschau),
+# wird ohne Typpruefung gebaut und notfalls ohne V2 - die Seite selbst darf daran nie haengen bleiben.
+FROM scratch AS hub
+FROM node:24-slim AS v2bau
+WORKDIR /hub
+COPY --from=hub / ./
+RUN if [ -f package.json ]; then \
+      rm -rf public/hub-daten dist node_modules \
+      && ( npm ci --no-audit --no-fund \
+           && ( HUB_BASIS=/v2/ npm run build || HUB_BASIS=/v2/ npx vite build ) \
+           || ( echo "V2: Bau gescheitert - Image ohne V2" && rm -rf dist ) ); \
+    fi \
+ && mkdir -p dist && rm -rf dist/hub-daten \
+ && if find dist -ipath '*hub-daten*' | grep -q .; then echo "V2: hub-daten im Ergebnis" && exit 1; fi \
+ && rm -rf node_modules
+
 FROM node:24-slim AS web
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 \
@@ -70,5 +89,8 @@ ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 \
 COPY --from=bau /app/.next/standalone ./
 COPY --from=bau /app/.next/static ./.next/static
 COPY --from=bau /app/public ./public
+# V2 ausserhalb von public/: nur ueber app/v2 erreichbar, mit Pruefung.
+COPY --from=v2bau /hub/dist ./v2-dist
+ENV COMPHUB_V2_ORDNER=/app/v2-dist
 EXPOSE 10000
 CMD ["node", "server.js"]

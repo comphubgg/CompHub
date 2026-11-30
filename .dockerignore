@@ -25,3 +25,7 @@ __pycache__
 # Ein lokal gebauter Leser gehoert nicht in den Kontext - die Stufe "leser" baut ihn selbst.
 tools/replay-voll/bin
 tools/replay-voll/obj
+# V2: die Hub-Quelle kommt als eigener Bau-Kontext (web-image.yml), nie ueber diesen. Spieldateien-Exporte nie, an keiner Stelle.
+v2-quelle
+v2-dist
+**/hub-daten
