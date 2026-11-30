@@ -2,8 +2,17 @@
 # (scripts/org-kader-pruefen.mjs). Der Betreiber (29.9.2026): "eine
 # automatische Analyse taeglich ..., ob diese Spieler wirklich auch noch im
 # Team sind". Jede Aenderung geht nach #admin-log.
+#
+# Wann (30.11.2026, Betreiber: "taeglich um 00:00"): angestossen um 00:00 Uhr
+# Berliner Zeit vom Dienst "zeitplan" auf dem Server (scripts/zeitplan-dienst.mjs,
+# deploy/server-compose.yml). GitHubs eigener Zeitplan kam hier 9 bis 11 Stunden
+# zu spaet (06:30 UTC geplant, gestartet 15:43 bis 17:27 UTC) und bleibt nur als
+# Ersatz: er laeuft nur, wenn seit Mitternacht (Berlin) noch kein Lauf war.
+# Am Ende startet der Abgleich den Team-Verlauf (der liefert die Abgangsdaten
+# aus den Spielerseiten fuer den naechsten Lauf).
 
 name: Org-Kader
+run-name: "Org-Kader${{ inputs.probe == 'ja' && ' (probe)' || '' }}${{ inputs.anlass && format(' - {0}', inputs.anlass) || '' }}"
 
 on:
   workflow_dispatch:
@@ -11,19 +20,51 @@ on:
       probe:
         description: Nur zeigen, nichts schreiben (ja/nein)
         default: 'nein'
+      stand:
+        description: Nur mit probe=ja - orgs.json aus diesem Commit des Datenarchivs statt des aktuellen (zum Nachpruefen)
+        default: ''
+      anlass:
+        description: Wer angestossen hat (zeitplan, hand ...)
+        default: ''
+      nur:
+        description: Nur diese Orgs lesen, mit | getrennt (leer = alle)
+        default: ''
   schedule:
-    - cron: '30 6 * * *'   # taeglich morgens
+    - cron: '17 5 * * *'   # Ersatz, falls der Server um 00:00 nicht angestossen hat
 
 concurrency:
   group: org-kader
   cancel-in-progress: false
 
 jobs:
+  # Der Ersatz-Zeitplan laeuft nur, wenn heute (Berliner Tag) noch kein Lauf gestartet ist - laufend oder erfolgreich, kein Probelauf.
+  heute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      laufen: ${{ steps.pruefen.outputs.laufen }}
+    steps:
+      - id: pruefen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "laufen=ja" >> "$GITHUB_OUTPUT"; exit 0; fi
+          ab=$(date -u -d @"$(TZ=Europe/Berlin date -d "$(TZ=Europe/Berlin date +%F) 00:00" +%s)" +%FT%TZ)
+          n=$(gh api "repos/${{ github.repository }}/actions/workflows/org-kader.yml/runs?per_page=50&created=%3E%3D$ab" \
+            --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }}) | select(.display_title | test(\"probe\"; \"i\") | not) | select(.conclusion == null or .conclusion == \"success\")] | length")
+          echo "Seit $ab (00:00 Berlin): $n Laeufe"
+          if [ "$n" -gt 0 ]; then echo "laufen=nein" >> "$GITHUB_OUTPUT"; else echo "laufen=ja" >> "$GITHUB_OUTPUT"; fi
+
   abgleich:
+    needs: heute
+    if: needs.heute.outputs.laufen == 'ja'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
+      actions: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,12 +78,31 @@ jobs:
       - name: Orgs aus dem Archiv
         run: |
           node scripts/daten-sync.mjs --herunterladen --nur orgs.json,spieler-profile.json,spieler-namen.json 2>&1 | tail -2
+          # Die Abgangsdaten aus den Spielerseiten (scripts/team-verlauf-holen.mjs, Release "daten-teams").
+          node scripts/ablage-github-holen.mjs team-verlauf.json 2>&1 | tail -1 || true
           # Der Stand zu Beginn - Grundlage fuer das Zusammenfuehren am Ende.
           cp data/orgs.json data/orgs.basis.json
+      - name: Aelterer Stand zum Nachpruefen
+        if: inputs.probe == 'ja' && inputs.stand != ''
+        env:
+          STAND: ${{ inputs.stand }}
+        run: |
+          echo "$STAND" | grep -Eq '^[0-9a-f]{7,40}$' || { echo "stand: kein Commit"; exit 1; }
+          node -e '
+            const fs = require("fs");
+            const t = ((fs.readFileSync(".env.local", "utf8").match(/^DATEN_TOKEN=(.*)$/m) || [])[1] || "").trim().replace(/^"|"$/g, "");
+            fetch(`https://api.github.com/repos/comphubgg/comphub-daten/contents/orgs.json?ref=${process.env.STAND}`,
+              { headers: { Authorization: `Bearer ${t}`, Accept: "application/vnd.github.raw", "User-Agent": "comphub-org-kader" } })
+              .then(async (r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); fs.writeFileSync("data/orgs.json", await r.text()); console.log(`orgs.json aus ${process.env.STAND}`); })
+              .catch((e) => { console.error(e.message); process.exit(1); });'
       - name: Abgleich
+        env:
+          KADER_NUR: ${{ inputs.nur }}
         run: |
           if [ "${{ inputs.probe }}" = "ja" ]; then
-            node scripts/org-kader-pruefen.mjs --probe
+            node scripts/org-kader-pruefen.mjs --probe --ausgabe data/orgs.probe.json
+            echo "--- Doppelte im Ergebnis:"
+            node scripts/org-kader-doppelte.mjs data/orgs.probe.json || true
           else
             node scripts/org-kader-pruefen.mjs
           fi
@@ -61,10 +121,18 @@ jobs:
           anzahl=$(node -e "console.log(JSON.parse(require('fs').readFileSync('data/.kader-aenderungen.json','utf8')).length)")
           # Gegen den frischen Stand zusammengefuehrt (siehe oben): darf deshalb ueberschreiben.
           node scripts/daten-sync.mjs --ueberschreiben --nur orgs.json 2>&1 | tail -2
-          if [ "$anzahl" -gt 0 ]; then
-            text=$(node -e "const a=JSON.parse(require('fs').readFileSync('data/.kader-aenderungen.json','utf8')); console.log(a.slice(0,30).join('\n') + (a.length>30 ? '\n... und ' + (a.length-30) + ' weitere' : ''))")
-            node scripts/discord-update.mjs --ziel admin --art geaendert --titel "Kader der Orgs von Liquipedia abgeglichen ($anzahl)" --text "$text" 2>&1 | tail -1
+          # Nach dem Zusammenfuehren: niemand bei zwei Orgs im Kader (sonst "needs a look").
+          node scripts/org-kader-doppelte.mjs data/orgs.json > data/.kader-doppelte.txt || true
+          cat data/.kader-doppelte.txt
+          text=$(node scripts/org-kader-bericht.mjs data)
+          if [ -n "$text" ]; then
+            node scripts/discord-update.mjs --ziel admin --art geaendert --titel "Org rosters synced with Liquipedia ($anzahl changes)" --text "$text" 2>&1 | tail -1
           fi
+      - name: Team-Verlauf anstossen
+        if: success() && inputs.probe != 'ja'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run team-verlauf.yml --repo "${{ github.repository }}" -f anlass=org-kader && echo "Team-Verlauf angestossen"
       - name: Zugangsdaten wieder weg
         if: always()
         run: rm -f .env.local

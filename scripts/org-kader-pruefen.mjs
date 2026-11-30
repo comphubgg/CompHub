@@ -18,11 +18,19 @@
 //      Titel je Anfrage ("Name", "Team Name", "Name (team)", "Name Esports").
 //   2. Nur diese Seiten werden aufgebaut, im Dreissig-Sekunden-Takt.
 //
-//   - Wer bei uns im Kader steht und bei Liquipedia unter den Ehemaligen,
-//     aber nicht mehr im aktiven Kader, wird entfernt.
-//   - Wer bei Liquipedia aktiv ist und bei uns fehlt, kommt dazu - ohne
-//     Epic-Konto (das ordnet der Admin im Player Center zu; ueber den Namen
-//     wird nie ein Konto geraten).
+// Die Regeln (lib/liquipediaKader.mjs, seit 30.11.2026 - vorher blieben Chap,
+// Peterbot, Pollo, Sky und Scroll wochenlang im Kader, siehe dort):
+//   - Wer bei uns im Kader steht und laut Teamseite nicht mehr aktiv ist, kommt
+//     zu den Ehemaligen - mit dem Abgangsdatum der Teamseite, sonst dem seiner
+//     Spielerseite (team-verlauf.json, sonst frisch gelesen), sonst ohne Datum.
+//     Auch wenn die Org gar keinen aktiven Fortnite-Kader mehr hat.
+//   - Konnte eine Seite nicht geladen oder gelesen werden, bleibt der Kader
+//     unveraendert, und #admin-log sagt es.
+//   - Wer bei Liquipedia aktiv ist und bei uns fehlt, kommt dazu. Kennen wir ihn
+//     schon (dieselbe Liquipedia-Seite bei einer anderen Org, heute oder als
+//     Ehemaliger mit Konto), ist es derselbe Spieler: Epic-Konto, Foto und
+//     Kanaele kommen mit, und bei der alten Org ist er raus. Nur ueber den Namen
+//     wird nichts zugeordnet - das geht als "needs a look" nach #admin-log.
 //   - Content Creator bleiben unberuehrt: Liquipedia fuehrt nur Spieler.
 //
 // Welche Liquipedia-Seite zu einer Org gehoert, steht im Feld "liquipedia"
@@ -34,16 +42,23 @@
 //
 //   node scripts/org-kader-pruefen.mjs            abgleichen und data/orgs.json schreiben
 //   node scripts/org-kader-pruefen.mjs --probe    nur zeigen
+//   ... --probe --ausgabe datei.json              das Ergebnis dorthin (zum Pruefen, data/orgs.json bleibt)
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { kaderAus, kaderAbgleichen, doppelteImKader, historieAus, falte, gleich, seitenSchluessel } from '../lib/liquipediaKader.mjs';
 
 const ausfuehren = promisify(execFile);
 const PROJEKT = path.resolve(import.meta.dirname, '..');
 const DATEI = path.join(process.env.COMPHUB_DATEN || path.join(PROJEKT, 'data'), 'orgs.json');
 const PROBE = process.argv.includes('--probe');
+const AUSGABE = (() => { const i = process.argv.indexOf('--ausgabe'); return i > 0 ? process.argv[i + 1] : null; })();
+/** KADER_NUR="GodLike Esports|Gentle Mates": nur diese Orgs lesen (Probelaeufe, Nachmessen). */
+const NUR = (process.env.KADER_NUR || '').split('|').map((x) => x.trim()).filter(Boolean);
+/** Hoechstens so viele Spielerseiten je Lauf nachlesen, wenn ein Abgangsdatum fehlt (je 31 s). */
+const SPIELERSEITEN_HOECHSTENS = 15;
 const UA = 'CompHub/1.0 (+https://www.thecomphub.com)';
 const API = 'https://liquipedia.net/fortnite/api.php';
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -65,8 +80,6 @@ async function api(params) {
   }
   return null;
 }
-
-const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /**
  * Welche Orgs eine Teamseite haben - in Sammelabfragen zu 50 Titeln.
@@ -118,55 +131,6 @@ async function teamSeiten(orgs) {
   return jeOrg;
 }
 
-const entities = (s) => String(s).replace(/&#95;/g, '_').replace(/&#160;/g, ' ').replace(/&amp;/g, '&')
-  .replace(/&#39;/g, "'").replace(/&quot;/g, '"');
-
-/** Die Spielerzeilen einer Kader-Tabelle: Name und die Datumsspalten. */
-function zeilenAus(html) {
-  const out = [];
-  for (const m of html.matchAll(/<tr class="table2__row--body"[^>]*>([\s\S]*?)<\/tr>/g)) {
-    const zeile = m[1];
-    const treffer = /class="inline-player"[\s\S]*?<a ([^>]*)>([^<]+)<\/a>/.exec(zeile);
-    const spieler = treffer?.[2]?.trim();
-    if (!spieler) continue;
-    // Die Spielerseite (fuer das X-Konto weiter unten), aus dem Link.
-    const href = /href="\/fortnite\/([^"#?]+)"/.exec(treffer[1])?.[1];
-    let seite = null;
-    try { seite = href ? decodeURIComponent(href).replace(/_/g, ' ') : null; } catch { seite = null; }
-    // Die Daten aus dem sichtbaren Text der Zellen - die Fussnoten tragen
-    // dasselbe Datum noch einmal in ihrer Kennung.
-    const zellen = [...zeile.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((z) => z[1].replace(/<[^>]+>/g, ' '));
-    const daten = zellen.map((z) => /\d{4}-\d{2}-\d{2}/.exec(z)?.[0]).filter(Boolean);
-    out.push({ id: spieler, seite, beitritt: daten[0] ?? '', austritt: daten[1] ?? '' });
-  }
-  return out;
-}
-
-/**
- * Aktiver Kader und Ehemalige aus der fertigen Teamseite.
- *
- * Gelesen wird nur der Abschnitt "Player Roster": zwischen der Ueberschrift
- * "Active" und "Former" die Aktiven, danach bis zur naechsten
- * Hauptueberschrift ("Organization") die Ehemaligen. Die Tabellen unter
- * "Organization" (Besitzer, Manager) gehoeren nicht zum Kader.
- */
-function kaderAus(rohHtml) {
-  const html = entities(rohHtml);
-  const aktiv = new Map(); const ehemalig = new Map();
-  const a = html.indexOf('id="Active"');
-  if (a < 0) return { aktiv, ehemalig };
-  const f = html.indexOf('id="Former"', a);
-  const naechsteH2 = (ab) => {
-    const i = html.indexOf('mw-heading2', ab);
-    return i < 0 ? html.length : i;
-  };
-  const aktivTeil = html.slice(a, f > 0 ? f : naechsteH2(a));
-  const ehemaligTeil = f > 0 ? html.slice(f, naechsteH2(f)) : '';
-  for (const z of zeilenAus(aktivTeil)) aktiv.set(z.id.toLowerCase(), z);
-  for (const z of zeilenAus(ehemaligTeil)) ehemalig.set(z.id.toLowerCase(), z);
-  return { aktiv, ehemalig };
-}
-
 async function main() {
   const roh = JSON.parse(fs.readFileSync(DATEI, 'utf8'));
   const orgs = Array.isArray(roh) ? roh : roh.orgs ?? [];
@@ -181,19 +145,6 @@ async function main() {
    * griechische Zwillingsbuchstaben), und dazu alle Namen, unter denen das
    * Konto eines Spielers je angetreten ist ("BIG vic0").
    */
-  const ZWILLINGE = { 'а': 'a', 'в': 'b', 'е': 'e', 'к': 'k', 'м': 'm', 'н': 'h', 'о': 'o', 'р': 'p', 'с': 'c',
-    'т': 't', 'у': 'y', 'х': 'x', 'і': 'i', 'ј': 'j', 'ѕ': 's', 'ԁ': 'd', 'α': 'a', 'ε': 'e', 'ι': 'i', 'κ': 'k',
-    'ο': 'o', 'ρ': 'p', 'τ': 't', 'υ': 'u', 'ν': 'v', 'ı': 'i', 'ł': 'l', 'ø': 'o' };
-  const ZIFFERN = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't' };
-  const falte = (t) => [...String(t ?? '').normalize('NFKC').toLowerCase()].map((z) => ZWILLINGE[z] ?? z).join('')
-    .replace(/[^a-z0-9]/g, '').replace(/[013457]/g, (z) => ZIFFERN[z]);
-  const gleich = (a, b) => {
-    const x = falte(a); const y = falte(b);
-    if (!x || !y) return false;
-    if (x === y) return true;
-    const [kurz, lang] = x.length <= y.length ? [x, y] : [y, x];
-    return kurz.length >= 3 && (lang.startsWith(kurz) || lang.endsWith(kurz));
-  };
   const namenVz = (() => {
     try { return JSON.parse(fs.readFileSync(path.join(path.dirname(DATEI), 'spieler-namen.json'), 'utf8')); }
     catch { return {}; }
@@ -226,65 +177,51 @@ async function main() {
   const aenderungen = [];
   let geprueft = 0;
   console.log(`${orgs.length} Orgs - Teamseiten suchen`);
-  const seiten = await teamSeiten(orgs);
+  const seiten = await teamSeiten(NUR.length ? orgs.filter((o) => NUR.includes(o.name)) : orgs);
   console.log(`${seiten.size} Orgs mit Teamseite, Aufbau je 31 s (etwa ${Math.ceil(seiten.size * 31 / 60)} min)`);
+  const gelesen = new Map(); // org.name -> { seite, kader } | { seite, fehler }
   for (const org of orgs) {
     const seite = seiten.get(org.name);
     if (!seite) continue;
     if (!org.liquipedia) org.liquipedia = seite;
     const j = await api({ action: 'parse', page: seite, prop: 'text', disablelimitreport: '1', disableeditsection: '1' });
     const text = j?.parse?.text?.['*'];
-    if (!text) { console.log(`  ${org.name} (${seite}): keine Antwort`); continue; }
-    const { aktiv, ehemalig } = kaderAus(text);
-    console.log(`  ${org.name} (${seite}): ${aktiv.size} aktiv, ${ehemalig.size} ehemalig`);
-    if (!aktiv.size && !ehemalig.size) continue;
-    geprueft += 1;
-    const spieler = org.spieler ?? [];
-    // Weg: bei Liquipedia ehemalig und nicht mehr aktiv (nur Spieler, keine Creator).
-    const bleiben = spieler.filter((sp) => {
-      if (sp.rolle === 'creator') return true;
-      const weg = [...ehemalig.values()].some((e) => derselbe(sp, e.id))
-        && ![...aktiv.values()].some((a) => derselbe(sp, a.id));
-      if (weg) {
-        const e = [...ehemalig.values()].find((x) => derselbe(sp, x.id));
-        aenderungen.push(`${org.name}: **${sp.name}** ist raus${e?.austritt ? ` (${e.austritt})` : ''}`);
-      }
-      return !weg;
-    });
-    // Dazu: bei Liquipedia aktiv, bei uns nicht - ausser der Admin hat ihn
-    // aus dieser Org entfernt (Liquipedia ist nicht immer aktuell).
-    const ausgeschlossen = org.ausgeschlossen ?? [];
-    for (const a of aktiv.values()) {
-      if (ausgeschlossen.some((n) => gleich(n, a.id))) continue;
-      const da = bleiben.find((sp) => derselbe(sp, a.id));
-      if (da) {
-        // Die Spielerseite merken - daran haengt die Zuordnung ueber X.
-        // Die Spielerseite merken - daran haengen die Zuordnung ueber X und
-        // der Teamverlauf im Profil (dieselbe Seite = dieselbe Person).
-        if (!da.liquipedia && a.seite) da.liquipedia = a.seite;
-        continue;
-      }
-      bleiben.push({ epicId: null, name: a.id, seit: /^\d{4}-\d{2}-\d{2}$/.test(a.beitritt) ? a.beitritt : null,
-        rolle: 'pro', x: null, twitch: null, tiktok: null, youtube: null,
-        ...(a.seite ? { liquipedia: a.seite } : {}) });
-      aenderungen.push(`${org.name}: **${a.id}** neu dabei${a.beitritt ? ` (${a.beitritt})` : ''} - Epic-Konto noch zuweisen`);
+    if (!text) {
+      console.log(`  ${org.name} (${seite}): keine Antwort`);
+      gelesen.set(org.name, { seite, fehler: 'Liquipedia page could not be loaded' });
+      continue;
     }
-    org.spieler = bleiben;
-    /*
-     * Die Ehemaligen, wie Liquipedia sie fuehrt - fuer das ehemalige Roster
-     * auf der Org-Seite und den Teamverlauf im Spielerprofil (Betreiber,
-     * 30.9.2026: "so wie bei Fortnite Tracker ... eine Art ehemaliges
-     * Roster"). Nur Name, Spielerseite und Daten; ein Epic-Konto wird hier
-     * nicht geraten.
-     */
-    org.ehemalige = [...ehemalig.values()]
-      .filter((e) => ![...aktiv.values()].some((a) => a.id.toLowerCase() === e.id.toLowerCase()))
-      .map((e) => ({ name: e.id, liquipedia: e.seite ?? null,
-        seit: /^\d{4}-\d{2}-\d{2}$/.test(e.beitritt) ? e.beitritt : null,
-        bis: /^\d{4}-\d{2}-\d{2}$/.test(e.austritt) ? e.austritt : null }))
-      .sort((x, y) => String(y.bis ?? '').localeCompare(String(x.bis ?? '')))
-      .slice(0, 300);
+    const kader = kaderAus(text);
+    gelesen.set(org.name, { seite, kader });
+    if (!kader.ok) { console.log(`  ${org.name} (${seite}): nicht lesbar - ${kader.grund}`); continue; }
+    geprueft += 1;
+    console.log(`  ${org.name} (${seite}): ${kader.aktiv.length} aktiv${kader.weiterDabei.length ? `, ${kader.weiterDabei.length} inaktiv` : ''}, `
+      + `${kader.ehemalig.length} ehemalig, ${kader.stab.length} Mitarbeiter${kader.ohneAktive ? ' - kein aktiver Fortnite-Kader' : ''}`);
   }
+
+  /*
+   * Die Abgangsdaten aus den Spielerseiten: zuerst aus team-verlauf.json (Release "daten-teams", scripts/team-verlauf-holen.mjs),
+   * fehlt es dort, die Spielerseite selbst - hoechstens SPIELERSEITEN_HOECHSTENS je Lauf, im selben Takt wie oben.
+   */
+  const verlauf = (() => {
+    try { return JSON.parse(fs.readFileSync(path.join(path.dirname(DATEI), 'team-verlauf.json'), 'utf8')).seiten ?? {}; }
+    catch { return {}; }
+  })();
+  const frischeHistorie = new Map();
+  const historie = (seite) => frischeHistorie.get(seitenSchluessel(seite)) ?? verlauf[String(seite).toLowerCase()]?.eintraege ?? null;
+  console.log(`Teamverlauf: ${Object.keys(verlauf).length} Spielerseiten bekannt`);
+  const vorab = kaderAbgleichen(structuredClone(orgs), gelesen, { derselbe, historie });
+  for (const t of vorab.ohneDatum.slice(0, SPIELERSEITEN_HOECHSTENS)) {
+    const j = await api({ action: 'parse', page: t, prop: 'text', disablelimitreport: '1', disableeditsection: '1', redirects: '1' });
+    const h = j?.parse?.text?.['*'];
+    frischeHistorie.set(seitenSchluessel(t), h ? historieAus(h) : []);
+    console.log(`  Spielerseite ${t}: ${h ? `${frischeHistorie.get(seitenSchluessel(t)).length} Eintraege` : 'keine Antwort'}`);
+  }
+  const ergebnis = kaderAbgleichen(orgs, gelesen, { derselbe, historie });
+  aenderungen.push(...ergebnis.aenderungen);
+  const pruefen = [...ergebnis.pruefen];
+  const uebersprungen = ergebnis.uebersprungen;
+
   /*
    * Doppelte in derselben Org entfernen.
    *
@@ -302,7 +239,7 @@ async function main() {
       const original = mitKonto.find((o) => o !== sp && derselbe(o, sp.name));
       if (!original) continue;
       raus.add(sp);
-      aenderungen.push(`${org.name}: doppelten Eintrag **${sp.name}** entfernt (derselbe Spieler wie ${original.name})`);
+      aenderungen.push(`${org.name}: duplicate entry **${sp.name}** removed (same player as ${original.name})`);
     }
     if (raus.size) org.spieler = liste.filter((sp) => !raus.has(sp));
   }
@@ -368,10 +305,16 @@ async function main() {
     const h = xVonSeite.get(sp.liquipedia);
     const ids = h ? kontoNachX.get(h) : null;
     if (!ids || ids.size !== 1) continue;
-    sp.epicId = [...ids][0];
+    const konto = [...ids][0];
+    const schonDa = orgs.find((o) => o !== org && (o.spieler ?? []).some((x) => x.epicId === konto && x.rolle !== 'creator'));
+    if (schonDa) {
+      pruefen.push(`${org.name}: **${sp.name}** matches the Epic account of a player at ${schonDa.name} via X @${h} - not linked, please check`);
+      continue;
+    }
+    sp.epicId = konto;
     if (!sp.x) sp.x = h;
     verknuepft += 1;
-    aenderungen.push(`${org.name}: **${sp.name}** ueber X @${h} mit seinem Epic-Konto verknuepft`);
+    aenderungen.push(`${org.name}: **${sp.name}** linked to their Epic account via X @${h}`);
   }
   let ehemaligeMitKonto = 0;
   for (const e of offeneEhemalige) {
@@ -382,11 +325,24 @@ async function main() {
   for (const org of orgs) for (const e of org.ehemalige ?? []) if (e.epicId) ehemaligeMitKonto += 1;
   console.log(`${offen.length} ohne Epic-Konto, ${xVonSeite.size} X-Konten gelesen, ${verknuepft} ueber X zugeordnet; Ehemalige mit Konto: ${ehemaligeMitKonto}`);
 
+  // Zum Schluss noch einmal: niemand bei zwei Orgs im Kader (auch nach der Zuordnung ueber X).
+  const schonGemeldet = new Set(pruefen);
+  for (const d of doppelteImKader(orgs)) {
+    const satz = `**${d.name}** is in the current roster of ${d.orgs.join(' and ')} (same ${d.ueber}) - please check`;
+    if (!schonGemeldet.has(satz)) pruefen.push(satz);
+  }
+
   console.log(`${geprueft} Orgs mit Liquipedia-Kader geprueft, ${aenderungen.length} Aenderungen`);
   for (const a of aenderungen) console.log(`  ${a.replace(/\*\*/g, '')}`);
+  console.log(`Needs a look: ${pruefen.length}`);
+  for (const a of pruefen) console.log(`  ${a.replace(/\*\*/g, '')}`);
+  console.log(`Nicht gelesen: ${uebersprungen.length}`);
+  for (const a of uebersprungen) console.log(`  ${a}`);
+  if (AUSGABE) fs.writeFileSync(AUSGABE, JSON.stringify(roh, null, 1));
   if (PROBE) return;
   fs.writeFileSync(DATEI, JSON.stringify(roh, null, 1));
   fs.writeFileSync(path.join(path.dirname(DATEI), '.kader-aenderungen.json'), JSON.stringify(aenderungen));
+  fs.writeFileSync(path.join(path.dirname(DATEI), '.kader-pruefen.json'), JSON.stringify({ pruefen, uebersprungen }));
 }
 
 main().catch((e) => { console.error(e.message); process.exitCode = 1; });

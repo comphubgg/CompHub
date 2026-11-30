@@ -5,7 +5,12 @@
 # und macht beim naechsten Mal weiter; jede Seite wird hoechstens einmal pro
 # Woche neu gelesen. Das Ergebnis liegt am Release "daten-teams".
 
+#
+# Seit 30.11.2026 startet ihn der Kader-Abgleich (org-kader.yml) an seinem Ende, also gleich nach 00:00 Berliner Zeit.
+# GitHubs Zeitplan bleibt Ersatz und laeuft nur, wenn heute (Berliner Tag) noch kein Lauf war.
+
 name: Team-Verlauf
+run-name: "Team-Verlauf${{ inputs.anlass && format(' - {0}', inputs.anlass) || '' }}"
 
 on:
   workflow_dispatch:
@@ -13,15 +18,39 @@ on:
       minuten:
         description: Wie lange gelesen wird (Minuten)
         default: '100'
+      anlass:
+        description: Wer angestossen hat (org-kader, hand ...)
+        default: ''
   schedule:
-    - cron: '10 7 * * *'   # taeglich, nach dem Kader-Abgleich
+    - cron: '43 9 * * *'   # Ersatz, falls der Kader-Abgleich ihn nicht angestossen hat
 
 concurrency:
   group: team-verlauf
   cancel-in-progress: false
 
 jobs:
+  heute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      laufen: ${{ steps.pruefen.outputs.laufen }}
+    steps:
+      - id: pruefen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "laufen=ja" >> "$GITHUB_OUTPUT"; exit 0; fi
+          ab=$(date -u -d @"$(TZ=Europe/Berlin date -d "$(TZ=Europe/Berlin date +%F) 00:00" +%s)" +%FT%TZ)
+          n=$(gh api "repos/${{ github.repository }}/actions/workflows/team-verlauf.yml/runs?per_page=50&created=%3E%3D$ab" \
+            --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }}) | select(.conclusion == null or .conclusion == \"success\")] | length")
+          echo "Seit $ab (00:00 Berlin): $n Laeufe"
+          if [ "$n" -gt 0 ]; then echo "laufen=nein" >> "$GITHUB_OUTPUT"; else echo "laufen=ja" >> "$GITHUB_OUTPUT"; fi
+
   holen:
+    needs: heute
+    if: needs.heute.outputs.laufen == 'ja'
     runs-on: ubuntu-latest
     timeout-minutes: 140
     permissions:

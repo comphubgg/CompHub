@@ -145,6 +145,23 @@ services:
       - |
         while true; do node -e 'const k=(process.env.CRON_SECRET||process.env.DISCORD_BOT_TOKEN||"").trim(); fetch("http://127.0.0.1:3100/api/cron/vip-ablauf",{headers:{authorization:"Bearer "+k},signal:AbortSignal.timeout(170000)}).then(async(r)=>console.log(new Date().toISOString(),"VIP-Ablauf",r.status,(await r.text()).slice(0,400))).catch((e)=>console.log(new Date().toISOString(),"VIP-Ablauf Fehler",e.message))'; sleep 600; done
 
+  # Zeitkritische GitHub-Ablaeufe zur festen Berliner Uhrzeit anstossen (scripts/zeitplan-dienst.mjs): der Kader-Abgleich taeglich um 00:00
+  # (Betreiber, 30.11.2026). GitHubs eigener Zeitplan kam dort 9 bis 11 Stunden zu spaet; ein Anstoss ueber die API startet in Sekunden.
+  # Schluessel wie die Anstoesse der Seite (GITHUB_TOKEN, sonst DATEN_TOKEN aus web.env). Fragt vorher GitHub, ob heute schon ein Lauf
+  # war - Neustarts und der Ersatz-Zeitplan in org-kader.yml laufen so nie doppelt. Fehlt das Skript im Image noch (neuer Dienst vor dem
+  # neuen Image), wartet er und startet neu.
+  zeitplan:
+    image: ghcr.io/comphubgg/comphub-web:voll
+    restart: always
+    env_file: web.env
+    environment:
+      TZ: Europe/Berlin
+      # Einmaliger Probelauf zum Nachmessen des Anstosses (Berliner Uhrzeit, nur eine Teamseite, schreibt nichts).
+      ZEITPLAN_PROBE_UM: "2026-11-30T17:30"
+    mem_limit: 128m
+    entrypoint: ["sh", "-c"]
+    command: ["[ -f scripts/zeitplan-dienst.mjs ] || { echo 'scripts/zeitplan-dienst.mjs fehlt im Image - warte auf das neue'; sleep 300; exit 1; }; exec node scripts/zeitplan-dienst.mjs"]
+
   # Die Live-Spur (scripts/live-spur.mjs): volle Replays laufender Cups Match fuer Match, sobald Epic sie fertig abgelegt hat - gleich nach dem Spiel
   # statt 10 bis 20 Minuten spaeter (GitHub "Clutch rechnen" bleibt massgeblich und der einzige, der clutch/, clutch-je/, replays/ ans Release schreibt).
   # Geschrieben wird nur unter ./live (Teile je Match, Live-Stand clutch/<w>.json + clutch-je/<w>.json). Seit 15.11.2026 liest "web" den Live-Stand

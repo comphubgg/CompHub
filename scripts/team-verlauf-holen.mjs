@@ -27,6 +27,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+// Das Lesen der Tabelle "History" liegt in lib/liquipediaKader.mjs - der Kader-Abgleich braucht es fuer die Abgangsdaten.
+import { historieAus } from '../lib/liquipediaKader.mjs';
 
 const ausfuehren = promisify(execFile);
 const PROJEKT = path.resolve(import.meta.dirname, '..');
@@ -61,41 +63,6 @@ async function api(params) {
 const entities = (s) => String(s).replace(/&#95;/g, '_').replace(/&#160;/g, ' ').replace(/&#8212;/g, '-')
   .replace(/&mdash;/g, '-').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
 const ohneTags = (s) => entities(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
-
-/** "2021-08-28 - 2022-02-23" -> { seit, bis }; "2026-09-27" -> nur seit. */
-function zeitraum(text) {
-  const teile = text.split(/\s+-\s+|\s+—\s+|\s+–\s+/).map((t) => t.trim()).filter(Boolean);
-  const datum = (t) => /^\d{4}(-(\d{2}|\?\?)(-(\d{2}|\?\?))?)?$/.test(t ?? '') ? t : null;
-  return { seit: datum(teile[0]), bis: datum(teile[1]) };
-}
-
-/** Die Zeilen der Tabelle "History" im Infokasten einer Spielerseite. */
-export function historieAus(html) {
-  const roh = entities(html);
-  const i = roh.indexOf('>History<');
-  if (i < 0) return [];
-  const t = roh.indexOf('<table', i);
-  // Nur der Kasten gleich nach der Ueberschrift - nicht irgendeine spaetere Tabelle.
-  if (t < 0 || t - i > 600) return [];
-  const e = roh.indexOf('</table>', t);
-  const tabelle = roh.slice(t, e < 0 ? undefined : e);
-  const raus = [];
-  for (const z of tabelle.matchAll(/<tr>([\s\S]*?)<\/tr>/g)) {
-    const zellen = [...z[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
-    if (zellen.length < 2) continue;
-    const { seit, bis } = zeitraum(ohneTags(zellen[0]));
-    if (!seit) continue;
-    const zelle = zellen[1];
-    const team = ohneTags(zelle.replace(/<span[^>]*>\s*\([^<]*\)\s*<\/span>/g, '')).replace(/\s*\([^)]*\)\s*$/, '').trim();
-    const hinweis = /\(([^)]+)\)/.exec(ohneTags(zelle))?.[1] ?? null;
-    const seite = /href="\/fortnite\/([^"#?]+)"/.exec(zelle)?.[1];
-    if (!team) continue;
-    let titel = null;
-    try { titel = seite ? decodeURIComponent(seite).replace(/_/g, ' ') : null; } catch { titel = null; }
-    raus.push({ team, seite: titel, seit, bis, hinweis });
-  }
-  return raus;
-}
 
 function kandidaten() {
   let orgs;
