@@ -8,6 +8,8 @@ import { awardsFuerAnfrage } from '../../fotos';
 import { Bildflaeche } from '../Abstimmung';
 import DetailStimme from './DetailStimme';
 import Flagge from '../../Flagge';
+import { saisonFuerNominierten } from '@/lib/saisonZeitleiste';
+import SaisonAbschnitt, { hatInhalt } from './Saison';
 
 /*
  * /awards/<kategorie>/<nominierter> - ein Nominierter im Detail: Foto, Name, X, alle Socials, "Why nominated" (erzeugt aus echten Zahlen, im Editor
@@ -78,7 +80,10 @@ export default async function NominierterSeite({ params }: { params: Promise<{ k
     } catch { /* ohne Zahlen */ }
   }
   const login = twitchLogin(n.socials);
-  const twitch = login ? await trackerVon(login).catch(() => null) : null;
+  const [twitch, saison] = await Promise.all([
+    login ? trackerVon(login).catch(() => null) : null,
+    saisonFuerNominierten({ ...n, kategorie: k.id }).catch(() => null),
+  ]);
   const clips = alleClips(a, n);
   const auchIn = weitere(a, n, k.id);
   const socials = Object.entries(n.socials).filter(([, v]) => !!v) as Array<[string, string]>;
@@ -186,6 +191,8 @@ export default async function NominierterSeite({ params }: { params: Promise<{ k
           {!offen && phase !== 'abstimmung' && k.enthuellung && <p className="mt-6 text-sm text-slate-400">Winner revealed {tagUndZeit(k.enthuellung)}.</p>}
         </div>
       </div>
+
+      {hatInhalt(saison) && <SaisonAbschnitt s={saison} org={!!saison.kader} />}
 
       {clips.length > 0 && (
         <section className="mt-14">

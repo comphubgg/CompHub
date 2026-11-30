@@ -58,6 +58,9 @@ export const SOCIAL_ARTEN = ['twitch', 'tiktok', 'youtube', 'instagram', 'kick']
 
 export interface Wert { label: string; wert: string }
 
+/** Ein Meilenstein von Hand (Awards-Editor): Tag "JJJJ-MM-TT" oder Monat "JJJJ-MM", Text. Geht vor den erzeugten (lib/saisonZeitleiste). */
+export interface HandMeilenstein { datum: string | null; text: string }
+
 export interface Nominierter {
   id: string;
   art: NominiertenArt;
@@ -84,6 +87,8 @@ export interface Nominierter {
   clips: Clip[];
   mitglieder: Mitglied[];
   socials: Socials;
+  /** Optionale Meilensteine von Hand - fehlt das Feld, gibt es keine. */
+  meilensteine?: HandMeilenstein[];
 }
 
 export interface Kategorie {
@@ -220,6 +225,18 @@ function mitgliedAus(v: unknown): Mitglied | null {
   return { name, epicId: epic(r.epicId), bild: adresse(r.bild), x: xHandle(r.x), land: landVon(r.land) };
 }
 
+/** Tag oder Monat: "2026-05-31" oder "2026-05" - alles andere faellt weg. */
+const tagOderMonat = (v: unknown): string | null => {
+  const s = text(v, 10);
+  return /^\d{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?$/.test(s) ? s : null;
+};
+
+function meilensteineAus(v: unknown): HandMeilenstein[] {
+  return (Array.isArray(v) ? v.slice(0, 12) : [])
+    .map((m) => (m && typeof m === 'object' ? { datum: tagOderMonat((m as HandMeilenstein).datum), text: text((m as HandMeilenstein).text, 160) } : null))
+    .filter((m): m is HandMeilenstein => !!m && !!m.text);
+}
+
 function nominierterAus(r: Record<string, unknown>, vergeben: Set<string>): Nominierter | null {
   const name = text(r.name, 80);
   if (!name) return null;
@@ -243,6 +260,7 @@ function nominierterAus(r: Record<string, unknown>, vergeben: Set<string>): Nomi
     clips: (Array.isArray(r.clips) ? r.clips.slice(0, 12) : []).map(clipAus).filter((c): c is Clip => !!c),
     mitglieder: (Array.isArray(r.mitglieder) ? r.mitglieder.slice(0, 4) : []).map(mitgliedAus).filter((m): m is Mitglied => !!m),
     socials: socialsAus(r.socials),
+    ...(() => { const m = meilensteineAus(r.meilensteine); return m.length ? { meilensteine: m } : {}; })(),
   };
 }
 

@@ -651,6 +651,18 @@ function NominierterZeile({ n, kategorie, stimmen, gesamt, aendern, hoch, runter
           <label className="block text-xs text-slate-400 sm:col-span-2">Key 2026 stats - one per line, “Label: value”
             <textarea value={stats} onChange={(e) => { setStats(e.target.value); const s = statsAus(e.target.value); aendern((x) => ({ ...x, stats: s })); }} rows={4} className={`${feld} mt-1 font-mono text-xs`} />
           </label>
+          {/* Meilensteine von Hand: gehen auf der Detailseite vor den erzeugten (lib/saisonZeitleiste); ohne Eintrag kein Feld in den Daten. */}
+          <div className="space-y-2 rounded-lg border border-zinc-800 p-2 sm:col-span-2">
+            <p className="text-xs font-semibold text-slate-400">Milestones (optional, “2026 season” on the detail page) - date as 2026-05-31 or 2026-05. Yours come first and replace a generated one on the same day; without a date they are listed last, without text they are dropped.</p>
+            {(n.meilensteine ?? []).map((m, i) => (
+              <div key={i} className="grid gap-1.5 sm:grid-cols-[140px_1fr_auto]">
+                <input value={m.datum ?? ''} onChange={(e) => aendern((x) => ({ ...x, meilensteine: (x.meilensteine ?? []).map((y, j) => (j === i ? { ...y, datum: e.target.value || null } : y)) }))} placeholder="2026-05-31" className={`${feld} font-mono text-xs`} />
+                <input value={m.text} onChange={(e) => aendern((x) => ({ ...x, meilensteine: (x.meilensteine ?? []).map((y, j) => (j === i ? { ...y, text: e.target.value } : y)) }))} placeholder="e.g. Signed with BIG" maxLength={160} className={feld} />
+                <button type="button" className={knopf} onClick={() => aendern((x) => ({ ...x, meilensteine: (x.meilensteine ?? []).filter((_, j) => j !== i) }))}>✕</button>
+              </div>
+            ))}
+            {(n.meilensteine ?? []).length < 12 && <button type="button" className={knopf} onClick={() => aendern((x) => ({ ...x, meilensteine: [...(x.meilensteine ?? []), { datum: null, text: '' }] }))}>+ Milestone</button>}
+          </div>
           {(['twitch', 'tiktok', 'youtube', 'instagram', 'kick'] as Array<keyof Socials>).map((art) => (
             <label key={art} className="block text-xs capitalize text-slate-400">{art} (handle or link)<input value={n.socials[art] ?? ''} onChange={social(art)} className={`${feld} mt-1`} /></label>
           ))}
