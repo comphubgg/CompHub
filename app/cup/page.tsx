@@ -117,6 +117,12 @@ export default function CupSeite() {
   /* ------------------------------------------------------------ Die Abstimmung */
   const abstimmung = (darf: boolean) => (
     <div id="vote" className="scroll-mt-24">
+      {/* Betreiber 30.11.2026: "wo genau soll ich hier voten?" - sagen, was zu tun ist. */}
+      {offen && (
+        <p className={`mb-3 text-sm font-semibold ${darf ? 'text-amber-300' : 'text-slate-300'}`}>
+          {darf ? '👇 Tap a mode to vote - you can change it until the vote closes.' : '🔒 Register above first - then tap a mode here to vote.'}
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {MODI.map((m) => {
           const n = zahl?.[m.id] ?? 0;
@@ -181,7 +187,7 @@ export default function CupSeite() {
           <input id="mitspieler" value={mitspieler} onChange={(e) => setMitspieler(e.target.value)} maxLength={80}
             placeholder="Their Epic names, separated by commas"
             className="mt-1.5 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-3 text-sm text-slate-100 placeholder:text-slate-600 focus:border-amber-400 focus:outline-none" />
-          <p className="mt-1 text-xs text-slate-500">Up to 3. They register too - friend groups stay together as far as the mode allows.</p>
+          <p className="mt-1 text-xs text-slate-500">Leave it empty if you play alone or want to be teamed up with other registered players. Up to 3 names - they register too, and you stay together as far as the voted mode allows. If Solos wins, this field is ignored.</p>
           {neu && (
             <label className="mt-4 flex items-start gap-3 text-sm text-slate-300">
               <input type="checkbox" checked={bedingungen} onChange={(e) => setBedingungen(e.target.checked)} className="mt-1 h-4 w-4 accent-amber-400" />
