@@ -1,41 +1,61 @@
 import { AnimatePresence, motion } from 'framer-motion';
+import { Suspense, lazy, type ComponentType } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Baustelle from './teile/Baustelle';
 import Suche from './ds/Suche';
 import Hintergrund from './teile/Hintergrund';
 import Start from './seiten/Start';
-import Competitive from './seiten/Competitive';
 import Rahmen from './seiten/comp/Rahmen';
-import Rankings from './seiten/comp/Rankings';
-import Events from './seiten/comp/Events';
-import EventDetail from './seiten/comp/EventDetail';
-import Spieler from './seiten/comp/Spieler';
-import Statistics from './seiten/comp/Statistics';
-import DeepStats from './seiten/comp/DeepStats';
-import Replays from './seiten/comp/Replays';
-import MatchFinder from './seiten/comp/MatchFinder';
-import Tierlist from './seiten/comp/Tierlist';
-import Fncs from './seiten/comp/Fncs';
-import Maps from './seiten/comp/mehr/maps/Maps';
-import MapsKarte from './seiten/comp/mehr/maps/MapsKarte';
-import TurnierKarte from './seiten/comp/mehr/maps/TurnierKarte';
-import Globals from './seiten/comp/mehr/Globals';
-import GlobalsSolos from './seiten/comp/mehr/GlobalsSolos';
-import Predictions from './seiten/comp/mehr/Predictions';
-import { AwardsKategorie, AwardsUebersicht } from './seiten/comp/mehr/Awards';
-import CupSeite from './seiten/comp/mehr/Cup';
-import { CreatorRahmen, CreatorSeite } from './seiten/comp/mehr/Creator';
-import Scrims from './seiten/comp/mehr/Scrims';
-import Pov, { PovAnsicht, PovEinladung } from './seiten/comp/mehr/pov/Pov';
-import { OrgKonto, OrgsListe, TeamSeite } from './seiten/comp/mehr/Orgs';
-import HowItWorks from './seiten/comp/mehr/HowItWorks';
-import { MatchSeite, Posts, PostsHeute } from './seiten/comp/mehr/Posts';
-import Community from './seiten/community/Community';
-import Streamer from './seiten/streamer/Streamer';
-import Admin from './seiten/admin/Admin';
-import KontoSeite from './seiten/konto/Konto';
-import Nachrichten from './seiten/konto/Nachrichten';
-import Passwort from './seiten/konto/Passwort';
+import { Laedt } from './ds/Bausteine';
+
+/*
+ * Tempo (Vorschlag aus dem Audit, 30.11.2026): jede Seite wird erst geladen, wenn man sie oeffnet. Vorher lag ALLES - auch der ganze
+ * Admin-Bereich, Streamer und Konto - in EINER Datei von 2,7 MB (790 KB gepackt), die jeder Besucher vor dem ersten Bild laden musste.
+ * Start, Kopf und Leiste stehen sofort; der Inhalt einer Seite kommt beim ersten Oeffnen nach (solange "Loading").
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const benannt = <T,>(laden: () => Promise<T>, name: keyof T) => lazy(() => laden().then((m) => ({ default: m[name] as unknown as ComponentType<any> })));
+const Competitive = lazy(() => import('./seiten/Competitive'));
+const Rankings = lazy(() => import('./seiten/comp/Rankings'));
+const Events = lazy(() => import('./seiten/comp/Events'));
+const EventDetail = lazy(() => import('./seiten/comp/EventDetail'));
+const Spieler = lazy(() => import('./seiten/comp/Spieler'));
+const Statistics = lazy(() => import('./seiten/comp/Statistics'));
+const DeepStats = lazy(() => import('./seiten/comp/DeepStats'));
+const Replays = lazy(() => import('./seiten/comp/Replays'));
+const MatchFinder = lazy(() => import('./seiten/comp/MatchFinder'));
+const Tierlist = lazy(() => import('./seiten/comp/Tierlist'));
+const Fncs = lazy(() => import('./seiten/comp/Fncs'));
+const Maps = lazy(() => import('./seiten/comp/mehr/maps/Maps'));
+const MapsKarte = lazy(() => import('./seiten/comp/mehr/maps/MapsKarte'));
+const TurnierKarte = lazy(() => import('./seiten/comp/mehr/maps/TurnierKarte'));
+const Globals = lazy(() => import('./seiten/comp/mehr/Globals'));
+const GlobalsSolos = lazy(() => import('./seiten/comp/mehr/GlobalsSolos'));
+const Predictions = lazy(() => import('./seiten/comp/mehr/Predictions'));
+const AwardsUebersicht = benannt(() => import('./seiten/comp/mehr/Awards'), 'AwardsUebersicht');
+const AwardsKategorie = benannt(() => import('./seiten/comp/mehr/Awards'), 'AwardsKategorie');
+const CupSeite = lazy(() => import('./seiten/comp/mehr/Cup'));
+const CreatorSeite = benannt(() => import('./seiten/comp/mehr/Creator'), 'CreatorSeite');
+const CreatorRahmen = benannt(() => import('./seiten/comp/mehr/Creator'), 'CreatorRahmen');
+const Scrims = lazy(() => import('./seiten/comp/mehr/Scrims'));
+const Pov = lazy(() => import('./seiten/comp/mehr/pov/Pov'));
+const PovAnsicht = benannt(() => import('./seiten/comp/mehr/pov/Pov'), 'PovAnsicht');
+const PovEinladung = benannt(() => import('./seiten/comp/mehr/pov/Pov'), 'PovEinladung');
+const OrgsListe = benannt(() => import('./seiten/comp/mehr/Orgs'), 'OrgsListe');
+const TeamSeite = benannt(() => import('./seiten/comp/mehr/Orgs'), 'TeamSeite');
+const OrgKonto = benannt(() => import('./seiten/comp/mehr/Orgs'), 'OrgKonto');
+const HowItWorks = lazy(() => import('./seiten/comp/mehr/HowItWorks'));
+const PostsHeute = benannt(() => import('./seiten/comp/mehr/Posts'), 'PostsHeute');
+const Posts = benannt(() => import('./seiten/comp/mehr/Posts'), 'Posts');
+const MatchSeite = benannt(() => import('./seiten/comp/mehr/Posts'), 'MatchSeite');
+const Community = lazy(() => import('./seiten/community/Community'));
+const Streamer = lazy(() => import('./seiten/streamer/Streamer'));
+const Admin = lazy(() => import('./seiten/admin/Admin'));
+const KontoSeite = lazy(() => import('./seiten/konto/Konto'));
+const Nachrichten = lazy(() => import('./seiten/konto/Nachrichten'));
+const Passwort = lazy(() => import('./seiten/konto/Passwort'));
+/** Solange ein ganzer Bereich (Community, Streamer, Admin, Konto) zum ersten Mal geladen wird. */
+const Warten = () => <div className="grid min-h-screen place-items-center"><Laedt text="Loading" /></div>;
 
 
 /*
@@ -56,6 +76,7 @@ export default function App() {
         // zeigen die klebenden Glas-Leisten (Kopf, Reiter) den Seiteninhalt durchscheinend statt verschwommen (Titel lief sichtbar hinter den Reitern)
         animate={{ opacity: 1, scale: 1, filter: 'blur(0px)', transitionEnd: { filter: 'none' } }} exit={{ opacity: 0, scale: bereich === 'start' ? 0.96 : 1.03, filter: 'blur(8px)' }}
         transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}>
+        <Suspense fallback={<Warten />}>
         <Routes location={ort}>
           <Route path="/" element={<Start />} />
           <Route path="/competitive" element={<Rahmen />}>
@@ -105,6 +126,7 @@ export default function App() {
           <Route path="/password" element={<Passwort />} />
           <Route path="*" element={<Start />} />
         </Routes>
+        </Suspense>
       </motion.div>
       </AnimatePresence>
     </div>
