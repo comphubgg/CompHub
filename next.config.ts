@@ -68,8 +68,18 @@ const nextConfig: NextConfig = {
    * next/dist/compiled/next-server/app-route-turbo.runtime.prod.js im Server-Teil, und jede
    * Schnittstelle (/api/...) antwortete mit 500, waehrend die Seiten liefen.
    */
+  /*
+   * Dasselbe fuer die Zeichenbibliothek von next/og (30.11.2026, im eigenen Standalone-Bau nachgesehen): Turbopack legt fuer sie nur einen
+   * Verweis an ("[externals]_next_dist_compiled_@vercel_og_index_node"), die Datei selbst fehlte in .next/standalone. Jede Bild-Schnittstelle
+   * antwortete darum mit 200, brach beim Zeichnen ab ("Cannot find module .../@vercel/og/index.node.js", live gemessen), und Cloudflare zeigte 502.
+   * Dazu die mitgelieferten Schriften (lib/ogSchrift.ts) - public/ kopiert Dockerfile.web ohnehin, andere Hosts brauchen sie im Trace.
+   */
   outputFileTracingIncludes: {
     '/**': ['./node_modules/next/dist/compiled/next-server/*.runtime.prod.js'],
+    '/api/{link-bild,ranking-bild,post-bild,plakat,post-ideen,awards/bild}': [
+      './node_modules/next/dist/compiled/@vercel/og/**',
+      './public/fonts/og/**',
+    ],
   },
   outputFileTracingExcludes: {
     '/**': [

@@ -1,4 +1,4 @@
-import { ImageResponse } from 'next/og';
+import { bildAntwort } from '@/lib/ogSchrift';
 import { NextResponse } from 'next/server';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import { postIdeen } from '@/lib/postIdeenDaten';
@@ -34,7 +34,7 @@ export async function GET(request: Request) {
   const format = (FORMATE as string[]).includes(p.get('format') ?? '') ? p.get('format') as Format : idee.standardFormat;
   const mittel = await bildMittel(idee.bild, url.origin);
   const { element, breite, hoehe } = ideeBild(idee.bild, format, mittel);
-  const antwort = new ImageResponse(element, { width: breite, height: hoehe, fonts: mittel.fonts });
+  const antwort = await bildAntwort(element, { width: breite, height: hoehe, fonts: mittel.fonts });
   antwort.headers.set('Cache-Control', 'private, max-age=300');
   if (p.get('download') === '1') {
     const name = `comphub-${idee.id.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase()}-${format}.png`;

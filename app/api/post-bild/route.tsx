@@ -1,4 +1,4 @@
-import { ImageResponse } from 'next/og';
+import { bildAntwort, schrift } from '@/lib/ogSchrift';
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -48,20 +48,6 @@ async function bildDaten(quelle: unknown, ursprung: string, breite = 800): Promi
 async function fotoDaten(quelle: unknown, ursprung: string, breite: number): Promise<string | null> {
   const frei = typeof quelle === 'string' && quelle && adresseFrei(quelle) ? quelle : null;
   return (frei && await bildDaten(frei, ursprung, breite)) || bildDaten(PLATZHALTER_FOTO, ursprung, breite);
-}
-
-const schriften = new Map<string, ArrayBuffer>();
-async function schrift(familie: string, gewicht: number): Promise<ArrayBuffer | null> {
-  const k = `${familie}|${gewicht}`;
-  if (schriften.has(k)) return schriften.get(k) ?? null;
-  try {
-    const css = await (await fetch(`https://fonts.googleapis.com/css2?family=${familie.replace(/ /g, '+')}:wght@${gewicht}`, { signal: AbortSignal.timeout(10_000) })).text();
-    const url = /src: url\((.+?)\) format\('(?:opentype|truetype)'\)/.exec(css)?.[1];
-    if (!url) return null;
-    const daten = await (await fetch(url, { signal: AbortSignal.timeout(10_000) })).arrayBuffer();
-    schriften.set(k, daten);
-    return daten;
-  } catch { return null; }
 }
 
 const kopf = (logo: string | null) => (
@@ -170,7 +156,7 @@ export async function GET(request: Request) {
         </div>
       </div>
     );
-    const kar = new ImageResponse(kartenBildEl, { width: G, height: G, fonts });
+    const kar = await bildAntwort(kartenBildEl, { width: G, height: G, fonts });
     kar.headers.set('Cache-Control', 'public, max-age=3600');
     return kar;
   }
@@ -333,7 +319,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const antwort = new ImageResponse(bild, { width: B, height: H, fonts });
+  const antwort = await bildAntwort(bild, { width: B, height: H, fonts });
   antwort.headers.set('Cache-Control', 'public, max-age=3600');
   return antwort;
 }

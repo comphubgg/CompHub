@@ -1,4 +1,4 @@
-import { ImageResponse } from 'next/og';
+import { bildAntwort, schrift } from '@/lib/ogSchrift';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ReactNode } from 'react';
@@ -71,20 +71,6 @@ async function zuschnitt(roh: Buffer | null, w: number, h: number, logo = false)
 const istLogo = (bild: string | null) => !!bild && /^\/orgs\//.test(bild) && !/\/orgs\/[^/]+\/[^/]+$/.test(bild.split('?')[0]);
 const daten = (png: Buffer, typ = 'image/png') => `data:${typ};base64,${png.toString('base64')}`;
 const svgDaten = (svg: string) => daten(Buffer.from(svg), 'image/svg+xml');
-
-const schriften = new Map<string, ArrayBuffer>();
-async function schrift(familie: string, gewicht: number): Promise<ArrayBuffer | null> {
-  const k = `${familie}|${gewicht}`;
-  if (schriften.has(k)) return schriften.get(k) ?? null;
-  try {
-    const css = await (await fetch(`https://fonts.googleapis.com/css2?family=${familie.replace(/ /g, '+')}:wght@${gewicht}`, { signal: AbortSignal.timeout(10_000) })).text();
-    const url = /src: url\((.+?)\) format\('(?:opentype|truetype)'\)/.exec(css)?.[1];
-    if (!url) return null;
-    const d = await (await fetch(url, { signal: AbortSignal.timeout(10_000) })).arrayBuffer();
-    schriften.set(k, d);
-    return d;
-  } catch { return null; }
-}
 
 /* ------------------------------------------------------------ Schild, Lorbeer, Zierrat */
 
@@ -387,7 +373,7 @@ export async function GET(request: Request) {
     </div>
   );
 
-  const antwort = new ImageResponse(bild, { width: B, height: H, fonts });
+  const antwort = await bildAntwort(bild, { width: B, height: H, fonts });
   antwort.headers.set('Cache-Control', admin ? 'private, no-store' : 'public, max-age=600');
   if (p.get('download')) antwort.headers.set('Content-Disposition', `attachment; filename="comphub-awards-2026-${k.id}${einer ? `-${einer.id}` : ''}-${sieger ? 'winner' : uebersicht ? 'nominees' : 'nominee'}.png"`);
   return antwort;

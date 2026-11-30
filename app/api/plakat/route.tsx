@@ -1,4 +1,4 @@
-import { ImageResponse } from 'next/og';
+import { bildAntwort, schrift } from '@/lib/ogSchrift';
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -62,20 +62,6 @@ async function bildDaten(quelle: unknown, ursprung: string, breite = 800): Promi
     }
     const png = await sharp(puffer).resize({ width: breite, withoutEnlargement: true }).png().toBuffer();
     return `data:image/png;base64,${png.toString('base64')}`;
-  } catch { return null; }
-}
-
-const schriften = new Map<string, ArrayBuffer>();
-async function schrift(familie: string, gewicht: number): Promise<ArrayBuffer | null> {
-  const k = `${familie}|${gewicht}`;
-  if (schriften.has(k)) return schriften.get(k) ?? null;
-  try {
-    const css = await (await fetch(`https://fonts.googleapis.com/css2?family=${familie.replace(/ /g, '+')}:wght@${gewicht}`, { signal: AbortSignal.timeout(10_000) })).text();
-    const url = /src: url\((.+?)\) format\('(?:opentype|truetype)'\)/.exec(css)?.[1];
-    if (!url) return null;
-    const daten = await (await fetch(url, { signal: AbortSignal.timeout(10_000) })).arrayBuffer();
-    schriften.set(k, daten);
-    return daten;
   } catch { return null; }
 }
 
@@ -683,7 +669,7 @@ export async function GET(request: Request) {
         bild = art === 'finale' ? finalePlakat(teams, { ...kopf, wort: einTagEinerReihe ? 'LEADER' : 'WINNER', preis: einTagEinerReihe ? '' : kopf.preis }, b) : standingsPlakat(teams, kopf, b, anzahl);
       }
     }
-    const antwort = new ImageResponse(bild, { width: B, height: H, fonts });
+    const antwort = await bildAntwort(bild, { width: B, height: H, fonts });
     antwort.headers.set('Cache-Control', 'private, max-age=120');
     return antwort;
   } catch (e) {

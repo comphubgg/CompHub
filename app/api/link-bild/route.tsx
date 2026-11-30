@@ -1,4 +1,4 @@
-import { ImageResponse } from 'next/og';
+import { bildAntwort, schrift } from '@/lib/ogSchrift';
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -19,20 +19,6 @@ export const runtime = 'nodejs';
 export const maxDuration = 30;
 
 const B = 1200; const H = 630;
-
-const schriften = new Map<string, ArrayBuffer>();
-async function schrift(familie: string, gewicht: number): Promise<ArrayBuffer | null> {
-  const k = `${familie}|${gewicht}`;
-  if (schriften.has(k)) return schriften.get(k) ?? null;
-  try {
-    const css = await (await fetch(`https://fonts.googleapis.com/css2?family=${familie.replace(/ /g, '+')}:wght@${gewicht}`, { signal: AbortSignal.timeout(8_000) })).text();
-    const url = /src: url\((.+?)\) format\('(?:opentype|truetype)'\)/.exec(css)?.[1];
-    if (!url) return null;
-    const daten = await (await fetch(url, { signal: AbortSignal.timeout(8_000) })).arrayBuffer();
-    schriften.set(k, daten);
-    return daten;
-  } catch { return null; }
-}
 
 /** Ein Bild aus public/ als PNG-Datenadresse (die Zeichnung kann kein WebP). */
 async function lokal(datei: string, breite: number): Promise<string | null> {
@@ -86,42 +72,11 @@ async function startBild(): Promise<Response> {
       </div>
     </div>
   );
-  return new ImageResponse(bild, { width: B, height: H, fonts, headers: { 'Cache-Control': 'public, max-age=3600, s-maxage=3600' } });
-}
-
-/*
- * VORUEBERGEHEND (30.11.2026): Fehlersuche fuer die 502 aller Bild-Schnittstellen. Misst, ob der Server Google Fonts erreicht und ob die
- * Zeichenbibliothek von next/og im Image liegt und zeichnet. Gibt nur Zeiten, Status und Fehlerarten aus (keine Pfade, keine Werte der Umgebung).
- * Wird mit der Reparatur wieder entfernt.
- */
-async function diagnose(): Promise<Response> {
-  const kurz = (e: unknown) => {
-    const f = e as { name?: string; code?: string; message?: string; cause?: { code?: string } };
-    return `${f?.name ?? 'Error'}${f?.code ? ` ${f.code}` : ''}${f?.cause?.code ? ` (${f.cause.code})` : ''}: ${String(f?.message ?? '').replace(/(file:\/\/)?\/[^\s'"]+/g, '<pfad>').slice(0, 200)}`;
-  };
-  const t0 = Date.now();
-  let googleCss: Record<string, unknown>;
-  try {
-    const r = await fetch('https://fonts.googleapis.com/css2?family=Figtree:wght@700', { signal: AbortSignal.timeout(10_000), cache: 'no-store' });
-    const text = await r.text();
-    googleCss = { ok: r.ok, status: r.status, ttf: /format\('truetype'\)/.test(text), ms: Date.now() - t0 };
-  } catch (e) { googleCss = { ok: false, fehler: kurz(e), ms: Date.now() - t0 }; }
-  const ogDateiImImage = fs.existsSync(path.join(process.cwd(), 'node_modules', 'next', 'dist', 'compiled', '@vercel', 'og', 'index.node.js'));
-  const t1 = Date.now();
-  const daten = await schrift('Figtree', 700);
-  const schriftMs = Date.now() - t1;
-  const t2 = Date.now();
-  let zeichnen: Record<string, unknown>;
-  try {
-    const b = await new ImageResponse(<div style={{ display: 'flex', fontSize: 40 }}>TEST</div>, { width: 200, height: 100, fonts: daten ? [{ name: 'Figtree', data: daten, weight: 700 }] : [] }).arrayBuffer();
-    zeichnen = { ok: true, bytes: b.byteLength, ms: Date.now() - t2 };
-  } catch (e) { zeichnen = { ok: false, fehler: kurz(e), ms: Date.now() - t2 }; }
-  return Response.json({ googleCss, ogDateiImImage, schrift: { geladen: !!daten, ms: schriftMs }, zeichnen }, { headers: { 'Cache-Control': 'no-store' } });
+  return bildAntwort(bild, { width: B, height: H, fonts, headers: { 'Cache-Control': 'public, max-age=3600, s-maxage=3600' } });
 }
 
 export async function GET(request: Request) {
   const p = new URL(request.url).searchParams;
-  if (p.get('diag') === '1') return diagnose();
   if (p.get('seite') === 'start') return startBild();
   const region = (p.get('region') ?? 'EU').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4) || 'EU';
   const [grund, logo, bricolage, figtree, plan] = await Promise.all([
@@ -172,5 +127,5 @@ export async function GET(request: Request) {
       <div style={{ position: 'absolute', left: 64, bottom: 30, display: 'flex', fontSize: 22, fontWeight: 700, color: '#64748b', letterSpacing: 2 }}>thecomphub.com</div>
     </div>
   );
-  return new ImageResponse(bild, { width: B, height: H, fonts, headers: { 'Cache-Control': 'public, max-age=600, s-maxage=600' } });
+  return bildAntwort(bild, { width: B, height: H, fonts, headers: { 'Cache-Control': 'public, max-age=600, s-maxage=600' } });
 }

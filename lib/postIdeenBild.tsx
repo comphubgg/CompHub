@@ -4,6 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import type { ReactElement } from 'react';
 import type { BildOrg, BildSpieler, BildZeile, Format, IdeeBild, PlanTag } from '@/lib/postIdeen';
+import { schrift } from '@/lib/ogSchrift';
 
 /*
  * Das Bild zu einer Post-Idee (lib/postIdeen.ts) - im Stil des freigegebenen LCQ-Banners (18.11.2026): dunkler Navy-Verlauf mit blauen Lichtern,
@@ -44,20 +45,6 @@ async function bildDaten(quelle: string | null | undefined, ursprung: string, br
     }
     const png = await sharp(puffer).resize({ width: breite, height: breite, fit: 'inside', withoutEnlargement: true }).png().toBuffer();
     return `data:image/png;base64,${png.toString('base64')}`;
-  } catch { return null; }
-}
-
-const schriften = new Map<string, ArrayBuffer | null>();
-async function schrift(familie: string, gewicht: number): Promise<ArrayBuffer | null> {
-  const k = `${familie}|${gewicht}`;
-  if (schriften.has(k)) return schriften.get(k) ?? null;
-  try {
-    const css = await (await fetch(`https://fonts.googleapis.com/css2?family=${familie.replace(/ /g, '+')}:wght@${gewicht}`, { signal: AbortSignal.timeout(10_000) })).text();
-    const url = /src: url\((.+?)\) format\('(?:opentype|truetype)'\)/.exec(css)?.[1];
-    if (!url) return null;
-    const daten = await (await fetch(url, { signal: AbortSignal.timeout(10_000) })).arrayBuffer();
-    schriften.set(k, daten);
-    return daten;
   } catch { return null; }
 }
 
