@@ -1,5 +1,6 @@
 /*
- * Jedes Admin-Werkzeug der echten Seite (lib/adminTools.ts auf main, Stand 26.11.2026) - dieselben Gruppen, dieselben Pfade, englische Texte.
+ * Jedes Admin-Werkzeug der echten Seite (lib/adminTools.ts auf main, Stand 30.11.2026: dazu Cup-Tag-Vorschau, CompHub Cup, Awards-Waehlerliste,
+ * Creators, Discord-Werkzeuge, Konto) - dieselben Gruppen, dieselben Pfade, englische Texte.
  * Betreiber: "als Admin muss ich auch meine Admin-Tools und alles sehen. Du darfst nicht einfach Sachen entfernen." Deshalb steht hier ALLES; was der Hub
  * noch nicht selbst gebaut hat, zeigt er als echte Seite im Rahmen (Rahmen.tsx, /site/<pfad> ueber den Vite-Proxy).
  *
@@ -25,6 +26,8 @@ export const GRUPPEN: Gruppe[] = [
 
 export const WERKZEUGE: Werkzeug[] = [
   // Live & Cups
+  { slug: 'cup-day', pfad: '/admin/juanito/cup', titel: 'Cup day preview', text: 'CompHub Cup: drop map (lock, move teams), leaderboard and stats with sample data', gruppe: 'live', stichworte: 'cup day preview comphub cup drop map lock leaderboard sample' },
+  { slug: 'cup', pfad: '/cup', titel: 'CompHub Cup', text: 'The cup page with its admin tab: lobby bots, hand raise, dispatch, mode vote', gruppe: 'live', stichworte: 'comphub cup admin tab lobby bots dispatch vote' },
   { slug: 'live', pfad: '/admin/live', titel: 'Live', text: 'Who is online right now and when everyone signed in', gruppe: 'live', eigen: true, stichworte: 'online presence anwesend sessions devices' },
   { slug: 'epic-friends', pfad: '/match-finder?ansicht=freunde', titel: 'All Epic friends', text: 'Friends of both Epic accounts live with match ID, plus the shares', gruppe: 'live', eigen: true, stichworte: 'match finder match-id friends freigaben' },
   { slug: 'status', pfad: '/admin?bereich=statistik', titel: 'Status & visitors', text: 'Jobs (incl. fast lane), load times, offline pages, visitors and usage', gruppe: 'live', eigen: true, stichworte: 'statistics visitors usage jobs status' },
@@ -40,6 +43,7 @@ export const WERKZEUGE: Werkzeug[] = [
   { slug: 'loot-routen', pfad: '/admin/loot-routen', titel: 'Loot routes', text: 'Paths, loot and chests of the pros per game, also in 3D', gruppe: 'inhalte', eigen: true, stichworte: 'loot routes 3d pros chests' },
   { slug: 'predictions', pfad: '/admin/predictions', titel: 'Predictions', text: 'Draw predictions', gruppe: 'inhalte', eigen: true, stichworte: 'predictions prognosen' },
   { slug: 'awards', pfad: '/admin/awards', titel: 'Awards editor', text: 'CompHub Awards 2026: categories, phases, nominees', gruppe: 'inhalte', eigen: true, stichworte: 'awards editor' },
+  { slug: 'awards-voters', pfad: '/admin/awards', titel: 'Awards voters', text: 'Who voted for what, check hints, discard votes (live editor)', gruppe: 'inhalte', stichworte: 'awards voters waehlerliste votes check' },
   { slug: 'awards-page', pfad: '/awards', titel: 'Awards page', text: 'Preview of the awards page and voting (only for you)', gruppe: 'inhalte', hub: '/competitive/awards', stichworte: 'awards vote preview' },
   { slug: 'archive', pfad: '/admin/archive', titel: 'Archive', text: 'Photos and videos for events and players', gruppe: 'inhalte', eigen: true, stichworte: 'archive photos videos archiv' },
   { slug: 'assets', pfad: '/admin/assets', titel: 'Image library', text: 'Store logos and graphics', gruppe: 'inhalte', eigen: true, stichworte: 'assets logos bilder bildvorrat' },
@@ -51,6 +55,7 @@ export const WERKZEUGE: Werkzeug[] = [
   { slug: 'fotos-pool', pfad: '/admin/fotos-pool', titel: 'Photo pool', text: 'Assign unnamed photos to players', gruppe: 'spieler', eigen: true, stichworte: 'photo pool assign' },
   { slug: 'prospects', pfad: '/admin/prospects', titel: 'Prospects', text: 'View the ranking, hide accounts', gruppe: 'spieler', eigen: true, stichworte: 'prospects talents' },
   { slug: 'orgs', pfad: '/admin/orgs', titel: 'Esports teams', text: 'Organisations, players and logos', gruppe: 'spieler', eigen: true, stichworte: 'orgs esports teams organisations' },
+  { slug: 'creators', pfad: '/admin/creators', titel: 'Creators', text: 'Creator pages for custom games; rights under Accounts', gruppe: 'spieler', stichworte: 'creators custom games hosts partner sessions' },
   { slug: 'vips', pfad: '/admin/vips', titel: 'VIPs', text: 'Who is shown on the homepage', gruppe: 'spieler', eigen: true, stichworte: 'vips homepage startseite' },
 
   // Daten & Replays
@@ -61,6 +66,7 @@ export const WERKZEUGE: Werkzeug[] = [
   // Nutzer & Zugang
   { slug: 'accounts', pfad: '/admin/accounts', titel: 'Accounts', text: 'Assign roles and VIP, keys, Discord, orgs', gruppe: 'nutzer', eigen: true, stichworte: 'accounts roles konten rollen' },
   { slug: 'vip-access', pfad: '/admin/vip-access', titel: 'VIP access', text: 'Deadline, chat and delete per VIP', gruppe: 'nutzer', eigen: true, stichworte: 'vip access keys deadline discord' },
+  { slug: 'discord', pfad: '/admin/accounts', titel: 'Discord tools', text: 'Connect-account channels, Epic verification, sync roles and register commands', gruppe: 'nutzer', stichworte: 'discord connect account verify epic roles sync register commands' },
   { slug: 'switch', pfad: '/admin/switch', titel: 'Switch account', text: 'See what a VIP or manager sees', gruppe: 'nutzer', eigen: true, stichworte: 'switch impersonate wechseln' },
   { slug: 'sections', pfad: '/admin/sections', titel: 'Sections', text: 'Put areas on standby or offline', gruppe: 'nutzer', eigen: true, stichworte: 'sections offline standby bereiche' },
   { slug: 'services', pfad: '/admin/services', titel: 'Sign-in services', text: 'Set up Twitch, Discord and Google', gruppe: 'nutzer', eigen: true, stichworte: 'services oauth discord google twitch' },
@@ -70,6 +76,7 @@ export const WERKZEUGE: Werkzeug[] = [
   { slug: 'partner', pfad: '/admin/partner', titel: 'Partner requests', text: 'Copy ready emails and DMs to streamers', gruppe: 'post', eigen: true, stichworte: 'partner requests streamer mail dm' },
 
   // Die Bereiche des Dashboards der Seite selbst
+  { slug: 'account', pfad: '/admin?bereich=konto', titel: 'Account', text: 'Name, profile picture, key and connections', gruppe: 'dashboard', hub: '/account', stichworte: 'account profile key connections' },
   { slug: 'vip-tools', pfad: '/admin?bereich=vip', titel: 'VIP tools', text: 'Overlays, globals, POV, match ID finder, Twitch bot and stats', gruppe: 'dashboard', eigen: true, stichworte: 'overlays globals pov twitch bot' },
   { slug: 'quick-access', pfad: '/admin?bereich=schnell', titel: 'Quick access', text: 'Every public page with one click', gruppe: 'dashboard', eigen: true, stichworte: 'quick access' },
   { slug: 'site-dashboard', pfad: '/admin', titel: 'Site dashboard', text: 'The classic dashboard: archive, chat, everything', gruppe: 'dashboard', eigen: true, stichworte: 'dashboard classic overview uebersicht' },
