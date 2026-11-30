@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Schale from '../../ds/Schale';
 import { BEREICHE, aktiveSeite } from '../../ds/seiten';
 import { Laedt } from '../../ds/Bausteine';
+import Baustelle from '../../teile/Baustelle';
 import { useWer } from '../../teile/Anmeldung';
 import Landung from './Landung';
 import Studio from './Studio';
@@ -73,7 +74,8 @@ export default function Streamer() {
           <Route path="page/:kanal" element={<StreamerSeite />} />
           <Route path="vip" element={<Vip />} />
           <Route path="my-page" element={<MeineSeite />} />
-          <Route path="*" element={<Studio />} />
+          {/* Unbekannte Adresse: 404 statt stillschweigend das Studio */}
+          <Route path="*" element={<Baustelle zurueck="/streamer" ziel="Studio" />} />
         </Routes>
       )}
     </Schale>

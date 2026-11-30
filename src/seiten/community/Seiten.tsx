@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { Laedt, TEAL } from './Teile';
-import Uebersicht from './Uebersicht';
+import Baustelle from '../../teile/Baustelle';
 import { XpRechner } from './SeitenSaison';
 import { Benachrichtigungen, News, Stats, Turniere } from './SeitenLive';
 
@@ -35,7 +35,8 @@ export default function Seiten() {
       <Route path="shop" element={<L c={<Shop />} />} />
       {['cosmetics', 'cosmetics/:id', 'new', 'free', 'jam-tracks', 'cosmetic-stats', 'most-used', 'wishlist', 'locker', 'collections', 'rankings', 'rankings/:liste',
         'discover', 'creators', 'social', 'sprites', 'treasure-hunt', 'lorebook'].map((p) => <Route key={p} path={p} element={<L c={<K />} />} />)}
-      <Route path="*" element={<Uebersicht />} />
+      {/* Unbekannte Adresse: 404 statt stillschweigend die Uebersicht */}
+      <Route path="*" element={<Baustelle zurueck="/community" ziel="Community overview" />} />
     </Routes>
   );
 }
