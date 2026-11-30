@@ -24,6 +24,7 @@ import GlobalsSolos from './seiten/comp/mehr/GlobalsSolos';
 import Predictions from './seiten/comp/mehr/Predictions';
 import { AwardsKategorie, AwardsUebersicht } from './seiten/comp/mehr/Awards';
 import CupSeite from './seiten/comp/mehr/Cup';
+import { CreatorRahmen, CreatorSeite } from './seiten/comp/mehr/Creator';
 import Scrims from './seiten/comp/mehr/Scrims';
 import Pov, { PovAnsicht, PovEinladung } from './seiten/comp/mehr/pov/Pov';
 import { OrgKonto, OrgsListe, TeamSeite } from './seiten/comp/mehr/Orgs';
@@ -77,6 +78,9 @@ export default function App() {
             <Route path="globals-solos/*" element={<GlobalsSolos />} />
             <Route path="predictions" element={<Predictions />} />
             <Route path="cup" element={<CupSeite />} />
+            <Route path="c/:slug" element={<CreatorSeite />} />
+            <Route path="c/:slug/manage" element={<CreatorRahmen verwalten />} />
+            <Route path="c/:slug/:session" element={<CreatorRahmen />} />
             <Route path="awards" element={<AwardsUebersicht />} />
             <Route path="awards/:kategorie" element={<AwardsKategorie />} />
             <Route path="scrims" element={<Scrims />} />
