@@ -5,9 +5,12 @@ import { flagge } from '../../teile/Glas';
 import { useWer } from '../../teile/Anmeldung';
 
 /*
- * Tierlist im Hub - wie /tierlist der echten Seite: Spieler-Pool je Modus (Solo/Duo: /api/tierlist-pool?modus=, Trio: /api/tierlist-trios), Fotos
- * ueber POST /api/spielerbild (klein: ?w=128), Stufen per Ziehen und Ablegen (oder antippen und Stufe waehlen). Der Stand liegt im Browser; wer
- * angemeldet ist, sichert ihn in sein Archiv (/api/tierlists, eigene Liste "Hub · Solos" usw. - die Listen der echten Seite bleiben unberuehrt).
+ * Tierlist im Hub - wie /tierlist der echten Seite: der Spieler-Pool aller Modi kommt in EINER Antwort (/api/tierlist-start, 30.11.2026 - vorher je
+ * Modus /api/tierlist-pool bzw. /api/tierlist-trios und danach die Fotos ueber POST /api/spielerbild in Schueben), schon in der Reihenfolge der
+ * echten Seite: zuerst alle mit echtem Foto A-Z, darunter alle ohne Foto A-Z (Duo/Trio: mindestens einer mit Foto). Was der Admin aus der Tierlist
+ * genommen hat (Entfernt-Liste), fehlt auch hier. Fotos klein (?w=128). Stufen per Ziehen und Ablegen (oder antippen und Stufe waehlen). Der Stand
+ * liegt im Browser; wer angemeldet ist, sichert ihn in sein Archiv (/api/tierlists, eigene Liste "Hub · Solos" usw. - die Listen der echten Seite
+ * bleiben unberuehrt).
  *
  * Aufbau (Design-System 3.0, neu komponiert): oben das Brett mit den Stufen ueber die volle Breite, unten der Pool als ANGEDOCKTE Leiste, die beim
  * Rollen stehen bleibt - so ist beim Ziehen immer beides zu sehen. Ist ein Spieler angetippt, zeigt die Leiste "Place ... in:" mit einem Knopf je Stufe.
@@ -43,20 +46,35 @@ function lese(m: Modus): Stand {
 }
 const schluessel = (spieler: Sp[]) => spieler.map((s) => s.name.toLowerCase().replace(/[^a-z0-9]/g, '')).sort().join('|');
 
-/* Fotos: einmal je Name holen, gemeinsam fuer alle Kacheln. */
+/* Fotos je Name, gemeinsam fuer alle Kacheln - aus der Namensauskunft des Startstands (Feld b, dieselbe Suche wie /api/spielerbild). */
 const FOTOS = new Map<string, string | null>();
-async function fotosHolen(namen: string[]): Promise<void> {
-  const offen = [...new Set(namen)].filter((n) => !FOTOS.has(n));
-  for (let i = 0; i < offen.length; i += 150) {
-    const teil = offen.slice(i, i + 150);
-    try {
-      const j = await fetch('/api/spielerbild', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ namen: teil }) }).then((r) => r.json()) as { bilder?: Record<string, string | null> };
-      for (const n of teil) {
-        const b = j.bilder?.[n];
-        FOTOS.set(n, b ? `${b.split('?')[0]}?w=128` : null);
-      }
-    } catch { /* bleibt ohne Foto */ }
+
+/** Der Startstand der Tierlist (lib/tierlistStart der echten Seite) - nur, was der Hub davon braucht. */
+interface StartAntwort {
+  solo?: Array<{ spieler: Sp[]; region?: string }>;
+  duo?: Array<{ spieler: Sp[]; region?: string }>;
+  trios?: Array<{ spieler: Sp[]; region?: string }>;
+  entfernt?: string[];
+  info?: Record<string, { b?: string }>;
+}
+/* Einmal je Besuch geholt, fuer alle drei Modi (ein Moduswechsel fragt nicht noch einmal). Der Browser haelt die Antwort eine Minute, danach fragt er mit ETag nach. */
+let startAbruf: Promise<StartAntwort | null> | null = null;
+function startHolen(): Promise<StartAntwort | null> {
+  startAbruf ??= fetch('/api/tierlist-start')
+    .then((r) => (r.ok ? r.json() as Promise<StartAntwort> : null))
+    .then((j) => { if (!j) startAbruf = null; return j; })
+    .catch(() => { startAbruf = null; return null; });
+  return startAbruf;
+}
+/** Der Schluessel in der Entfernt-Liste - wie auf der echten Seite (getSoloKey, getDuoKey, getTrioKey in app/tierlist/utils/helpers). */
+function entfernSchluessel(spieler: Sp[]): string {
+  if (spieler.length === 3) {
+    const teile = spieler.map((s) => s.name.toLowerCase().replace(/[^a-z0-9]/g, ''));
+    return teile.some((t) => !t) ? '' : `trio:${teile.sort().join('|')}`;
   }
+  const teile = spieler.map((s) => s.name.trim().toLowerCase());
+  if (teile.some((t) => !t)) return '';
+  return spieler.length === 2 ? teile.sort().join('|') : teile[0];
 }
 
 /**
@@ -127,28 +145,33 @@ export default function Tierlist() {
   const [gewaehlt, setGewaehlt] = useState<string | null>(null);
   const [zieht, setZieht] = useState<string | null>(null);
   const [ueber, setUeber] = useState<string | null>(null);
-  const [, setFotoTakt] = useState(0);
   const [meldung, setMeldung] = useState<{ ok: boolean; text: string } | null>(null);
   const [sichert, setSichert] = useState(false);
   const [poolZu, setPoolZu] = useState(false);
 
-  // Pool des Modus laden.
+  // Den Pool aller Modi laden - eine Anfrage, schon sortiert (die Reihenfolge bleibt beim Filtern nach Region und Suche erhalten).
   useEffect(() => {
-    if (pools[modus]) return;
-    const url = modus === 'trio' ? '/api/tierlist-trios' : `/api/tierlist-pool?modus=${modus}`;
-    fetch(url).then((r) => r.json()).then((j) => {
-      const roh = (modus === 'trio' ? j.trios : j.pool) as Array<{ spieler: Sp[]; region?: string }> ?? [];
-      const liste: Eintrag[] = []; const da = new Set<string>();
-      for (const p of roh) {
-        if (!Array.isArray(p.spieler) || !p.spieler.length) continue;
-        const k = schluessel(p.spieler);
-        if (da.has(k)) continue;
-        da.add(k); liste.push({ key: k, spieler: p.spieler, region: p.region || 'EU' });
-      }
-      setPools((alt) => ({ ...alt, [modus]: liste }));
-      void fotosHolen(liste.flatMap((e) => e.spieler.map((s) => s.name))).then(() => setFotoTakt((n) => n + 1));
-    }).catch(() => setPools((alt) => ({ ...alt, [modus]: [] })));
-  }, [modus, pools]);
+    let weg = false;
+    // Scheitert der Abruf (Server gerade neu gestartet), einmal nach 2,5 s nachfassen - sonst stuende der Pool leer da.
+    void startHolen().then((j) => j ?? new Promise<StartAntwort | null>((r) => { window.setTimeout(() => { void startHolen().then(r); }, 2500); })).then((j) => {
+      if (weg) return;
+      for (const [n, i] of Object.entries(j?.info ?? {})) FOTOS.set(n, i?.b ? `${i.b.split('?')[0]}?w=128` : null);
+      const entfernt = new Set(j?.entfernt ?? []);
+      const aufbauen = (roh: Array<{ spieler: Sp[]; region?: string }> | undefined): Eintrag[] => {
+        const liste: Eintrag[] = []; const da = new Set<string>();
+        for (const p of roh ?? []) {
+          if (!Array.isArray(p.spieler) || !p.spieler.length) continue;
+          if (entfernt.has(entfernSchluessel(p.spieler))) continue;
+          const k = schluessel(p.spieler);
+          if (da.has(k)) continue;
+          da.add(k); liste.push({ key: k, spieler: p.spieler, region: p.region || 'EU' });
+        }
+        return liste;
+      };
+      setPools({ solo: aufbauen(j?.solo), duo: aufbauen(j?.duo), trio: aufbauen(j?.trios) });
+    });
+    return () => { weg = true; };
+  }, []);
 
   // Stand je Modus im Browser (sofort beim Aufbau gelesen, danach bei jeder Aenderung geschrieben).
   useEffect(() => {
