@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Baustelle from './teile/Baustelle';
 import Suche from './ds/Suche';
@@ -32,7 +33,9 @@ import HowItWorks from './seiten/comp/mehr/HowItWorks';
 import { MatchSeite, Posts, PostsHeute } from './seiten/comp/mehr/Posts';
 import Community from './seiten/community/Community';
 import Streamer from './seiten/streamer/Streamer';
-import Admin from './seiten/admin/Admin';
+// Der Admin-Bereich (alle Werkzeuge, ~1,9 MB Quelltext, dazu three.js fuer die Loot-Routen) wird erst geladen, wenn jemand /admin oeffnet -
+// vorher steckte er im Haupt-Paket, das jeder Besucher laedt.
+const Admin = lazy(() => import('./seiten/admin/Admin'));
 import KontoSeite from './seiten/konto/Konto';
 import Nachrichten from './seiten/konto/Nachrichten';
 import Passwort from './seiten/konto/Passwort';
@@ -99,7 +102,7 @@ export default function App() {
           </Route>
           <Route path="/community/*" element={<Community />} />
           <Route path="/streamer/*" element={<Streamer />} />
-          <Route path="/admin/*" element={<Admin />} />
+          <Route path="/admin/*" element={<Suspense fallback={<div data-bereich="admin" className="grid min-h-screen place-items-center text-sm text-white/50">Loading the admin area …</div>}><Admin /></Suspense>} />
           <Route path="/account/*" element={<KontoSeite />} />
           <Route path="/messages" element={<Nachrichten />} />
           <Route path="/password" element={<Passwort />} />
