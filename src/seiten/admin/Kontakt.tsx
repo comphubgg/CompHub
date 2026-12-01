@@ -40,6 +40,13 @@ export default function Kontakt({ klassisch }: { klassisch: () => void }) {
     } catch { setErlaubt(false); }
   }, []);
   useEffect(() => { void holen(); }, [holen]);
+  // Grossbild: Escape schliesst (vorher nur ein Klick daneben - das Bild blieb sonst ueber allen Knoepfen liegen)
+  useEffect(() => {
+    if (!gross) return undefined;
+    const taste = (e: KeyboardEvent) => { if (e.key === 'Escape') setGross(null); };
+    window.addEventListener('keydown', taste);
+    return () => window.removeEventListener('keydown', taste);
+  }, [gross]);
   // ?gespraech=<id> (Links aus Discord und Mail): diese Meldung oeffnen, auch wenn sie schon erledigt ist
   useEffect(() => { const m = meldungen.find((x) => x.id === ziel); if (m) { setWahl(ziel); if (m.erledigt) setAnsicht('alle'); } }, [ziel, meldungen]);
 
@@ -157,6 +164,10 @@ export default function Kontakt({ klassisch }: { klassisch: () => void }) {
         {gross && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setGross(null)} className="fixed inset-0 z-50 grid place-items-center bg-black/85 p-6 backdrop-blur-sm">
             <img src={bildUrl(gross)} alt="" className="max-h-full max-w-full rounded-2xl" />
+            <span className="absolute right-5 top-5 flex gap-2">
+              <a href={bildUrl(gross)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="rounded-full border border-white/20 bg-black/60 px-4 py-2 text-xs font-bold text-white hover:border-akz hover:text-akz">Open original ↗</a>
+              <button type="button" onClick={() => setGross(null)} className="rounded-full border border-white/20 bg-black/60 px-4 py-2 text-xs font-bold text-white hover:border-akz hover:text-akz">Close · Esc</button>
+            </span>
           </motion.div>
         )}
       </AnimatePresence>

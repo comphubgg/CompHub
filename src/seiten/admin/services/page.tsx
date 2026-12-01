@@ -47,8 +47,9 @@ export default function DienstePage() {
 
   useEffect(() => { laden(); }, [laden]);
 
-  async function speichern(dienst: string) {
-    const werte = eingabe[dienst] ?? { id: '', secret: '' };
+  // werte: ausdruecklich mitgeben (Loeschen schickt leer) - sonst die Felder. Beide leer heisst auf dem Server "Eintrag loeschen".
+  async function speichern(dienst: string, ausdruecklich?: { id: string; secret: string }) {
+    const werte = ausdruecklich ?? eingabe[dienst] ?? { id: '', secret: '' };
     setLaeuft(dienst);
     try {
       const r = await fetch('/api/admin/dienste', {
@@ -113,8 +114,10 @@ export default function DienstePage() {
                 </div>
 
                 <div className="mt-2 flex flex-wrap items-center gap-3">
+                  {/* Speichern erst mit beiden Feldern - ein leeres "Save" hat frueher die Anmeldung fuer alle geloescht. */}
                   <button onClick={() => void speichern(d.dienst)}
-                    disabled={laeuft === d.dienst}
+                    disabled={laeuft === d.dienst || !werte.id.trim() || !werte.secret.trim()}
+                    title={!werte.id.trim() || !werte.secret.trim() ? 'Enter client ID and secret first' : undefined}
                     className="rounded-lg bg-akz px-3 py-1.5 text-xs font-medium
                                text-[#04050a] transition hover:brightness-110
                                disabled:opacity-40">
@@ -122,8 +125,9 @@ export default function DienstePage() {
                   </button>
                   {d.woher === 'eingetragen' && (
                     <button onClick={() => {
+                      if (!window.confirm(`Delete the ${d.dienst} sign-in entry? Signing in with ${d.dienst} stops working until a new one is saved.`)) return;
                       setEingabe((v) => ({ ...v, [d.dienst]: { id: '', secret: '' } }));
-                      void speichern(d.dienst);
+                      void speichern(d.dienst, { id: '', secret: '' });
                     }}
                       className="text-[11px] text-white/40 underline hover:text-rose-400">
                       <T>Delete entry</T>
