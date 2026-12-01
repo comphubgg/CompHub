@@ -23,6 +23,8 @@ export interface VerlaufEintrag {
   /** Epics Statuszeile, etwa "Tournament - Solo". */
   zeile?: string;
   windowId?: string | null;
+  /** Region des Cup-Fensters (EU, NAC ...), nur wenn sicher zugeordnet (lib/matchFinder cupFuer). */
+  region?: string | null;
   titel?: string | null;
   quelle?: 'freund' | 'bestenliste' | 'sitzung' | 'rangliste';
 }
@@ -85,6 +87,9 @@ function mische(s: Stand, id: string, neu: VerlaufEintrag[]): 'wichtig' | 'zeit'
     if (!e.playlist && n.playlist) { e.playlist = n.playlist; art = 'wichtig'; }
     if (n.zeile && n.zeile !== e.zeile) e.zeile = n.zeile;
     if (!e.titel && n.titel) { e.titel = n.titel; e.windowId = n.windowId ?? e.windowId ?? null; art = 'wichtig'; }
+    // Das Fenster (und damit die Region) kann spaeter kommen als der Titel - z. B. erst nach dem Bestenlisten-Abgleich mehrerer Regionen.
+    if (!e.windowId && n.windowId) { e.windowId = n.windowId; art = 'wichtig'; }
+    if (!e.region && n.region) { e.region = n.region; art = 'wichtig'; }
     if (!e.quelle && n.quelle) e.quelle = n.quelle;
   }
   if (art) s[id] = beschneiden(liste);
@@ -139,10 +144,11 @@ export async function verlaufVon(ids: string[]): Promise<Record<string, VerlaufE
 }
 
 /** Titel nachtragen, die sich erst jetzt zuordnen liessen (wird mitgeschrieben). */
-export async function titelNachtragen(id: string, matchId: string, windowId: string, titel: string): Promise<void> {
+export async function titelNachtragen(id: string, matchId: string, windowId: string | null, titel: string): Promise<void> {
   const s = await stand();
   const e = s[id]?.find((x) => x.matchId === matchId);
-  if (!e || e.titel) return;
-  e.titel = titel; e.windowId = windowId;
+  if (!e || (e.titel && (e.windowId || !windowId))) return;
+  e.titel = e.titel || titel;
+  if (windowId) { e.windowId = windowId; e.region = /_(EU|NAC|NAW|NAE|BR|ASIA|ME|OCE)$/.exec(windowId)?.[1] ?? null; }
   vormerken(id, 'wichtig');
 }

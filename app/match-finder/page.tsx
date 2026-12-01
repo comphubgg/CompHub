@@ -19,12 +19,12 @@ interface Favorit { id: string; name: string }
 /** Ein Suchtreffer: Pro-Name, aktueller In-Game-Name und Bild. */
 interface Treffer extends Favorit { ingame?: string | null; bild?: string | null }
 interface FMatch { matchId: string; ende: string | null; platz: number | null; elims: number | null; windowId: string; titel: string }
-interface FLive { matchId: string; quelle: 'bestenliste' | 'sitzung' | 'freund' | 'rangliste'; windowId: string | null; titel: string | null; playlist: string | null }
+interface FLive { matchId: string; quelle: 'bestenliste' | 'sitzung' | 'freund' | 'rangliste'; windowId: string | null; titel: string | null; playlist: string | null; region?: string | null }
 interface FScrim { beendet?: boolean; session: string; server: string; platz: number | null; punkte: number | null; spiele: number; kills: number | null; letztesSpiel: { code: string; ende: string | null; platz: number | null } | null; nurAngemeldet: boolean; link: string }
 interface FSpieler { live: FLive | null; matches: FMatch[]; rang: number | null; punkte: number | null; windowId: string | null; scrim?: FScrim | null; freund?: boolean }
 interface FCup { windowId: string; titel: string; region: string; live: boolean }
 /** Eine Sitzung im Verlauf (lib/matchVerlauf): zuerst und zuletzt gesehen, Cup oder Playlist. */
-interface FVerlauf { matchId: string; von: string; bis: string; playlist: string | null; zeile?: string; windowId?: string | null; titel?: string | null }
+interface FVerlauf { matchId: string; von: string; bis: string; playlist: string | null; zeile?: string; windowId?: string | null; region?: string | null; titel?: string | null }
 interface Antwort { ok: boolean; error?: string; cups: FCup[]; spieler: Record<string, FSpieler>; roh?: unknown[]; verlauf?: Record<string, FVerlauf[]> }
 interface FFreund { id: string; name: string; live: FLive | null; verlauf: FVerlauf[]; online?: boolean; zeile?: string | null }
 
@@ -113,6 +113,7 @@ function Verlauf({ eintraege, liveId, kopiert, kopieren }: { eintraege: FVerlauf
           <li key={e.matchId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-xs">
             <span className="min-w-0 flex-1 truncate font-medium text-slate-100" title={e.playlist ?? undefined}>
               {e.matchId === liveId && <span className="mr-1.5 inline-block h-1.5 w-1.5 -translate-y-px rounded-full bg-red-500 align-middle" />}
+              {e.region && <span className="mr-1.5 align-middle"><RegionChip region={e.region} windowId={e.windowId} /></span>}
               {e.titel || spielart(e.playlist) || e.zeile || t('Match')}
             </span>
             <span className="tabular-nums text-slate-400">{datumZeit(e.von)}</span>
@@ -134,6 +135,17 @@ function Verlauf({ eintraege, liveId, kopiert, kopieren }: { eintraege: FVerlauf
   );
 }
 
+/*
+ * Region des Cups (Betreiber, 01.12.2026: "ein Spieler spielt jetzt Brasilien, weil EU vorbei ist") - nur wenn der Server sie sicher kennt (lib/matchFinder
+ * cupFuer), dazu die Runde aus der Fenster-Kennung ("BR · Round 2"). Ohne sichere Region: nichts.
+ */
+function RegionChip({ region, windowId }: { region?: string | null; windowId?: string | null }) {
+  if (!region) return null;
+  const runde = /Round(\d+)/.exec(windowId ?? '')?.[1];
+  const text = runde ? `${region} · Round ${runde}` : /Final/.test(windowId ?? '') ? `${region} · Final` : region;
+  return <span className="whitespace-nowrap rounded border border-white/20 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-slate-200" title={windowId ?? undefined}>{text}</span>;
+}
+
 /** Der Live-Kasten: LIVE, Cup oder Playlist, Match-ID, kopieren. */
 function LiveKasten({ live, kopiert, kopieren, seit }: { live: FLive; kopiert: string; kopieren: (t: string) => void; seit?: string | null }) {
   const t = useT();
@@ -141,6 +153,7 @@ function LiveKasten({ live, kopiert, kopieren, seit }: { live: FLive; kopiert: s
     <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3">
       <span className="flex items-center gap-1.5 text-sm font-bold text-red-400"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
         {seit ? t('LIVE · seit {x}').replace('{x}', bisJetzt(seit)) : 'LIVE'}</span>
+      <RegionChip region={live.region} windowId={live.windowId} />
       <span className="text-xs text-slate-300">{live.titel ?? spielart(live.playlist) ?? t('Im Match')}</span>
       <code className="rounded bg-zinc-950 px-2 py-1 font-mono text-xs text-slate-200">{live.matchId}</code>
       <button type="button" onClick={() => kopieren(live.matchId)}
