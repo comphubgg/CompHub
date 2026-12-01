@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Flaeche, Marke } from '../../../ds/Bausteine';
 import { AnmeldeKarte } from '../tools/Gemeinsam';
 import { StreamFenster, einbettung, type FensterZiel } from '../../../teile/StreamFenster';
+import Buehne from '../../../teile/Buehne';
 import { FehlerZeile, Laedt, SEITE, flaggenPfad, useDaten, useJetzt } from './teile';
 
 /*
@@ -57,13 +58,80 @@ function Gesperrt() {
   return <AnmeldeKarte titel="The Awards are not public yet" text="The CompHub Awards 2026 are still in preview — sign in with the admin account to see and edit them, everyone else sees them once they go live." />;
 }
 
+/*
+ * Oeffentliche Awards-Buehne (Vorschlag aus dem Audit, 30.11.2026): /api/awards gibt es nur fuer den Admin - alle anderen sahen hier
+ * "not public yet", obwohl die Abstimmung auf thecomphub.com seit dem 30.11. laeuft (Startseite: "Vote now – every day"). Bis main eine
+ * oeffentliche Schnittstelle mit Kategorien und Nominierten hat, zeigt der Hub den echten Stand aus /api/awards/status (oeffentlich): Phase,
+ * Abstimmungszeitraum, Zahl der Kategorien, Countdown, bereits enthuellte Sieger - auf der Poster-Buehne wie main - und fuehrt zum Abstimmen.
+ */
+interface Status { aktiv: boolean; vorschau?: boolean; phase?: Phase; start?: string | null; ende?: string | null; kategorien?: number; naechster?: { ziel: string; was: string } | null; enthuellt?: Array<{ id: string; name: string }> }
+const ABSTIMMEN = `${SEITE}/awards`;
+function Oeffentlich({ kategorie }: { kategorie?: string }) {
+  const [st] = useDaten<Status>('/api/awards/status');
+  const [fotos, setFotos] = useState<string[]>([]);
+  useEffect(() => {
+    fetch('/api/power-rankings?page=1&pageSize=24').then((r) => r.json())
+      .then((j) => setFotos(((j.players ?? []) as Array<{ bild?: string | null }>).map((p) => p.bild).filter((b): b is string => !!b).slice(0, 16))).catch(() => {});
+  }, []);
+  if (st.art === 'laedt') return <Laedt />;
+  if (st.art !== 'ok' || !st.d.aktiv) return <Gesperrt />;
+  const d = st.d;
+  const ziel = kategorie ? `${ABSTIMMEN}/${encodeURIComponent(kategorie)}` : ABSTIMMEN;
+  const schritte = [
+    { titel: 'Community vote', wann: zeitraum(d.start ?? null, d.ende ?? null), text: 'Signed-in users vote once per category – every day.', an: d.phase === 'abstimmung' },
+    { titel: 'Daily reveals', wann: d.enthuellt?.length ? `${d.enthuellt.length} revealed` : 'after the vote', text: 'One award revealed every evening.', an: d.phase === 'auswertung' },
+    { titel: 'Player of the Year', wann: 'the final award', text: 'The last reveal closes the year.', an: d.phase === 'ergebnis' },
+  ];
+  return (
+    <div className="space-y-5">
+      <Buehne fotos={fotos} gold>
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-6 py-16 lg:flex-row lg:items-center lg:justify-between lg:px-12">
+          <motion.div initial={{ opacity: 0, x: -18 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6 }} className="text-center lg:text-left">
+            <div className="flex items-center justify-center gap-3 lg:justify-start">
+              <img src="/logos/CompHub-Logo-frei.png" alt="" className="h-11 w-auto drop-shadow-[0_0_22px_rgba(56,189,248,0.6)] sm:h-14" />
+              <span className="titel text-6xl sm:text-8xl"><span className="text-sky-400">Comp</span>Hub</span>
+            </div>
+            <h1 className="titel mt-1 text-6xl sm:text-8xl"><span className="cupb-glanz">Awards</span> <span className="text-sky-400">2026</span></h1>
+            <p className="mx-auto mt-5 max-w-xl text-base text-white/75 sm:text-lg lg:mx-0">Celebrating the best of competitive Fortnite: {d.kategorien ?? 8} awards, voted by the community – <b className="text-white">once per category, every day</b>.</p>
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-3 lg:justify-start">
+              <a href={ziel} className="knopf-prim !rounded-full !px-7 !py-3">{d.phase === 'abstimmung' ? 'Vote now' : 'See the awards'} <span aria-hidden>→</span></a>
+              <span className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-sky-400/10 px-4 py-1.5 text-xs font-bold uppercase tracking-[0.18em] text-sky-300">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-sky-400" />{PHASE_TEXT[d.phase ?? 'vorher']}
+              </span>
+            </div>
+          </motion.div>
+          {d.naechster && (
+            <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15, duration: 0.6 }} className="mx-auto rounded-3xl border border-sky-400/25 bg-[#04070d]/75 px-7 py-6 backdrop-blur lg:mx-0">
+              <Countdown ziel={d.naechster.ziel} was={d.naechster.was} />
+            </motion.div>
+          )}
+        </div>
+      </Buehne>
+      <ol className="grid gap-3 sm:grid-cols-3">
+        {schritte.map((x, i) => (
+          <li key={x.titel} className={`fl-fest px-5 py-4 ${x.an ? '!border-sky-400/60 shadow-[0_0_30px_rgba(14,165,233,.22)]' : ''}`}>
+            <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.2em] text-white/45"><span className={`grid h-6 w-6 place-items-center rounded-full text-[11px] ${x.an ? 'bg-sky-400 text-[#04050a]' : 'bg-white/10 text-white/60'}`}>{i + 1}</span>{x.an ? <span className="text-sky-300">Now</span> : 'Next'}</p>
+            <p className="titel mt-2 text-3xl">{x.titel}</p>
+            <p className="mt-1 text-sm font-semibold text-white/75">{x.wann}</p>
+            <p className="mt-1 text-xs text-white/45">{x.text}</p>
+          </li>
+        ))}
+      </ol>
+      {!!d.enthuellt?.length && (
+        <Flaeche fest className="p-5"><p className="ueber !text-amber-300">Revealed so far</p><div className="mt-3 flex flex-wrap gap-2">{d.enthuellt.map((k) => <a key={k.id} href={`${ABSTIMMEN}/${k.id}`} className="chip !border-amber-300/40 !text-amber-100">★ {k.name}</a>)}</div></Flaeche>
+      )}
+      <p className="text-center text-xs text-white/40">Nominees and voting open on thecomphub.com – the hub shows them here as soon as the site publishes them for everyone.</p>
+    </div>
+  );
+}
+
 /* ---------------------------------------------------------------- Uebersicht */
 
 export function AwardsUebersicht() {
   const s = useAwards();
   const jetzt = useJetzt(60_000);
   if (s.art === 'laedt') return <Laedt />;
-  if (s.art !== 'ok' || !s.d.ok) return <Gesperrt />;
+  if (s.art !== 'ok' || !s.d.ok) return <Oeffentlich />;
   const { awards: a, phase } = s.d;
   const n = naechster(a, jetzt);
   const schritte = [
@@ -167,7 +235,7 @@ export function AwardsKategorie() {
   }, [abstimmbar, kategorie]);
 
   if (s.art === 'laedt') return <Laedt />;
-  if (s.art !== 'ok' || !s.d.ok) return <Gesperrt />;
+  if (s.art !== 'ok' || !s.d.ok) return <Oeffentlich kategorie={kategorie} />;
   if (!k) return <FehlerZeile text="This category does not exist." />;
   const { awards: a, phase } = s.d;
   const offen = phase === 'abstimmung';

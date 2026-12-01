@@ -5,6 +5,7 @@ import { Flaeche, Kennzahl, Zaehler } from '../../../ds/Bausteine';
 import { useWer } from '../../../teile/Anmeldung';
 import { playerAdresse, schauenPfad } from '../../../teile/StreamFenster';
 import { MARKE } from '../../streamer/ov/ort';
+import Buehne, { Pokal } from '../../../teile/Buehne';
 
 /*
  * COMPHUB CUP #1 auf V2 (Paritaet mit V1 /cup, Stand 30.11.2026 - app/cup/CupSeite.tsx auf main). Dieselbe Schnittstelle (/api/comphub-cup:
@@ -381,44 +382,43 @@ export default function CupSeite() {
   return (
     <div className="space-y-5">
       <Rueckmeldung />
-      {/* ------------------------------------------------ Buehne: Name, Preisgeld, Knoepfe links · Ziel und Zahlen rechts */}
-      <section className="fl-fest relative isolate overflow-hidden">
-        <div className="pointer-events-none absolute -left-32 -top-40 -z-10 h-[480px] w-[480px] rounded-full bg-akz/20 blur-[120px]" aria-hidden />
-        <div className="pointer-events-none absolute -bottom-40 right-0 -z-10 h-[420px] w-[420px] rounded-full bg-amber-400/10 blur-[120px]" aria-hidden />
-        <div className="grid gap-8 p-6 sm:p-8 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:p-10">
-          <motion.div initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.5 }} className="min-w-0">
-            <p className="ueber">Official community cup</p>
-            <h1 className="titel mt-2 text-7xl sm:text-8xl"><span className="text-akz">CompHub</span> Cup #1</h1>
-            <p className="mt-4 flex flex-wrap items-baseline gap-x-4 gap-y-1"><span className="titel text-7xl text-amber-200">$100</span><span className="text-xs font-semibold uppercase tracking-[0.2em] text-white/50">prize pool · 5 games · you vote the mode</span></p>
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <button type="button" onClick={() => waehle('register')} className="knopf-prim !px-6 !py-3">{meine ? 'My registration' : 'Register now'}</button>
-              <button type="button" onClick={() => waehle('vote')} className="knopf !px-6 !py-3">{meineStimme && offen ? '✓ Voted – change vote' : 'Vote the mode'}</button>
-              <a href={`https://x.com/${X_KONTO}`} target="_blank" rel="noreferrer" className="knopf">Follow @{X_KONTO}</a>
-              <a href={MARKE.discord} target="_blank" rel="noreferrer" className="knopf">Join the Discord</a>
-            </div>
-            <span className="mt-6 inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/40 px-4 py-1.5 text-xs font-bold uppercase tracking-[0.18em] text-akz">
-              <span className={`h-2 w-2 animate-pulse rounded-full ${cupTag ? 'bg-red-500' : 'bg-akz'}`} aria-hidden />{status}
-            </span>
-          </motion.div>
-          <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1, duration: 0.5 }} className="flex min-w-0 flex-col justify-center gap-5">
-            <div className="rounded-2xl border border-white/[0.07] bg-black/35 p-5">
-              <p className="ueber">Status</p>
-              <p className="mt-2 text-[15px] font-semibold text-white">Starts when <a href={`https://x.com/${X_KONTO}`} target="_blank" rel="noreferrer" className="knopf-leer">@{X_KONTO}</a> reaches <b>{ziel} followers</b> on X</p>
-              {follower !== null && offen && (
-                <>
-                  <div className="mt-4 h-3 overflow-hidden rounded-full bg-white/[0.07]"><motion.div className="relative h-full rounded-full bg-akz shadow-[0_0_16px_rgb(var(--akz)/0.6)]" initial={{ width: 0 }} animate={{ width: `${anteil}%` }} transition={{ duration: 1, ease: [0.22, 1, 0.36, 1] }} /></div>
-                  <p className="zahl mt-2 flex justify-between text-xs text-white/50"><span><b className="text-white">{follower}</b> / {ziel} followers</span><span>{anteil}%</span></p>
-                </>
-              )}
-              {!offen && <p className="mt-3 text-sm font-bold text-akz">🎉 Reached – the cup is on{gewonnen ? ` (${gewonnen.name})` : ''}!</p>}
-            </div>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4 lg:grid-cols-2 2xl:grid-cols-4">
-              <Kennzahl label="Registered" wert={stand ? stand.angemeldet : null} />
-              <Kennzahl label="Votes" wert={stand ? gesamt : null} />
-              <Kennzahl label={gewonnen ? gewonnen.plaetze.split(' ')[1] : 'Slots'} wert={gewonnen ? gewonnen.plaetze.split(' ')[0] : '25–100'} />
-              <Kennzahl label="Games" wert={5} />
-            </div>
-          </motion.div>
+      {/* ------------------------------------------------ Buehne (wie main /cup): Bilderwaende, Goldschein, Pokal, Name und Preisgeld mittig */}
+      <Buehne gold>
+        <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }} className="mx-auto flex w-full max-w-4xl flex-col items-center px-5 py-14 text-center sm:py-16">
+          <span className="rounded-full border border-sky-400/40 bg-sky-400/10 px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.24em] text-sky-300">Official community cup</span>
+          <div className="mt-6"><Pokal /></div>
+          <h1 className="titel mt-4 text-6xl sm:text-8xl"><span className="text-sky-400">CompHub</span> <span className="cupb-glanz">Cup #1</span></h1>
+          <p className="mt-3 flex flex-wrap items-baseline justify-center gap-x-4 gap-y-1"><span className="titel cupb-geld text-7xl sm:text-8xl">$100</span><span className="text-xs font-semibold uppercase tracking-[0.22em] text-white/60">prize pool · 5 games · you vote the mode</span></p>
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+            <button type="button" onClick={() => waehle('register')} className="knopf-prim !rounded-full !px-7 !py-3">{meine ? 'My registration' : 'Register now'}</button>
+            <button type="button" onClick={() => waehle('vote')} className="knopf !rounded-full !px-6 !py-3">{meineStimme && offen ? '✓ Voted – change vote' : 'Vote the mode'}</button>
+            <a href={`https://x.com/${X_KONTO}`} target="_blank" rel="noreferrer" className="knopf !rounded-full">Follow @{X_KONTO}</a>
+            <a href={MARKE.discord} target="_blank" rel="noreferrer" className="knopf !rounded-full">Join the Discord</a>
+          </div>
+          <span className="mt-6 inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-black/50 px-4 py-1.5 text-xs font-bold uppercase tracking-[0.18em] text-sky-300">
+            <span className={`h-2 w-2 animate-pulse rounded-full ${cupTag ? 'bg-red-500' : 'bg-sky-400'}`} aria-hidden />{status}{follower !== null && offen ? ` · ${follower}/${ziel} followers` : ''}
+          </span>
+        </motion.div>
+      </Buehne>
+
+      {/* ------------------------------------------------ Stand: Ziel-Leiste und Zahlen unter der Buehne */}
+      <section className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+        <div className="fl-fest p-5 sm:p-6">
+          <p className="ueber">Status</p>
+          <p className="mt-2 text-[15px] font-semibold text-white">Starts when <a href={`https://x.com/${X_KONTO}`} target="_blank" rel="noreferrer" className="knopf-leer">@{X_KONTO}</a> reaches <b>{ziel} followers</b> on X</p>
+          {follower !== null && offen && (
+            <>
+              <div className="mt-4 h-3 overflow-hidden rounded-full bg-white/[0.07]"><motion.div className="relative h-full rounded-full bg-gradient-to-r from-sky-400 to-amber-300 shadow-[0_0_16px_rgba(56,189,248,0.6)]" initial={{ width: 0 }} animate={{ width: `${anteil}%` }} transition={{ duration: 1, ease: [0.22, 1, 0.36, 1] }} /></div>
+              <p className="zahl mt-2 flex justify-between text-xs text-white/50"><span><b className="text-white">{follower}</b> / {ziel} followers</span><span>{anteil}%</span></p>
+            </>
+          )}
+          {!offen && <p className="mt-3 text-sm font-bold text-akz">🎉 Reached – the cup is on{gewonnen ? ` (${gewonnen.name})` : ''}!</p>}
+        </div>
+        <div className="fl-fest grid grid-cols-2 gap-x-6 gap-y-4 p-5 sm:grid-cols-4 sm:p-6">
+          <Kennzahl label="Registered" wert={stand ? stand.angemeldet : null} />
+          <Kennzahl label="Votes" wert={stand ? gesamt : null} />
+          <Kennzahl label={gewonnen ? gewonnen.plaetze.split(' ')[1] : 'Slots'} wert={gewonnen ? gewonnen.plaetze.split(' ')[0] : '25–100'} />
+          <Kennzahl label="Games" wert={5} />
         </div>
       </section>
 
