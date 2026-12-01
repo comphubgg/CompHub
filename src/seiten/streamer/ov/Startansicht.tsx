@@ -88,6 +88,12 @@ export default function Startansicht({ onWeiter, art }: {
    */
   const nurLaufende = Boolean(zugang.verwaltet);
   /*
+   * Der Cup timer zaehlt auf einen Start hin - er braucht die KOMMENDEN Spieltage, nicht die laufenden.
+   * Die Regel "nur was laeuft" (Betreiber, 19.10.2026) gilt fuer Team Banner, Leaderboard und Qual line; mit ihr liess sich abends
+   * kein Timer anlegen ("No matching cup is running right now"). Der Baukasten selbst waehlt schon kommende (CupWahl nurKommende).
+   */
+  const nurKommende = art === 'timer' && !nurLaufende;
+  /*
    * Braucht diese Art einen Cup?
    *
    * Offspawn und der eigene Text hoeren nicht auf Epic - dort gibt es
@@ -206,6 +212,9 @@ export default function Startansicht({ onWeiter, art }: {
       if (nurLaufende) {
         // Ein Manager hat seine eigene Regel (Europa ab 15 Minuten vorher, sonst zwei Stunden).
         if (!managerDarfCup(k.begin, k.region, k.live)) return false;
+      } else if (nurKommende) {
+        // Timer: was laeuft und was noch kommt (bis zwei Wochen voraus, overlayZeitraumWeit) - Vergangenes nie
+        if (!k.live && k.begin <= jetzt) return false;
       } else {
         const bald = !k.live && k.begin > jetzt && k.begin - jetzt <= 30 * 60_000;
         const vorbei = !k.live && k.begin <= jetzt;
@@ -237,7 +246,7 @@ export default function Startansicht({ onWeiter, art }: {
       }
       return true;
     });
-  }, [alleKacheln, nurLaufende, suche, t, regionFilter, nurWichtige, nurFinals, frueher]);
+  }, [alleKacheln, nurLaufende, nurKommende, suche, t, regionFilter, nurWichtige, nurFinals, frueher]);
 
   const sucht = suche.trim().length > 0 || Boolean(regionFilter) || nurFinals;
 
@@ -278,7 +287,8 @@ export default function Startansicht({ onWeiter, art }: {
                            text-white/55">
               <T>Für welchen Cup?</T>
             </h2>
-            {!nurLaufende && (
+            {nurKommende && <span className="text-[11px] text-white/45">Upcoming match days – the timer counts down to the start you pick</span>}
+            {!nurLaufende && !nurKommende && (
               <button onClick={() => setFrueher((v) => !v)}
                 className={`ml-auto text-[11px] transition hover:text-akz ${
                   frueher ? 'text-akz' : 'text-white/45'}`}>
@@ -347,7 +357,12 @@ export default function Startansicht({ onWeiter, art }: {
               einer ansteht, erscheint er hier von selbst.</T>
             </p>
           )}
-          {cups && !kacheln.length && !sucht && !nurLaufende && (
+          {cups && !kacheln.length && !sucht && nurKommende && (
+            <p className="text-sm leading-relaxed text-amber-500/80">
+              No matching cup in the next two weeks. Switch off the filter “FNCS, Cash and Performance only” to see Ranked, Reload, Mobile and Arenas too.
+            </p>
+          )}
+          {cups && !kacheln.length && !sucht && !nurLaufende && !nurKommende && (
             <p className="text-sm leading-relaxed text-amber-500/80">
               <T>Gerade läuft kein passender Cup. Schalte den Filter „Nur FNCS,
               Cash und Performance“ aus, um auch Ranked, Reload, Mobile und
