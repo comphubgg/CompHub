@@ -13,6 +13,76 @@ Zeitaufwand: etwa 30 Minuten fuer alles.
 
 ---
 
+## Der schnelle Weg: alle 10 Bots mit EINEM Befehl (am PC)
+
+Du tippst nur noch die **Passwoerter** ein - kein Kopieren, kein Einfuegen, kein Server-Befehl von Hand.
+
+**Das brauchst du bereit:**
+
+- Die 10 Bot-Konten `CompHub1` bis `CompHub10` (noch keine? Erst **Schritt 1** unten).
+- Ihre **Passwoerter** - oder einen Passwort-Manager, der in privaten Fenstern ausfuellen darf (Edge-Passwoerter gehen dort;
+  eine Erweiterung wie Bitwarden nur mit "In InPrivate zulassen").
+- **Gmail offen** - Epic schickt beim Anmelden manchmal einen Code per E-Mail.
+- Fuer den Schluss: das **Server-Passwort** fuer `root@169.58.181.149` (liegt der Schluessel `.ssh\comphub_server` auf dem PC,
+  nimmt das Programm ihn von selbst).
+- Freiwillig: eine Datei `bots-konten.txt` im Ordner `CompHub-Bots` (in deinem Benutzerordner) mit den Anmelde-Adressen, je Zeile
+  Name, Tabulator, Adresse - zum Beispiel:
+
+  ```
+  # Name<TAB>Anmelde-Adresse
+  CompHub1	deine.adresse+comphub1@gmail.com
+  CompHub2	deine.adresse+comphub2@gmail.com
+  ```
+
+  Dann steht bei jedem Bot "Melde dich an mit: ..." und die Adresse liegt schon in der Zwischenablage (`Strg + V`). Diese Datei bleibt
+  auf deinem PC - nie ins Repo, nie verschicken.
+
+**So geht es:**
+
+1. **PowerShell** oeffnen (Windows-Taste, `powershell` tippen, Enter).
+2. Diese **eine** Zeile ganz kopieren, mit **Rechtsklick** einfuegen, **Enter**:
+
+   ```
+   mkdir "$HOME\CompHub-Bots" -Force | Out-Null; cd "$HOME\CompHub-Bots"; iwr https://raw.githubusercontent.com/comphubgg/CompHub/main/scripts/lobby-bots-verbinden.js -OutFile lobby-bots-verbinden.js -UseBasicParsing; node lobby-bots-verbinden.js
+   ```
+
+   (Liegt das Programm schon im Ordner, reicht: `cd $HOME\CompHub-Bots; node lobby-bots-verbinden.js`)
+3. **Enter** zum Starten. Dann je Bot, von selbst nacheinander:
+   - Ein **privates Edge-Fenster** mit Epics Anmeldung geht auf.
+   - Dort E-Mail des genannten Bots (z. B. `CompHub3`) eingeben bzw. einfuegen, **Passwort** eintippen, ggf. den **Code aus Gmail**.
+     Fragt Epic, ob du den Zugriff erlauben willst: **bestaetigen**.
+   - Das Programm merkt von selbst, dass du fertig bist, prueft den Namen und zeigt `CompHub3 ✓`. Das Fenster schliessen - das
+     naechste kommt gleich.
+4. Am Ende fragt es **einmal**: `Jetzt auf den Server ... hochladen ...? (j/n)` - `j` und Enter. Fragt der Server nach dem Passwort:
+   eintippen (man sieht nichts), Enter (bis zu zweimal). Bei "Are you sure you want to continue connecting": `yes`.
+   Das Programm laedt die Datei hoch, traegt die Bots auf dem Server ein (Schritt 4 unten, von selbst) und macht die **Probe**.
+5. Ganz unten steht:
+
+   ```
+   Verbunden (PC):  10/10 ✓
+   Server:          10/10 angemeldet ✓
+   Probe Bot 1 + 2: ok ✓
+
+   FERTIG: 10/10 ✓
+   ```
+
+   Steht irgendwo `✗`: **Screenshot schicken**.
+
+Gut zu wissen:
+
+- Falsches Konto erwischt? Das Programm sagt es. Ist es ein anderer CompHub-Bot, der noch fehlt, speichert es ihn trotzdem richtig.
+  Sonst: alle privaten Fenster schliessen, Enter, nochmal.
+- Fenster aus Versehen zu? Im PowerShell-Fenster **Enter** - es geht wieder auf. Einen Bot auslassen: `x` und Enter.
+- Abbrechen mit `Strg + C` ist harmlos: fertige Bots stehen schon in `lobby-bots.env` (im Ordner `CompHub-Bots`). Nochmal starten -
+  die fertigen werden uebersprungen, danach kommt wieder die Frage zum Hochladen.
+- Einen Bot neu verbinden (z. B. Nr. 4): `node lobby-bots-verbinden.js --neu 4` - der alte Zugang wird bei Epic geloescht.
+- Klappt der neue Weg gar nicht: `node lobby-bots-verbinden.js --manuell` ist der alte Weg (Zeile kopieren und einfuegen, Schritt 2 unten).
+- `lobby-bots.env` ist **geheim wie ein Passwort** - nicht verschicken. Auf dem Server wird die hochgeladene Kopie nach dem Eintragen geloescht.
+
+Die Schritte 2 bis 4 unten sind derselbe Weg **von Hand** - nur noetig, wenn der schnelle Weg nicht geht.
+
+---
+
 ## Schritt 1: 10 Epic-Konten anlegen (am PC)
 
 Alle 10 Konten koennen an **deine eine Gmail-Adresse** gehen - mit einem `+`. Heisst deine Adresse `max.muster@gmail.com`, nimmst du:
@@ -31,13 +101,13 @@ Alle Mails landen in deinem normalen Gmail-Posteingang. Je Konto:
 3. Die Bestaetigungs-Mail in Gmail anklicken.
 4. Das private Fenster **schliessen**. Dann das naechste Konto.
 
-## Schritt 2: Alle Bots verbinden (am PC, ein Befehl)
+## Schritt 2 (von Hand): Alle Bots verbinden mit Kopieren und Einfuegen
 
-1. Im Projektordner **PowerShell** oeffnen (im Explorer in den Ordner gehen, oben in die Adresszeile `powershell` tippen, **Enter**).
+1. **PowerShell** im Ordner `CompHub-Bots` oeffnen (wie oben: `cd $HOME\CompHub-Bots`).
 2. Eintippen und **Enter**:
 
    ```
-   node scripts/lobby-bots-verbinden.js
+   node lobby-bots-verbinden.js --manuell
    ```
 
 3. Das Programm geht die Bots der Reihe nach durch. Je Bot:
@@ -46,26 +116,26 @@ Alle Mails landen in deinem normalen Gmail-Posteingang. Je Konto:
    - Danach steht im Fenster eine Zeile wie `{"warning":"...","authorizationCode":"a1b2...",...}`. Die **ganze Zeile** kopieren
      (`Strg + A`, `Strg + C`), in PowerShell mit **Rechtsklick** einfuegen, **Enter**.
    - Es erscheint `CompHub3 ✓`. Das private Fenster **schliessen**. Weiter mit dem naechsten.
-4. Am Ende steht: `Fertig: 10 von 10 Bots in lobby-bots.env`.
+4. Am Ende steht: `Verbunden: 10/10 in lobby-bots.env`. Die Frage zum Hochladen mit `n` beantworten, wenn du Schritt 3 und 4 selbst machst.
 
 Gut zu wissen:
 
-- Alles landet in **einer** Datei `lobby-bots.env` im Projektordner. Sie ist **geheim wie ein Passwort** - nicht verschicken, nicht teilen.
+- Alles landet in **einer** Datei `lobby-bots.env` im Ordner `CompHub-Bots`. Sie ist **geheim wie ein Passwort** - nicht verschicken, nicht teilen.
   Sie kommt nie ins Repo (steht in `.gitignore`).
 - Das Programm prueft den Namen. Warst du mit dem falschen Konto angemeldet, sagt es das - alle privaten Fenster schliessen, nochmal.
 - Abgebrochen oder einer fehlt? Einfach **nochmal starten** - fertige Bots werden uebersprungen.
-- Einen Bot neu verbinden (z. B. Nr. 4): `node scripts/lobby-bots-verbinden.js --neu 4`
-- Nur einige: `node scripts/lobby-bots-verbinden.js --von 3 --bis 5`
+- Einen Bot neu verbinden (z. B. Nr. 4): `node lobby-bots-verbinden.js --neu 4 --manuell`
+- Nur einige: `node lobby-bots-verbinden.js --von 3 --bis 5 --manuell`
 
-## Schritt 3: Die Datei auf den Server kopieren (am PC)
+## Schritt 3 (von Hand): Die Datei auf den Server kopieren (am PC)
 
-In derselben PowerShell (im Projektordner) eintippen und **Enter**, dann das Server-Passwort eingeben (beim Tippen ist nichts zu sehen):
+In derselben PowerShell (im Ordner `CompHub-Bots`) eintippen und **Enter**, dann das Server-Passwort eingeben (beim Tippen ist nichts zu sehen):
 
 ```
 scp .\lobby-bots.env root@169.58.181.149:/root/lobby-bots.env
 ```
 
-## Schritt 4: Auf dem Server eintragen (ein Befehl)
+## Schritt 4 (von Hand): Auf dem Server eintragen (ein Befehl)
 
 1. Einloggen (Passwort wie eben):
 
@@ -94,7 +164,8 @@ scp .\lobby-bots.env root@169.58.181.149:/root/lobby-bots.env
    Steht dort `FAILED` oder `ERGEBNIS: FAIL`: **Screenshot schicken**. Darueber steht, welcher Bot nicht ging, und die Zeile zum Zurueckgehen.
 4. `exit` tippen, **Enter**.
 
-Spaeter einen Bot ersetzen: Schritt 2 mit `--neu N`, dann Schritt 3 und 4 genauso (die ganze Datei, das Skript ersetzt alle Bots).
+Spaeter einen Bot ersetzen: der schnelle Weg mit `--neu N` und `j` beim Hochladen (oder von Hand: Schritt 2 mit `--neu N`, dann Schritt 3
+und 4 - immer die ganze Datei, das Skript ersetzt alle Bots).
 
 ## Schritt 5: Nachsehen
 
@@ -214,7 +285,7 @@ Wer ohne Verifizierung in Discord die Hand hebt, bekommt die rote Nachricht mit 
 | --- | --- | --- |
 | "Lobby service not reachable" | Der Dienst laeuft nicht | Auf dem Server: `cd /opt/comphub && docker compose up -d lobby` |
 | "Not active: kein Bot-Konto eingerichtet" | Keine Bots in `web.env` | Schritt 3 und 4 |
-| Bot steht auf "banned / invalid" | Epic hat ihn gesperrt oder der Zugang gilt nicht mehr | Seine Spieler gehen von selbst an andere Bots. Neu: Schritt 2 mit `--neu N`, dann Schritt 3 und 4 |
+| Bot steht auf "banned / invalid" | Epic hat ihn gesperrt oder der Zugang gilt nicht mehr | Seine Spieler gehen von selbst an andere Bots. Neu: `node lobby-bots-verbinden.js --neu N`, dann `j` |
 | Viele "request pending" | Spieler haben die Anfrage noch nicht angenommen | In Discord erinnern: Fortnite > Freunde > Anfragen |
 | "✗ no friend" | Spieler nimmt keine Anfragen an | Er soll den Bot (Name steht dabei) selbst als Freund hinzufuegen |
 
