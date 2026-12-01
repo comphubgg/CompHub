@@ -158,6 +158,16 @@ function LiveKasten({ live, kopiert, kopieren, seit }: { live: FLive; kopiert: s
   );
 }
 
+/** Auf-/zugeklappt, je Browser gemerkt (localStorage, darf fehlen). Die Admin-Teile zeichnet nur der Browser (vorher LadeSchirm) - kein Abgleich mit dem Server noetig. */
+function useGemerkt<T extends string>(schluessel: string, vorgabe: T, erlaubt: readonly T[]): [T, (w: T) => void] {
+  const [wert, setWert] = useState<T>(() => {
+    try { const w = window.localStorage.getItem(schluessel) as T | null; return w && erlaubt.includes(w) ? w : vorgabe; } catch { return vorgabe; }
+  });
+  const setzen = (w: T) => { setWert(w); try { window.localStorage.setItem(schluessel, w); } catch { /* ohne Speicher */ } };
+  return [wert, setzen];
+}
+const AUF_ZU = ['auf', 'zu'] as const;
+
 /*
  * Freigaben fuer das Bot-Konto "comphub." (nur Admin, lib/matchIdFreigaben): wer hier steht und dem Bot SELBST eine Freundschaftsanfrage schickt, wird
  * angenommen - danach kommt seine Match-ID schon auf der Startinsel (Epic-Status eines Freundes). Der Bot schickt niemandem eine Anfrage.
@@ -169,6 +179,8 @@ function Freigaben() {
   const [eingabe, setEingabe] = useState('');
   const [fehler, setFehler] = useState('');
   const [laeuft, setLaeuft] = useState(false);
+  // Zugeklappt als Vorgabe (Betreiber, 01.12.2026: die lange Liste stand jedes Mal im Weg); je Browser gemerkt.
+  const [klapp, setKlapp] = useGemerkt('matchfinder-freigaben', 'zu', AUF_ZU);
   const nimm = (j: { ok?: boolean; error?: string; eintraege?: FFreigabe[]; dienst?: { ids: string[] } | null }) => {
     if (!j?.ok) { setFehler(j?.error ?? 'Fehler'); return; }
     setFehler(''); setListe(j.eintraege ?? []); setDienst(j.dienst?.ids ?? null);
@@ -189,9 +201,14 @@ function Freigaben() {
   };
   return (
     <section className={`${karte} mb-4`} data-teil="freigaben">
-      <h2 className="text-base font-bold text-white"><T>Freigaben für das Bot-Konto "comphub."</T></h2>
+      <button type="button" onClick={() => setKlapp(klapp === 'auf' ? 'zu' : 'auf')} aria-expanded={klapp === 'auf'}
+        className="flex w-full items-center justify-between gap-2 text-left text-base font-bold text-white">
+        <span>Auto-accept list for &quot;comphub.&quot; · {liste === null ? '…' : `${liste.length} players`}</span>
+        <span aria-hidden className="text-slate-400">{klapp === 'auf' ? '▾' : '▸'}</span>
+      </button>
+      {klapp === 'auf' && <>
       <p className="mt-1 text-xs text-slate-400">
-        <T>Wer hier steht und dem Epic-Konto "comphub." selbst eine Freundschaftsanfrage schickt, wird automatisch angenommen (alle 2 Minuten). Danach kommt seine Match-ID schon auf der Startinsel. Der Bot schickt niemandem eine Anfrage.</T>
+        <T>{'Wer hier steht und dem Epic-Konto "comphub." selbst eine Freundschaftsanfrage schickt, wird automatisch angenommen (alle 2 Minuten). Danach kommt seine Match-ID schon auf der Startinsel.'}</T>
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <input value={eingabe} onChange={(e) => setEingabe(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void dazu(); }} maxLength={60}
@@ -218,6 +235,7 @@ function Freigaben() {
             </ul>
           )}
       {dienst === null && liste !== null && <p className="mt-2 text-[11px] text-amber-400"><T>XMPP-Dienst nicht erreichbar - die Liste geht beim nächsten Verbinden hinüber.</T></p>}
+      </>}
     </section>
   );
 }
@@ -227,11 +245,23 @@ function Freigaben() {
  * Nicht die Freunde des persoenlichen Kontos des Betreibers (23.11.2026, bot-only). Ein Abruf je TAKT_LIVE_MS (5 s): der XMPP-Dienst hat den Stand in
  * Echtzeit, so stehen neue Match-IDs ohne Neuladen binnen Sekunden da (/api/match-finder?ansicht=freunde -> ein Abruf beim XMPP-Dienst, keine Epic-Last).
  */
+/*
+ * Turnier oder nicht (Betreiber, 01.12.2026: Filter "Turniere" - nicht nur nach dem Wort im Titel): ein Turnier-Match ist eins, das der Server einem
+ * Cup-Fenster des Katalogs zuordnet (windowId: gleiche Playlist und Zeit, lib/matchFinder cupFuer) oder dessen Playlist eine Turnier-Playlist ist
+ * (Epics Turniere laufen alle auf Playlist_ShowdownTournament_...; "Tournament" im Namen). Kreativ-Inseln wie "Turtle Box Fights" haben weder das eine
+ * noch das andere -> "Other".
+ */
+const istTurnier = (l: FLive | null | undefined) => !!l && (!!l.windowId || /tournament/i.test(l.playlist ?? ''));
+const FREUNDE_FILTER = ['alle', 'live', 'turnier', 'andere'] as const;
+const FILTER_TEXT: Record<(typeof FREUNDE_FILTER)[number], string> = { alle: 'All', live: 'Live now', turnier: 'Tournaments', andere: 'Other' };
+
 function AlleFreunde({ kopiert, kopieren }: { kopiert: string; kopieren: (t: string) => void }) {
   const t = useT();
   const [freunde, setFreunde] = useState<FFreund[] | null>(null);
   const [fehler, setFehler] = useState('');
   const [filter, setFilter] = useState('');
+  // Vorgabe "Live now", Turniere zuerst; je Browser gemerkt.
+  const [art, setArt] = useGemerkt('matchfinder-freunde-filter', 'live', FREUNDE_FILTER);
   useEffect(() => {
     let weg = false;
     const laden = () => fetch('/api/match-finder?ansicht=freunde', { cache: 'no-store' }).then((r) => r.json())
@@ -246,7 +276,12 @@ function AlleFreunde({ kopiert, kopieren }: { kopiert: string; kopieren: (t: str
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const q = filter.trim().toLowerCase();
-  const liste = (freunde ?? []).filter((f) => !q || f.name.toLowerCase().includes(q) || f.id.includes(q));
+  const passt = (f: FFreund, a: (typeof FREUNDE_FILTER)[number]) => a === 'alle' || (a === 'live' ? !!f.live : a === 'turnier' ? istTurnier(f.live) : !!f.live && !istTurnier(f.live));
+  const zahl = Object.fromEntries(FREUNDE_FILTER.map((a) => [a, (freunde ?? []).filter((f) => passt(f, a)).length])) as Record<(typeof FREUNDE_FILTER)[number], number>;
+  // Turniere zuerst, dann die uebrigen Live-Matches, dann der Rest (sonst die Reihenfolge des Servers: live zuerst, dann nach Namen).
+  const rang = (f: FFreund) => (istTurnier(f.live) ? 0 : f.live ? 1 : 2);
+  const liste = (freunde ?? []).filter((f) => passt(f, art) && (!q || f.name.toLowerCase().includes(q) || f.id.includes(q)))
+    .map((f, i) => ({ f, i })).sort((a, b) => rang(a.f) - rang(b.f) || a.i - b.i).map((x) => x.f);
   const live = (freunde ?? []).filter((f) => f.live).length;
   const online = (freunde ?? []).filter((f) => f.online).length;
   return (
@@ -255,10 +290,19 @@ function AlleFreunde({ kopiert, kopieren }: { kopiert: string; kopieren: (t: str
         <p className="text-sm text-slate-300">
           {freunde ? <>{freunde.length} {t('Freunde')} · <span className="font-semibold text-red-400">{live} {t('live')}</span> · <span className="font-semibold text-emerald-400">{online} online</span></> : t('Wird geladen …')}
         </p>
+        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter">
+          {FREUNDE_FILTER.map((a) => (
+            <button key={a} type="button" role="tab" aria-selected={art === a} data-freunde-filter={a} onClick={() => setArt(a)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition ${art === a ? 'bg-sky-500 text-white' : 'border border-zinc-700 text-slate-300 hover:border-sky-500 hover:text-sky-300'}`}>
+              {FILTER_TEXT[a]} · {freunde ? zahl[a] : '…'}
+            </button>
+          ))}
+        </div>
         <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('Name filtern')}
           className="ml-auto w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-sky-500 sm:w-64" />
       </div>
       {fehler && <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">{fehler}</p>}
+      {freunde && !liste.length && <p className={`${karte} text-center text-sm text-slate-500`}>{art === 'alle' ? 'No friends match.' : `No friends in "${FILTER_TEXT[art]}" right now.`}</p>}
       {liste.map((f) => (
         <article key={f.id} data-freund={f.id} className={karte}>
           <div className="flex flex-wrap items-center justify-between gap-3">
