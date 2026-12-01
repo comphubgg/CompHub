@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Baustelle from './teile/Baustelle';
 import Suche from './ds/Suche';
 import Hintergrund from './teile/Hintergrund';
+import Fehlerschutz from './teile/Fehlerschutz';
 import Start from './seiten/Start';
 import Competitive from './seiten/Competitive';
 import Rahmen from './seiten/comp/Rahmen';
@@ -56,6 +57,7 @@ export default function App() {
         // zeigen die klebenden Glas-Leisten (Kopf, Reiter) den Seiteninhalt durchscheinend statt verschwommen (Titel lief sichtbar hinter den Reitern)
         animate={{ opacity: 1, scale: 1, filter: 'blur(0px)', transitionEnd: { filter: 'none' } }} exit={{ opacity: 0, scale: bereich === 'start' ? 0.96 : 1.03, filter: 'blur(8px)' }}
         transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}>
+        <Fehlerschutz schluessel={ort.pathname}>
         <Routes location={ort}>
           <Route path="/" element={<Start />} />
           <Route path="/competitive" element={<Rahmen />}>
@@ -105,6 +107,7 @@ export default function App() {
           <Route path="/password" element={<Passwort />} />
           <Route path="*" element={<Start />} />
         </Routes>
+        </Fehlerschutz>
       </motion.div>
       </AnimatePresence>
     </div>
