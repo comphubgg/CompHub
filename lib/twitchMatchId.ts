@@ -9,8 +9,10 @@ import { finde, finderCups } from '@/lib/matchFinder';
 import { epicNamen } from '@/lib/epicNamenVorrat';
 import { nachDienst, epicNamenSuche } from '@/lib/konten';
 import { epicZuKanal } from '@/lib/matchIdAuskunft';
+import { gecacht, holeSeite } from '@/lib/epicCups';
+import { GET as katalogAbruf } from '@/app/api/cup-catalog/route';
 import {
-  plane, vermerke, neuerStand, nachrichtText, darfSenden, istAnfrage, aktuellesMatch, ankuendigungFaellig, ankuendigungVermerken, ankuendigungText, antwortText, darfAusloesen, HEX32,
+  plane, vermerke, neuerStand, nachrichtText, darfSenden, istAnfrage, aktuellesMatch, ankuendigungFaellig, ankuendigungVermerken, ankuendigungText, antwortText, darfAusloesen, fensterLage, cupPasst, CUP_EIN, CUP_AUS, HEX32,
 } from '@/lib/twitchMatchIdLogik.mjs';
 
 /*
@@ -51,6 +53,12 @@ export interface ChatStreamer {
   wer?: 'mods' | 'alle';
   /** Die Ankuendigung vor dem Cup (Voreinstellung an). */
   ankuendigung?: boolean;
+  /**
+   * Woher die Match-ID kommt (Betreiber, 1.12.2026): 'spieler' - die eingetragenen Epic-Konten; 'cup' - das laufende Spiel eines passenden Cup-Fensters
+   * (Region, nur Finale = eine Lobby, nur grosse Cups), ohne eingetragene Spieler. Fehlt: 'spieler' (Eintraege von vorher).
+   */
+  quelle?: 'spieler' | 'cup';
+  cup?: { regionen: string[]; runden: 'finale' | 'alle' };
   modus: ChatModus;
   /** Angehalten, weil Twitch Nachrichten verwarf (gebannt, Follower-only ...) - bis der Admin fortsetzt. */
   pausiert: { grund: string; seit: string } | null;
@@ -71,10 +79,14 @@ const HALTER_MS = 50_000;
  * Die Datei: { aktiv, erlaubt, streamer }. aktiv=false ("Bot paused", Betreiber 1.12.2026): nirgends wird etwas gesendet - keine Match-IDs, keine
  * Antworten, keine Ankuendigungen, keine Probe-Nachricht; Liste und Einstellungen bleiben. erlaubt: Twitch-Logins, die !matchid immer ausloesen duerfen.
  */
-interface Datei { aktiv?: boolean; erlaubt?: string[]; streamer: ChatStreamer[] }
-export async function liesDatei(): Promise<{ aktiv: boolean; erlaubt: string[]; streamer: ChatStreamer[] }> {
+interface Datei { aktiv?: boolean; erlaubt?: string[]; cupEin?: string[]; cupAus?: string[]; streamer: ChatStreamer[] }
+export async function liesDatei(): Promise<{ aktiv: boolean; erlaubt: string[]; cupEin: string[]; cupAus: string[]; streamer: ChatStreamer[] }> {
   const d = await liesJson<Partial<Datei>>(DATEI, { streamer: [] }).catch(() => ({ streamer: [] as ChatStreamer[] } as Partial<Datei>));
-  return { aktiv: d.aktiv !== false, erlaubt: (d.erlaubt ?? []).filter(Boolean), streamer: (d.streamer ?? []).filter((s) => s?.id && s.kanal) };
+  return {
+    aktiv: d.aktiv !== false, erlaubt: (d.erlaubt ?? []).filter(Boolean),
+    cupEin: d.cupEin ?? [...CUP_EIN], cupAus: d.cupAus ?? [...CUP_AUS],
+    streamer: (d.streamer ?? []).filter((s) => s?.id && s.kanal),
+  };
 }
 export async function liesListe(): Promise<ChatStreamer[]> {
   return (await liesDatei()).streamer;
@@ -84,8 +96,11 @@ async function aendereListe(f: (l: ChatStreamer[]) => void): Promise<ChatStreame
   return d.streamer;
 }
 /** Der Hauptschalter und die erlaubten Twitch-Konten. */
-export async function setzeAllgemein(a: { aktiv?: boolean; erlaubt?: string[] }): Promise<void> {
+export async function setzeAllgemein(a: { aktiv?: boolean; erlaubt?: string[]; cupEin?: string[]; cupAus?: string[] }): Promise<void> {
+  const woerter = (l: string[]) => [...new Set(l.map((x) => x.trim().slice(0, 40)).filter(Boolean))].slice(0, 30);
   await aendereJson<Datei>(DATEI, { streamer: [] }, (w) => {
+    if (a.cupEin) w.cupEin = woerter(a.cupEin);
+    if (a.cupAus) w.cupAus = woerter(a.cupAus);
     if (typeof a.aktiv === 'boolean') w.aktiv = a.aktiv;
     if (a.erlaubt) w.erlaubt = [...new Set(a.erlaubt.map((x) => x.trim().toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_]/g, '')).filter(Boolean))].slice(0, 50);
   });
@@ -283,6 +298,75 @@ export async function liveSitzungen(ids: string[]): Promise<Map<string, LiveAnga
   return raus;
 }
 
+/* ------------------------------------------------------------------ Quelle "Cup" */
+
+interface KFenster { status?: string; begin?: number; end?: number; eventId: string; windowId: string; region: string; istFinale?: boolean; qualifiziert?: number | null; playlist?: string }
+interface CupLage { windowId: string; region: string; titel: string; eindeutig: boolean; grund: string | null; aktuell: { matchId: string; spiel: number; seit: string | null; quelle: string } | null }
+
+async function katalogCups(): Promise<Array<{ titel: string; art: string; fenster: KFenster[] }>> {
+  return gecacht('twmid|katalog', 60_000, async () => {
+    const k = await (await katalogAbruf(new Request('http://localhost/api/cup-catalog?modus=alle'))).json() as {
+      cups?: Array<{ titel?: string; art?: string; regionen?: Record<string, KFenster[]> }>;
+    };
+    return (k.cups ?? []).map((c) => ({ titel: c.titel ?? '', art: c.art ?? '', fenster: Object.values(c.regionen ?? {}).flat() }));
+  });
+}
+
+/** Alle laufenden Fenster passender Cups in diesen Regionen - mit Lage (eine Lobby?, laufendes Spiel). 10 s gemerkt. */
+export async function cupLagen(ein: string[], aus: string[], regionen: string[]): Promise<CupLage[]> {
+  const r = [...new Set(regionen)].sort();
+  return gecacht(`twmid|lagen|${ein.join(',')}|${aus.join(',')}|${r.join(',')}`, 10_000, async () => {
+    const [cups, fr] = await Promise.all([katalogCups().catch(() => []), freundesStatus().catch(() => null)]);
+    const freunde = fr?.freunde ?? new Map<string, FreundStatus>();
+    const raus: CupLage[] = [];
+    for (const c of cups) {
+      if (!cupPasst(c, ein, aus)) continue;
+      for (const w of c.fenster) {
+        if (w.status !== 'live' || !r.includes(w.region)) continue;
+        const seite = await holeSeite(w.eventId, w.windowId, 0, true).catch(() => null);
+        const lage = fensterLage({ fenster: w, alle: c.fenster, seite, freunde }) as Omit<CupLage, 'windowId' | 'region' | 'titel'>;
+        raus.push({ windowId: w.windowId, region: w.region, titel: c.titel, ...lage });
+      }
+    }
+    return raus;
+  });
+}
+
+/** Das laufende Spiel fuer einen Streamer mit Quelle "Cup": nur wenn genau EIN passendes Fenster eine eindeutige Match-ID hat. */
+function cupMatch(s: ChatStreamer, lagen: CupLage[]): (LiveAngabe & { spiel: number }) | null {
+  const reg = s.cup?.regionen?.length ? s.cup.regionen : ['EU'];
+  const passend = lagen.filter((l) => reg.includes(l.region) && l.eindeutig && l.aktuell);
+  if (new Set(passend.map((l) => l.aktuell!.matchId)).size !== 1) return null;
+  const a = passend[0].aktuell!;
+  // "quelle bestenliste": das Fenster ist ein Turnier - zaehlt in jedem Modus.
+  return { matchId: a.matchId, quelle: 'bestenliste', seit: a.seit, spiel: a.spiel };
+}
+
+const ALLE_REGIONEN = ['EU', 'NAC', 'NAW', 'BR', 'ASIA', 'ME', 'OCE'];
+
+/**
+ * Die laufenden Spiele aller Streamer als Map fuer plane(): Quelle "Spieler" ueber ihre Epic-Konten, Quelle "Cup" ueber einen Platzhalter
+ * "cup:<id>" (der Streamer bekommt ihn als einziges Konto). Bei "alle Runden" und eingetragenen Spielern: ohne eindeutiges Fenster die Spieler.
+ */
+async function lageFuer(liste: ChatStreamer[], ein: string[], aus: string[]): Promise<{ eff: ChatStreamer[]; live: Map<string, LiveAngabe>; spiel: Map<string, number> }> {
+  const cupListe = liste.filter((s) => s.quelle === 'cup');
+  const lagen = cupListe.length ? await cupLagen(ein, aus, cupListe.flatMap((s) => (s.cup?.regionen?.length ? s.cup.regionen : ['EU'])).filter((x) => ALLE_REGIONEN.includes(x))).catch(() => []) : [];
+  const ids = [...new Set(liste.filter((s) => s.quelle !== 'cup' || s.cup?.runden === 'alle').flatMap((s) => s.epicIds))];
+  const live = ids.length ? await liveSitzungen(ids) : new Map<string, LiveAngabe>();
+  const spiel = new Map<string, number>();
+  const eff = liste.map((s) => {
+    if (s.quelle !== 'cup') return s;
+    const m = cupMatch(s, lagen);
+    if (m) {
+      const platz = `cup:${s.id}`;
+      live.set(platz, m); spiel.set(m.matchId, m.spiel);
+      return { ...s, epicIds: [platz] };
+    }
+    return s.cup?.runden === 'alle' && s.epicIds.length ? s : { ...s, epicIds: [] };
+  });
+  return { eff, live, spiel };
+}
+
 /** Wie viele Freunde des Bot-Kontos "comphub." gerade in genau dieser Sitzung sind (Lobby) - null, wenn der Status nicht zu haben ist. */
 async function freundeInLobby(matchId: string): Promise<number | null> {
   const r = await freundesStatus().catch(() => null);
@@ -296,18 +380,17 @@ export async function matchIdChatTakt(): Promise<void> {
   Z.laeuft = true;
   try {
     const datei = await liesDatei();
-    const alle = datei.aktiv ? datei.streamer.filter((s) => s.an && s.kanalId && s.epicIds.length && !s.pausiert) : [];
+    const alle = datei.aktiv ? datei.streamer.filter((s) => s.an && s.kanalId && (s.epicIds.length || s.quelle === 'cup') && !s.pausiert) : [];
     if (!alle.length) { Z.halter = false; leserAbgleich([], null); return; }
-    L.erlaubt = datei.erlaubt;
+    L.erlaubt = datei.erlaubt; L.cupEin = datei.cupEin; L.cupAus = datei.cupAus;
     const warHalter = Z.halter;
     Z.halter = halterPruefen();
     if (!Z.halter) { leserAbgleich([], null); return; }
     leserAbgleich(alle.filter((s) => s.aufAnfrage), await liesZugang());
-    const liste = alle.filter((s) => s.immer);
-    if (!liste.length) return;
+    const gewollt = alle.filter((s) => s.immer);
+    if (!gewollt.length) return;
     angehaltenJetzt.clear();
-    const ids = [...new Set(liste.flatMap((s) => s.epicIds))];
-    const live = await liveSitzungen(ids);
+    const { eff: liste, live, spiel } = await lageFuer(gewollt, datei.cupEin, datei.cupAus);
     const stand = await liesStand(!warHalter);
     const aktionen = plane(stand, liste, live, Date.now()) as Array<{ streamerId: string; kanalId: string; kanal: string; matchId: string; grund: 'erste' | 'zweite' }>;
     for (const a of aktionen) {
@@ -321,7 +404,7 @@ export async function matchIdChatTakt(): Promise<void> {
         ankuendigungVermerken(stand, a.kanalId, Z.liveFenster);
         if (r0 === false && angehaltenJetzt.has(s.id)) { liste.splice(liste.indexOf(s), 1); continue; }
       }
-      const r = await sendeMitPruefung(stand, s, nachrichtText(a.matchId), a.matchId, a.grund);
+      const r = await sendeMitPruefung(stand, s, nachrichtText(a.matchId, spiel.get(a.matchId) ?? null), a.matchId, a.grund);
       if (r === null) continue; // gebremst - im naechsten Takt
       vermerke(stand, a, Date.now());
       // Twitch verwarf die Nachricht (gebannt, Follower-only ...): in diesem Takt nichts mehr an diesen Kanal.
@@ -340,7 +423,7 @@ export async function matchIdChatTakt(): Promise<void> {
  * Match-ID. Gelesen wird der oeffentliche Chat anonym ueber Twitchs IRC (wie scripts/twitch-statistik.mjs, "justinfan") - der Streamer muss dafuer
  * nichts freigeben, der Bot braucht keine Moderatorrechte. Nur der Prozess, der den Halter hat, liest und antwortet. Je Kanal hoechstens alle 30 s.
  */
-interface Leser { erlaubt?: string[]; ws: WebSocket | null; offen: boolean; drin: Set<string>; wunsch: Map<string, ChatStreamer>; abklingen: Map<string, number>; bot: { id: string; login: string } | null; neu: ReturnType<typeof setTimeout> | null }
+interface Leser { erlaubt?: string[]; cupEin?: string[]; cupAus?: string[]; ws: WebSocket | null; offen: boolean; drin: Set<string>; wunsch: Map<string, ChatStreamer>; abklingen: Map<string, number>; bot: { id: string; login: string } | null; neu: ReturnType<typeof setTimeout> | null }
 const gl = globalThis as unknown as { __twMatchIdLeser?: Leser };
 const L: Leser = (gl.__twMatchIdLeser ??= { ws: null, offen: false, drin: new Set(), wunsch: new Map(), abklingen: new Map(), bot: null, neu: null });
 const ABKLINGEN_MS = 30_000;
@@ -397,10 +480,10 @@ async function nachricht(kanal: string, wer: string, werId: string, nachrichtId:
   if (!istAnfrage(text) || !darfAusloesen({ login: wer, badges, mod }, s.wer ?? 'mods', L.erlaubt ?? [])) return;
   const jetzt = Date.now();
   if ((L.abklingen.get(kanal) ?? 0) > jetzt) return;
-  const live = await liveSitzungen(s.epicIds);
-  const akt = aktuellesMatch(s.epicIds, live, s.modus);
+  const { eff, live, spiel } = await lageFuer([s], L.cupEin ?? [...CUP_EIN], L.cupAus ?? [...CUP_AUS]);
+  const akt = aktuellesMatch(eff[0].epicIds, live, s.modus);
   // Kein laufendes Match: keine Antwort (Betreiber: "stay silent when there's nothing").
-  const antwort = antwortText(akt?.matchId ?? null);
+  const antwort = antwortText(akt?.matchId ?? null, akt ? spiel.get(akt.matchId) ?? null : null);
   if (!antwort || !akt) return;
   L.abklingen.set(kanal, jetzt + ABKLINGEN_MS);
   const stand = await liesStand();
@@ -450,7 +533,7 @@ export async function epicVorschlag(kanalId: string, login: string): Promise<str
   return epicZuKanal(login.toLowerCase()).catch(() => null);
 }
 
-export async function eintragen(e: { id?: string; kanal: string; epic: string[]; an?: boolean; immer?: boolean; aufAnfrage?: boolean; modus?: string }): Promise<{ ok: true; liste: ChatStreamer[] } | { ok: false; fehler: string }> {
+export async function eintragen(e: { id?: string; kanal: string; epic: string[]; an?: boolean; immer?: boolean; aufAnfrage?: boolean; modus?: string; quelle?: string; regionen?: string[]; runden?: string }): Promise<{ ok: true; liste: ChatStreamer[] } | { ok: false; fehler: string }> {
   const nutzer = await twitchNutzer(e.kanal);
   if (!nutzer) return { ok: false, fehler: 'Twitch channel not found' };
   const ids: string[] = [];
@@ -459,7 +542,8 @@ export async function eintragen(e: { id?: string; kanal: string; epic: string[];
     if (!id) return { ok: false, fehler: `Epic account not found: ${roh.slice(0, 40)} (use the 32-character Epic account ID)` };
     if (!ids.includes(id)) ids.push(id);
   }
-  if (!ids.length) {
+  const quelle: 'spieler' | 'cup' = e.quelle === 'spieler' ? 'spieler' : 'cup';
+  if (!ids.length && quelle === 'spieler') {
     const v = await epicVorschlag(nutzer.id, nutzer.login);
     if (!v) return { ok: false, fehler: 'No Epic account given and none linked to this channel - enter the Epic account ID' };
     ids.push(v);
@@ -469,7 +553,8 @@ export async function eintragen(e: { id?: string; kanal: string; epic: string[];
     const neu: ChatStreamer = {
       id: alt?.id ?? crypto.randomUUID().slice(0, 8), kanal: nutzer.login, kanalId: nutzer.id, name: nutzer.name, epicIds: ids.slice(0, 4),
       an: e.an ?? alt?.an ?? true, immer: e.immer ?? alt?.immer ?? true, aufAnfrage: e.aufAnfrage ?? alt?.aufAnfrage ?? false,
-      wer: alt?.wer ?? 'mods', ankuendigung: alt?.ankuendigung ?? true,
+      wer: alt?.wer ?? 'mods', ankuendigung: alt?.ankuendigung ?? true, quelle,
+      cup: { regionen: regionenAus(e.regionen) ?? alt?.cup?.regionen ?? ['EU'], runden: e.runden === 'alle' ? 'alle' : 'finale' },
       modus: e.modus === 'br' ? 'br' : 'turniere', pausiert: alt?.pausiert ?? null, angelegt: alt?.angelegt ?? new Date().toISOString(),
     };
     const i = l.findIndex((x) => x.id === neu.id);
@@ -478,7 +563,12 @@ export async function eintragen(e: { id?: string; kanal: string; epic: string[];
   return { ok: true, liste };
 }
 
-export async function schalten(id: string, aenderung: { an?: boolean; immer?: boolean; aufAnfrage?: boolean; ankuendigung?: boolean; wer?: string; modus?: string; fortsetzen?: boolean; loeschen?: boolean }): Promise<ChatStreamer[]> {
+const regionenAus = (l?: string[]) => {
+  const r = (l ?? []).map((x) => String(x).toUpperCase()).filter((x) => ALLE_REGIONEN.includes(x));
+  return r.length ? [...new Set(r)] : null;
+};
+
+export async function schalten(id: string, aenderung: { quelle?: string; regionen?: string[]; runden?: string; an?: boolean; immer?: boolean; aufAnfrage?: boolean; ankuendigung?: boolean; wer?: string; modus?: string; fortsetzen?: boolean; loeschen?: boolean }): Promise<ChatStreamer[]> {
   return aendereListe((l) => {
     const i = l.findIndex((x) => x.id === id);
     if (i < 0) return;
@@ -489,9 +579,27 @@ export async function schalten(id: string, aenderung: { an?: boolean; immer?: bo
     if (typeof aenderung.aufAnfrage === 'boolean') s.aufAnfrage = aenderung.aufAnfrage;
     if (typeof aenderung.ankuendigung === 'boolean') s.ankuendigung = aenderung.ankuendigung;
     if (aenderung.wer === 'mods' || aenderung.wer === 'alle') s.wer = aenderung.wer;
+    if (aenderung.quelle === 'spieler' || aenderung.quelle === 'cup') {
+      if (aenderung.quelle === 'spieler' && !s.epicIds.length) throw new Error('Source "Players" needs at least one Epic account - add it first');
+      s.quelle = aenderung.quelle;
+    }
+    if (aenderung.regionen || aenderung.runden) {
+      s.cup = { regionen: regionenAus(aenderung.regionen) ?? s.cup?.regionen ?? ['EU'], runden: aenderung.runden === 'alle' ? 'alle' : aenderung.runden === 'finale' ? 'finale' : s.cup?.runden ?? 'finale' };
+    }
     if (aenderung.modus === 'br' || aenderung.modus === 'turniere') s.modus = aenderung.modus;
     if (aenderung.fortsetzen) s.pausiert = null;
   });
+}
+
+/** Fuer die Admin-Karte: welche Cups gerade laufen, ob sie zaehlen und was die Seite dort sieht (eine Lobby?, laufendes Spiel). */
+async function cupUebersicht(ein: string[], aus: string[]) {
+  const cups = await katalogCups();
+  const laufend = cups.filter((c) => c.fenster.some((w) => w.status === 'live'));
+  const lagen = await cupLagen(ein, aus, ALLE_REGIONEN);
+  return laufend.flatMap((c) => c.fenster.filter((w) => w.status === 'live').map((w) => {
+    const l = lagen.find((x) => x.windowId === w.windowId);
+    return { titel: c.titel, region: w.region, windowId: w.windowId, zaehlt: cupPasst(c, ein, aus), eineLobby: l?.eindeutig ?? null, grund: l?.grund ?? null, spiel: l?.aktuell?.spiel ?? null, matchId: l?.aktuell?.matchId ?? null };
+  })).slice(0, 60);
 }
 
 /** Fuer die Admin-Karte: Bot-Konto, Liste mit Namen und Chat-Einstellungen, Protokoll. */
@@ -508,7 +616,8 @@ export async function adminStand() {
       login: zugang.login, scopesOk: scopes.includes('user:write:chat'),
       problem: pruefung && !pruefung.gueltig ? 'Twitch rejects the stored token - click "Reconnect Twitch bot account"' : null,
     } : gespeichert ? { login: gespeichert.login, scopesOk: false, problem: 'Token expired and could not be renewed - click "Reconnect Twitch bot account"' } : null,
-    aktiv: datei.aktiv, erlaubt: datei.erlaubt,
-    streamer: streamer.map((s) => ({ ...s, wer: s.wer ?? 'mods', ankuendigung: s.ankuendigung !== false })), log,
+    aktiv: datei.aktiv, erlaubt: datei.erlaubt, cupEin: datei.cupEin, cupAus: datei.cupAus, regionen: ALLE_REGIONEN,
+    streamer: streamer.map((s) => ({ ...s, wer: s.wer ?? 'mods', ankuendigung: s.ankuendigung !== false, quelle: s.quelle ?? 'spieler', cup: s.cup ?? { regionen: ['EU'], runden: 'finale' } })),
+    log, cups: await cupUebersicht(datei.cupEin, datei.cupAus).catch(() => null),
   };
 }

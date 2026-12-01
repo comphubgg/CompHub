@@ -33,7 +33,8 @@ export async function POST(request: Request) {
       const r = await eintragen({
         id: text(b.id, 20) || undefined, kanal: text(b.kanal, 80), epic,
         immer: typeof b.immer === 'boolean' ? b.immer : undefined, aufAnfrage: typeof b.aufAnfrage === 'boolean' ? b.aufAnfrage : undefined,
-        modus: text(b.modus, 10),
+        modus: text(b.modus, 10), quelle: text(b.quelle, 10), runden: text(b.runden, 10),
+        regionen: Array.isArray(b.regionen) ? b.regionen.map((x) => text(x, 6)) : undefined,
       });
       if (!r.ok) return NextResponse.json({ ok: false, error: r.fehler }, { headers: nie });
     } else if (b.aktion === 'schalten') {
@@ -41,12 +42,16 @@ export async function POST(request: Request) {
         an: typeof b.an === 'boolean' ? b.an : undefined, immer: typeof b.immer === 'boolean' ? b.immer : undefined,
         aufAnfrage: typeof b.aufAnfrage === 'boolean' ? b.aufAnfrage : undefined, modus: text(b.modus, 10) || undefined,
         ankuendigung: typeof b.ankuendigung === 'boolean' ? b.ankuendigung : undefined, wer: text(b.wer, 10) || undefined,
+        quelle: text(b.quelle, 10) || undefined, runden: text(b.runden, 10) || undefined,
+        regionen: Array.isArray(b.regionen) ? b.regionen.map((x) => text(x, 6)) : undefined,
         fortsetzen: b.fortsetzen === true, loeschen: b.loeschen === true,
       });
     } else if (b.aktion === 'allgemein') {
       await setzeAllgemein({
         aktiv: typeof b.aktiv === 'boolean' ? b.aktiv : undefined,
         erlaubt: b.erlaubt === undefined ? undefined : (Array.isArray(b.erlaubt) ? b.erlaubt : String(b.erlaubt).split(/[,\s]+/)).map((x) => text(x, 30)),
+        cupEin: b.cupEin === undefined ? undefined : (Array.isArray(b.cupEin) ? b.cupEin : String(b.cupEin).split(',')).map((x) => text(x, 40)),
+        cupAus: b.cupAus === undefined ? undefined : (Array.isArray(b.cupAus) ? b.cupAus : String(b.cupAus).split(',')).map((x) => text(x, 40)),
       });
     } else if (b.aktion === 'test') {
       const r = await testSenden(text(b.id, 20));

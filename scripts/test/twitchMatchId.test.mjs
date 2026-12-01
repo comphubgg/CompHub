@@ -124,3 +124,43 @@ test('Ankuendigung: einmal je Cup-Fenster und Kanal, nur mit laufendem Cup; Text
   assert.equal(antwortText(null), null);
   for (const t of [ankuendigungText(3), ankuendigungText(0), nachrichtText(M1)]) assert.doesNotMatch(t, /https?:|\.com/);
 });
+
+test('Quelle Cup: grosse Cups ja, Ranked/Mobile/Marken-Cups nein', async () => {
+  const { cupPasst } = await import('../../lib/twitchMatchIdLogik.mjs');
+  assert.equal(cupPasst({ titel: 'Performance Evaluation All Cup', art: 'championship' }), true);
+  assert.equal(cupPasst({ titel: 'FNCS Solos Finals', art: 'championship' }), true);
+  assert.equal(cupPasst({ titel: 'Trios Cash Cup (Battle Royale)', art: 'cash' }), true);
+  assert.equal(cupPasst({ titel: 'Solo Ranked Cup (Battle Royale)', art: 'ranked' }), false);
+  assert.equal(cupPasst({ titel: 'Champion Teal Knight FNCS Cup · Solo (Zero Build)', art: 'skin' }), false);
+  assert.equal(cupPasst({ titel: 'Mobile Reload (Mini Venture) Victory Cup (Zero Build)', art: 'finals' }), false);
+  assert.equal(cupPasst({ titel: 'Scott Pilgrim Cup · Duos (Battle Royale)', art: 'skin' }), false);
+});
+
+test('Quelle Cup: Finale (eine Lobby) - Match-ID aus Bestenliste und vorher aus einem Freund, mit Spielnummer; mehrere Lobbys nie', async () => {
+  const { fensterLage } = await import('../../lib/twitchMatchIdLogik.mjs');
+  const r1 = { eventId: 'ev', windowId: 'R1', region: 'EU', begin: 1, qualifiziert: 26, playlist: 'Playlist_ShowdownTournament_FN_Trios' };
+  const r2 = { eventId: 'ev', windowId: 'R2', region: 'EU', begin: 2, playlist: 'Playlist_ShowdownTournament_FN_Trios' };
+  const t = (h) => new Date(T0 + h * 60_000).toISOString();
+  const team = (n, spiele) => ({ players: [0, 1, 2].map((i) => ({ id: `${n}${i}`.padEnd(32, '0') })), matches: spiele });
+  // Vor dem ersten Ausscheiden: nichts - ausser ein Freund mit derselben Playlist.
+  assert.deepEqual(fensterLage({ fenster: r2, alle: [r1, r2], seite: { entries: [], totalPages: 0 } }), { eindeutig: true, grund: null, aktuell: null });
+  const f = new Map([[EPIC, { sessionId: M1, seit: t(0), zeile: 'Battle Royale: Tournament Settings', playlist: 'Playlist_ShowdownTournament_FN_Trios' }]]);
+  assert.deepEqual(fensterLage({ fenster: r2, alle: [r1, r2], seite: { entries: [], totalPages: 0 }, freunde: f }).aktuell, { matchId: M1, spiel: 1, seit: t(0), quelle: 'freund' });
+  // Spiel 1 laeuft (erste Ausgeschiedene): aus der Bestenliste.
+  const s1 = { entries: [team('a', [{ sessionId: M1, endTime: t(5), placement: 70 }]), team('b', [{ sessionId: M1, endTime: t(4), placement: 75 }])], totalPages: 1 };
+  assert.deepEqual(fensterLage({ fenster: r2, alle: [r1, r2], seite: s1 }).aktuell, { matchId: M1, spiel: 1, seit: t(4), quelle: 'bestenliste' });
+  // Spiel 1 vorbei, Spiel 2 auf der Startinsel: ein Freund, der in der Bestenliste steht, in neuer Sitzung -> Spiel 2.
+  const s2 = { entries: [team('a', [{ sessionId: M1, endTime: t(20), placement: 1 }]), team('b', [{ sessionId: M1, endTime: t(4), placement: 75 }])], totalPages: 1 };
+  assert.equal(fensterLage({ fenster: r2, alle: [r1, r2], seite: s2 }).aktuell, null);
+  const fa = new Map([['a0'.padEnd(32, '0'), { sessionId: M2, seit: t(25), zeile: 'Battle Royale: Tournament Settings - 78 Left', playlist: null }]]);
+  assert.deepEqual(fensterLage({ fenster: r2, alle: [r1, r2], seite: s2, freunde: fa }).aktuell, { matchId: M2, spiel: 2, seit: t(25), quelle: 'freund' });
+  // Ein Ranked-Freund (nicht in der Bestenliste, andere Playlist) zaehlt nicht.
+  const fr = new Map([[MATE, { sessionId: M2, seit: t(25), zeile: 'Battle Royale: Tournament Settings', playlist: 'Playlist_ShowdownTournament_FN_RC_Solo' }]]);
+  assert.equal(fensterLage({ fenster: r2, alle: [r1, r2], seite: s2, freunde: fr }).aktuell, null);
+  // Qualifikation mit vielen Lobbys: zwei Match-IDs im ersten Spiel -> nie eindeutig; Runde 1 ohne Beleg auch nicht.
+  const viele = { entries: [team('a', [{ sessionId: M1, endTime: t(5) }]), team('b', [{ sessionId: M2, endTime: t(5) }])], totalPages: 40 };
+  assert.equal(fensterLage({ fenster: r2, alle: [r1, r2], seite: viele }).eindeutig, false);
+  assert.equal(fensterLage({ fenster: r1, alle: [r1, r2], seite: s1 }).eindeutig, false);
+  assert.equal(fensterLage({ fenster: { ...r1, istFinale: true }, alle: [r1], seite: s1 }).eindeutig, true);
+  assert.equal(nachrichtText(M2, 2), `Match ID (Game 2): ${M2} · CompHub`);
+});

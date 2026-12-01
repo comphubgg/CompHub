@@ -12,10 +12,11 @@ import SeitenKopf from '@/app/components/SeitenKopf';
 interface Chat { folgen: boolean; folgenMin: number; langsamSek: number; abo: boolean; emotes: boolean }
 interface Streamer {
   id: string; kanal: string; kanalId: string; name: string; epicIds: string[]; epicNamen: Array<string | null>;
-  an: boolean; immer: boolean; aufAnfrage: boolean; ankuendigung: boolean; wer: 'mods' | 'alle'; modus: 'turniere' | 'br'; pausiert: { grund: string; seit: string } | null; chat: Chat | null;
+  an: boolean; immer: boolean; aufAnfrage: boolean; ankuendigung: boolean; wer: 'mods' | 'alle'; quelle: 'spieler' | 'cup'; cup: { regionen: string[]; runden: 'finale' | 'alle' }; modus: 'turniere' | 'br'; pausiert: { grund: string; seit: string } | null; chat: Chat | null;
 }
 interface Log { zeit: string; kanal: string; matchId: string | null; grund: string; ok: boolean; info?: string; text?: string }
-interface Daten { ok: boolean; error?: string; aktiv: boolean; erlaubt: string[]; bot: { login: string; scopesOk: boolean; problem?: string | null } | null; streamer: Streamer[]; log: Log[] }
+interface CupZeile { titel: string; region: string; windowId: string; zaehlt: boolean; eineLobby: boolean | null; grund: string | null; spiel: number | null; matchId: string | null }
+interface Daten { ok: boolean; error?: string; aktiv: boolean; erlaubt: string[]; cupEin: string[]; cupAus: string[]; regionen: string[]; cups: CupZeile[] | null; bot: { login: string; scopesOk: boolean; problem?: string | null } | null; streamer: Streamer[]; log: Log[] }
 
 const GRUND: Record<string, string> = { erste: 'new match', zweite: '+5 min repeat', test: 'test', anfrage: 'on request', ankuendigung: 'pre-cup' };
 const zeit = (iso: string) => new Date(iso).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -27,7 +28,11 @@ export default function MatchIdChatSeite() {
   const [laeuft, setLaeuft] = useState('');
   const [kanal, setKanal] = useState('');
   const [epic, setEpic] = useState('');
-  const [modus, setModus] = useState<'turniere' | 'br'>('turniere');
+  const [quelle, setQuelle] = useState<'cup' | 'spieler'>('cup');
+  const [regionen, setRegionen] = useState<string[]>(['EU']);
+  const [runden, setRunden] = useState<'finale' | 'alle'>('finale');
+  const [cupEin, setCupEin] = useState<string | null>(null);
+  const [cupAus, setCupAus] = useState<string | null>(null);
   const [erlaubt, setErlaubt] = useState<string | null>(null);
 
   const laden = useCallback(async () => {
@@ -64,7 +69,7 @@ export default function MatchIdChatSeite() {
 
   async function hinzufuegen(e: React.FormEvent) {
     e.preventDefault();
-    const ok = await senden({ aktion: 'eintragen', kanal, epic: epic.split(/[,\n]/).map((x) => x.trim()).filter(Boolean), modus }, 'neu', 'Saved.');
+    const ok = await senden({ aktion: 'eintragen', kanal, epic: epic.split(/[,\n]/).map((x) => x.trim()).filter(Boolean), modus: 'turniere', quelle, regionen, runden }, 'neu', 'Saved.');
     if (ok) { setKanal(''); setEpic(''); }
   }
 
@@ -118,23 +123,37 @@ export default function MatchIdChatSeite() {
 
       <section className="mb-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
         <h2 className="text-sm font-bold text-white">2. Add a streamer</h2>
-        <form onSubmit={hinzufuegen} className="mt-3 grid gap-3 sm:grid-cols-[1fr_1.4fr_auto_auto]">
+        <form onSubmit={hinzufuegen} className="mt-3 grid gap-3 sm:grid-cols-[1fr_auto_1.4fr_auto]">
           <input value={kanal} onChange={(e) => setKanal(e.target.value)} placeholder="Twitch channel (e.g. bugha)" required
             className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-violet-500" />
-          <input value={epic} onChange={(e) => setEpic(e.target.value)} placeholder="Epic account ID(s), comma-separated (empty = linked account)"
-            className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-violet-500" />
-          <select value={modus} onChange={(e) => setModus(e.target.value as 'turniere' | 'br')}
-            className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm">
-            <option value="turniere">Tournaments only</option>
-            <option value="br">All Battle Royale (incl. ranked/pubs)</option>
+          <select value={quelle} onChange={(e) => setQuelle(e.target.value as 'cup' | 'spieler')} className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm">
+            <option value="cup">Source: Cup (no players needed)</option>
+            <option value="spieler">Source: Players</option>
           </select>
+          {quelle === 'spieler' ? (
+            <input value={epic} onChange={(e) => setEpic(e.target.value)} placeholder="Epic account ID(s), comma-separated (empty = linked account)"
+              className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-violet-500" />
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+              {(d?.regionen ?? ['EU']).map((r) => (
+                <label key={r} className="flex items-center gap-1">
+                  <input type="checkbox" checked={regionen.includes(r)} onChange={(e) => setRegionen((l) => (e.target.checked ? [...l, r] : l.filter((x) => x !== r)))} />{r}
+                </label>
+              ))}
+              <select value={runden} onChange={(e) => setRunden(e.target.value as 'finale' | 'alle')} className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-1">
+                <option value="finale">Finals only (single lobby)</option>
+                <option value="alle">All rounds</option>
+              </select>
+            </div>
+          )}
           <button type="submit" disabled={laeuft === 'neu'} className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-400 disabled:opacity-50">
             {laeuft === 'neu' ? 'Saving …' : 'Add'}
           </button>
         </form>
         <p className="mt-2 text-xs text-slate-400">
-          First Epic account = the streamer&apos;s own; add teammates for duos/trios. Match IDs come from the bot &quot;comphub.&quot; (if the player is its Epic friend:
-          already on the warm-up island) or from Epic&apos;s live leaderboard after the first elimination. Creative maps never count.
+          Source &quot;Cup&quot;: the match ID of the running game in a matching cup window (regions, finals = one lobby, big cups only - see &quot;Cup types&quot; below);
+          only posted when it is unambiguous. It comes from any Epic friend of the bot &quot;comphub.&quot; in that final (already on the warm-up island) or from
+          Epic&apos;s live leaderboard after the first elimination. Source &quot;Players&quot;: first Epic account = the streamer&apos;s own, teammates after it.
         </p>
       </section>
 
@@ -150,7 +169,8 @@ export default function MatchIdChatSeite() {
                     {s.pausiert ? 'paused' : s.an ? 'on' : 'off'}
                   </span>
                   <span className="text-xs text-slate-400">
-                    Epic: {s.epicIds.map((id, i) => s.epicNamen[i] ?? id.slice(0, 8)).join(', ')} · {s.modus === 'br' ? 'all BR' : 'tournaments'}
+                    {s.quelle === 'cup' ? `Cup: ${s.cup.regionen.join(', ')} · ${s.cup.runden === 'finale' ? 'finals only' : 'all rounds'}`
+                      : `Epic: ${s.epicIds.map((id, i) => s.epicNamen[i] ?? id.slice(0, 8)).join(', ')} · ${s.modus === 'br' ? 'all BR' : 'tournaments'}`}
                   </span>
                   <div className="ml-auto flex flex-wrap gap-1.5">
                     <button type="button" disabled={!!laeuft} onClick={() => senden({ aktion: 'schalten', id: s.id, an: !s.an }, s.id)}
@@ -181,11 +201,31 @@ export default function MatchIdChatSeite() {
                     <option value="mods">Streamer, mods, VIPs + allowed users</option>
                     <option value="alle">Everyone</option>
                   </select>
-                  <select value={s.modus} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, modus: e.target.value }, s.id)}
+                  <select value={s.quelle} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, quelle: e.target.value }, s.id)}
+                    className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5">
+                    <option value="cup">Source: Cup</option>
+                    <option value="spieler" disabled={!s.epicIds.length}>Source: Players</option>
+                  </select>
+                  {s.quelle === 'cup' && (
+                    <>
+                      {(d?.regionen ?? []).map((r) => (
+                        <label key={r} className="flex items-center gap-1">
+                          <input type="checkbox" checked={s.cup.regionen.includes(r)} disabled={!!laeuft}
+                            onChange={(e) => senden({ aktion: 'schalten', id: s.id, regionen: e.target.checked ? [...s.cup.regionen, r] : s.cup.regionen.filter((x) => x !== r) }, s.id)} />{r}
+                        </label>
+                      ))}
+                      <select value={s.cup.runden} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, runden: e.target.value }, s.id)}
+                        className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5">
+                        <option value="finale">Finals only (single lobby)</option>
+                        <option value="alle">All rounds (needs players for multi-lobby rounds)</option>
+                      </select>
+                    </>
+                  )}
+                  {s.quelle !== 'cup' && <select value={s.modus} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, modus: e.target.value }, s.id)}
                     className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5">
                     <option value="turniere">Tournaments only</option>
                     <option value="br">All Battle Royale</option>
-                  </select>
+                  </select>}
                   {s.chat && (s.chat.folgen || s.chat.langsamSek > 0 || s.chat.abo || s.chat.emotes) && (
                     <span className="text-amber-300">
                       Chat: {[s.chat.folgen && `follower-only${s.chat.folgenMin ? ` (${s.chat.folgenMin} min)` : ''} - the bot account must follow this channel once: log in as ${d.bot?.login ?? 'the bot account'} on twitch.tv → open twitch.tv/${s.kanal} → click Follow${s.chat.folgenMin ? `, then wait ${s.chat.folgenMin} min` : ''}`,
@@ -197,6 +237,43 @@ export default function MatchIdChatSeite() {
               </li>
             ))}
           </ul>
+        )}
+      </section>
+
+      <section className="mb-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+        <h2 className="text-sm font-bold text-white">Cup types (source &quot;Cup&quot;)</h2>
+        <p className="mt-1 text-xs text-slate-400">A cup counts if its title contains an &quot;include&quot; word and no &quot;exclude&quot; word. Never: Ranked Cups, Mobile Cups and brand/skin cups (catalog type).</p>
+        <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+          <input value={cupEin ?? (d?.cupEin ?? []).join(', ')} onChange={(e) => setCupEin(e.target.value)} title="Include"
+            className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs outline-none focus:border-violet-500" />
+          <input value={cupAus ?? (d?.cupAus ?? []).join(', ')} onChange={(e) => setCupAus(e.target.value)} title="Exclude"
+            className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs outline-none focus:border-violet-500" />
+          <button type="button" disabled={!!laeuft || (cupEin === null && cupAus === null)}
+            onClick={async () => {
+              const teile = (x: string | null) => (x === null ? undefined : x.split(',').map((w) => w.trim()).filter(Boolean));
+              if (await senden({ aktion: 'allgemein', cupEin: teile(cupEin), cupAus: teile(cupAus) }, 'cups', 'Saved.')) { setCupEin(null); setCupAus(null); }
+            }}
+            className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-400 disabled:opacity-50">Save</button>
+        </div>
+        <p className="mt-1 text-[11px] text-slate-500">Left: include words · right: exclude words (comma-separated).</p>
+        <h3 className="mt-4 text-xs font-bold text-slate-300">Live cups right now</h3>
+        {!d?.cups?.length ? <p className="mt-1 text-xs text-slate-400">No cup is live.</p> : (
+          <div className="mt-1 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-slate-500"><tr><th className="py-1 pr-3">Cup</th><th className="pr-3">Region</th><th className="pr-3">Counts</th><th className="pr-3">One lobby</th><th>Current game</th></tr></thead>
+              <tbody>
+                {d.cups.map((c) => (
+                  <tr key={c.windowId} className="border-t border-zinc-800">
+                    <td className="py-1 pr-3">{c.titel}</td>
+                    <td className="pr-3">{c.region}</td>
+                    <td className={`pr-3 ${c.zaehlt ? 'text-emerald-400' : 'text-slate-500'}`}>{c.zaehlt ? 'yes' : 'no'}</td>
+                    <td className="pr-3">{c.eineLobby === null ? '-' : c.eineLobby ? 'yes' : `no (${c.grund === 'mehrere Lobbys' ? 'several lobbies' : 'not proven'})`}</td>
+                    <td className="font-mono">{c.matchId ? `Game ${c.spiel}: ${c.matchId}` : '-'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 
