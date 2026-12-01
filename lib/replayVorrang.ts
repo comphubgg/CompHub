@@ -49,12 +49,62 @@ export async function vorrangAnfordern(windowId: string, eventId: string | null)
   }
 }
 
-/** Wie weit die Auswertung eines Spieltags ist - aus dem Zustand des Sammlers; null, wenn er noch nicht begonnen hat. */
-export async function auswertungsStand(saison: string, windowId: string): Promise<{ ausgewertet: number; gesamt: number } | null> {
+/**
+ * Wie weit die Auswertung eines Spieltags ist - aus dem Zustand des Sammlers; null, wenn er noch nicht begonnen hat.
+ *
+ * Seit dem 1.12.2026 auch, ob noch etwas offen ist und wann der letzte Schritt war. Der Betreiber hatte "werden gerade ausgewertet: 3.069 / 3.069"
+ * vor sich (Performance Evaluation All Cup EU, Runde 1) - alles gelesen, aber keine Tabelle. Die Seite unterscheidet jetzt: noch offen (wird
+ * ausgewertet), nichts offen und gelesen (die Tabelle wird gebaut), nichts offen und kein Replay da (Epic hat keine geliefert).
+ * Offen ist, was nicht gelesen, nicht "kein Replay" und nicht dreimal gescheitert ist - dieselbe Regel wie im Zusammenfuehren der Schnellspur
+ * (scripts/replays-holen.mjs, "Noch offen").
+ */
+export interface AuswertungsStand {
+  ausgewertet: number; gesamt: number;
+  /** Noch nicht fertig behandelte Matches. */
+  offen: number;
+  /** Matches ohne Replay bei Epic (nie geliefert oder schon geloescht). */
+  ohneReplay: number;
+  /** Der letzte Schritt des Sammlers an diesem Spieltag (ISO), null wenn unbekannt. */
+  zuletzt: string | null;
+}
+
+export async function auswertungsStand(saison: string, windowId: string): Promise<AuswertungsStand | null> {
   try {
-    const z = await liesJson<{ matches?: Record<string, { stand?: string }> } | null>(`replays/${saison}/${windowId}/_zustand.json`, null);
+    const z = await liesJson<{ matches?: Record<string, { stand?: string; zuletzt?: string; versuche?: number }> } | null>(`replays/${saison}/${windowId}/_zustand.json`, null);
     const alle = Object.values(z?.matches ?? {});
     if (!alle.length) return null;
-    return { ausgewertet: alle.filter((m) => m.stand === 'PARSED').length, gesamt: alle.length };
+    let ausgewertet = 0; let offen = 0; let ohneReplay = 0; let zuletzt = '';
+    for (const m of alle) {
+      if (m.stand === 'PARSED') ausgewertet += 1;
+      else if (m.stand === 'NOT_AVAILABLE' || m.stand === 'ABGELAUFEN') ohneReplay += 1;
+      else if (!(m.stand === 'FAILED' && (m.versuche ?? 0) >= 3)) offen += 1;
+      if (typeof m.zuletzt === 'string' && m.zuletzt > zuletzt) zuletzt = m.zuletzt;
+    }
+    return { ausgewertet, gesamt: alle.length, offen, ohneReplay, zuletzt: zuletzt || null };
   } catch { return null; }
+}
+
+/*
+ * Alles gelesen, aber die Tabelle fehlt (1.12.2026): die schlanke Fassung (replays-schlank/<S>/<Fenster>.json, lib/replaySchlank) baut normalerweise
+ * das Zusammenfuehren der Schnellspur gleich mit. Fehlt sie laenger als TABELLE_GRENZE_MS nach dem letzten Schritt, stoesst die Seite den Ablauf an,
+ * der fehlende schlanke Fassungen nachbaut (.github/workflows/replays-schlank.yml, von Hand gestartet laeuft er auch waehrend grosser Cups) - und
+ * sagt es auf der Seite, statt weiter "wird ausgewertet" zu zeigen. Hoechstens alle dreissig Minuten je Spieltag.
+ */
+export const TABELLE_GRENZE_MS = 20 * 60_000;
+const tabelleAngestossen = new Map<string, number>();
+
+export function tabelleNachbauen(windowId: string): { angestossen: string } | null {
+  const jetzt = Date.now();
+  const da = tabelleAngestossen.get(windowId) ?? 0;
+  if (da > jetzt - ANSTOSS_MS) return { angestossen: new Date(da).toISOString() };
+  const token = (process.env.GITHUB_TOKEN || process.env.DATEN_TOKEN || '').trim();
+  if (!token) return null;
+  tabelleAngestossen.set(windowId, jetzt);
+  void fetch('https://api.github.com/repos/comphubgg/CompHub/actions/workflows/replays-schlank.yml/dispatches', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'comphub-replays', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ref: 'main' }),
+    signal: AbortSignal.timeout(15_000),
+  }).then((r) => { if (r.status !== 204) tabelleAngestossen.delete(windowId); }, () => { tabelleAngestossen.delete(windowId); });
+  return { angestossen: new Date(jetzt).toISOString() };
 }

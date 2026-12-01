@@ -69,9 +69,19 @@ export async function replayTag(saison: string, windowId: string): Promise<Repla
   const gemerkt = merker.get(schluessel);
   if (gemerkt && Date.now() < gemerkt.bis) return gemerkt.tag;
   const tag = await lies(saison, windowId);
-  merker.set(schluessel, { tag, bis: Date.now() + 60_000 });
+  /*
+   * "Nicht da" nur fuenfzehn Sekunden merken (1.12.2026): die Abläufe ersetzen die schlanke Fassung alle paar Minuten am Release, und fiel ein Lesen
+   * in diesen Wechsel, stand eine ganze Minute lang "wird ausgewertet" auf der Seite - beim Performance Evaluation All Cup EU mit "3.069 / 3.069".
+   */
+  merker.set(schluessel, { tag, bis: Date.now() + (tag ? 60_000 : 15_000) });
   while (merker.size > 2) merker.delete(merker.keys().next().value as string);
   return tag;
+}
+
+/** Ohne den Speicher der Minute noch einmal lesen - wenn alles ausgewertet ist, die Fassung aber eben fehlte (siehe app/api/cup-spieler). */
+export async function replayTagFrisch(saison: string, windowId: string): Promise<ReplayTag | null> {
+  merker.delete(`${saison}|${windowId}`);
+  return replayTag(saison, windowId);
 }
 
 async function lies(saison: string, windowId: string): Promise<ReplayTag | null> {

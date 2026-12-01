@@ -229,6 +229,18 @@ async function letzteKopie(tag: string, anhang: string): Promise<Buffer | null> 
   try { return await platte.readFile(path.join(DATEN_ORT, ablageName(anhang))); } catch { return null; }
 }
 
+/** Wie lange eine Kopie nach einem 404 noch gilt (siehe holeAnhangNeu). */
+const ERSATZ_404_MS = 30 * 60_000;
+async function juengereKopie(anhang: string, tag: string, jetzt: number): Promise<Buffer | null> {
+  const imSpeicher = vorrat.get(anhang);
+  if (imSpeicher?.wert && imSpeicher.tag === tag && jetzt - (geholtAm.get(anhang) ?? 0) < ERSATZ_404_MS) return imSpeicher.wert;
+  try {
+    const st = await platte.stat(kopieName(tag, anhang));
+    if (jetzt - st.mtimeMs < ERSATZ_404_MS) return await platte.readFile(kopieName(tag, anhang));
+  } catch { /* keine Kopie - dann fehlt die Datei wirklich */ }
+  return null;
+}
+
 async function holeAnhang(anhang: string, tag: string): Promise<Buffer | null> {
   const jetzt = Date.now();
   const da = vorrat.get(anhang);
@@ -278,8 +290,17 @@ async function holeAnhangNeu(anhang: string, tag: string): Promise<Buffer | null
     throw e;
   }
   let wert: Buffer | null;
-  if (r.status === 404) wert = null;
-  else if (!r.ok) {
+  if (r.status === 404) {
+    /*
+     * 404 nach einer Kopie von vorhin heisst meist: die Datei wird gerade ersetzt (1.12.2026). scripts/ablage-github.mjs laedt die neue Fassung als
+     * "<name>.neu" hoch, loescht die alte und benennt dann um - dazwischen fehlt der Name ein, zwei Sekunden. Genau dort las die Seite die
+     * Spielerwerte des Performance Evaluation All Cup EU und meldete "werden gerade ausgewertet: 3.069 / 3.069" ohne Tabelle. Deshalb gilt die
+     * letzte Kopie aus diesem Release noch eine halbe Stunde (im Speicher oder auf der Platte) - nicht gemerkt, der naechste Abruf fragt wieder.
+     * Ist die Datei wirklich weg, faellt sie spaetestens dann heraus.
+     */
+    wert = await juengereKopie(anhang, tag, jetzt);
+    if (wert) return wert;
+  } else if (!r.ok) {
     // Die Kopie im Speicher ist juenger als die auf der Platte (die wird hoechstens alle zehn Minuten geschrieben): die bleibt eine Minute.
     const imSpeicher = vorrat.get(anhang);
     if (imSpeicher?.wert && imSpeicher.tag === tag) { imSpeicher.bis = jetzt + VORRAT_MS; return imSpeicher.wert; }

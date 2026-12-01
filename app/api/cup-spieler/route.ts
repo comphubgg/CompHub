@@ -6,8 +6,8 @@ import { zwischenspeichern } from '@/lib/zwischenspeicher';
 import { gecacht, holeTop, type CupEintrag } from '@/lib/epicCups';
 import { liesClutch, istLive } from '@/lib/clutchLive';
 import { GLOBALS_TAGE, istGlobalsEvent, istGlobalsFenster } from '@/lib/globalsCup';
-import { replayTag, replayTage, verwerfeReplayTage } from '@/lib/replaySchlank';
-import { auswertungsStand, vorrangAnfordern } from '@/lib/replayVorrang';
+import { replayTag, replayTagFrisch, replayTage, verwerfeReplayTage } from '@/lib/replaySchlank';
+import { auswertungsStand, vorrangAnfordern, tabelleNachbauen, TABELLE_GRENZE_MS } from '@/lib/replayVorrang';
 import { istZeroBuild } from '@/lib/zeroBuild';
 import { landQuellen } from '@/lib/landQuellen';
 import { landPasst } from '@/lib/spielerFlagge.mjs';
@@ -216,7 +216,18 @@ async function holeRoh(request: Request) {
     ? GLOBALS_TAGE.map((t) => t.windowId) : [fenster];
 
   const [anzeige, land] = await Promise.all([namen(), laender(fenster)]);
-  const repRoh = tage.length === 1 && saison ? await replayTag(saison, fenster) : (tageWunsch.length > 1 && saison ? await replayTage(saison, tageWunsch) : null);
+  let repRoh = tage.length === 1 && saison ? await replayTag(saison, fenster) : (tageWunsch.length > 1 && saison ? await replayTage(saison, tageWunsch) : null);
+  /*
+   * Ohne schlanke Fassung, aber alles ausgewertet (1.12.2026, Performance Evaluation All Cup EU Runde 1: "werden gerade ausgewertet: 3.069 / 3.069",
+   * keine Tabelle): die Ablaeufe ersetzen die Datei am Release mit "hochladen, alte loeschen, umbenennen" - genau in diese Sekunde fiel das Lesen
+   * (die Vorrang-Anfrage dieser Schnittstelle stand auf 20:33:20.873, die neue Fassung war um 20:33:21 umbenannt). Dann einmal kurz warten und
+   * frisch lesen, statt "fehlt" zu melden.
+   */
+  const stand = !repRoh?.spieler.length && tage.length === 1 && saison ? await auswertungsStand(saison, fenster) : null;
+  if (stand && stand.offen === 0 && stand.ausgewertet > 0) {
+    await new Promise((r) => setTimeout(r, 2_000));
+    repRoh = await replayTagFrisch(saison, fenster);
+  }
   /*
    * Tode im Solo ohne Reload: die Replays zaehlen nur Tode durch Gegner - Sturm und Fall fehlen. Im Solo stirbt aber jeder in jedem Spiel,
    * das er nicht gewinnt. Vorher stand deshalb ein viel zu hohes K/D da (FNCS Solo Final EU, beide Tage: Shxrk 35 Kills, 6 Tode in
@@ -252,12 +263,22 @@ async function holeRoh(request: Request) {
     }
   })();
   if (!rep?.spieler.length) {
-    // Noch keine Werte je Spieler: der Spieltag bekommt Vorrang bei den Replay-Rechnern, und die Seite zeigt, wie weit die Auswertung ist (lib/replayVorrang).
-    if (tage.length === 1 && saison) void vorrangAnfordern(fenster, event);
+    /*
+     * Noch keine Werte je Spieler. Ist noch etwas offen (oder hat die Auswertung nicht begonnen), bekommt der Spieltag Vorrang bei den Replay-Rechnern
+     * (lib/replayVorrang). Ist nichts mehr offen, gibt es nichts mehr zu lesen: dann fehlt nur die Tabelle - nach TABELLE_GRENZE_MS ohne sie wird
+     * ihr Bau angestossen, und die Seite sagt das (app/events/[id]/page.tsx), statt "wird ausgewertet" zu zeigen.
+     */
+    const st = stand ?? (tage.length === 1 && saison ? await auswertungsStand(saison, fenster) : null);
+    if (tage.length === 1 && saison && (!st || st.offen > 0)) void vorrangAnfordern(fenster, event);
+    const zuletztMs = st?.zuletzt ? Date.parse(st.zuletzt) : NaN;
+    const tabelle = st && st.offen === 0 && st.ausgewertet > 0
+      ? { seit: st.zuletzt, zuLange: !Number.isFinite(zuletztMs) || Date.now() - zuletztMs > TABELLE_GRENZE_MS, angestossen: null as string | null }
+      : null;
+    if (tabelle?.zuLange) tabelle.angestossen = tabelleNachbauen(fenster)?.angestossen ?? null;
     return NextResponse.json({
       vorhanden: false, spieler: [], runden: 0, lauf: await letzterLauf(),
-      stand: tage.length === 1 && saison ? await auswertungsStand(saison, fenster) : null,
-      vorrang: tage.length === 1 && !!saison,
+      stand: st, tabelle,
+      vorrang: tage.length === 1 && !!saison && (!st || st.offen > 0),
     });
   }
 

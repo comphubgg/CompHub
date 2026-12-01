@@ -1161,7 +1161,9 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
     /** Wann der Replay-Sammler zuletzt lief - siehe app/api/cup-spieler. */
     lauf?: { zeitpunkt?: string; art?: string; ok?: boolean; fehler?: string } | null;
     /** Ohne Replay-Werte: wie weit die Auswertung des Spieltags ist (null = noch nicht begonnen), und ob er Vorrang bekommen hat (lib/replayVorrang). */
-    stand?: { ausgewertet: number; gesamt: number } | null;
+    stand?: { ausgewertet: number; gesamt: number; offen?: number; ohneReplay?: number; zuletzt?: string | null } | null;
+    /** Alles ausgewertet, aber die Tabelle fehlt noch: seit wann (letzter Schritt), ob das zu lange dauert und wann ihr Bau angestossen wurde. */
+    tabelle?: { seit: string | null; zuLange: boolean; angestossen: string | null } | null;
     vorrang?: boolean;
     /** "szene": Werte der Szene-Quelle statt Replays (LAN, siehe app/api/cup-spieler). */
     quelle?: string;
@@ -5662,6 +5664,40 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                     return <p><T>Werte je Spieler kommen aus den Server-Replays. Epic löscht sie nach 31 Tagen - für diesen Cup wurden sie nicht mehr gelesen.</T></p>;
                   }
                   const st = spielerWerte.stand;
+                  const zeitVon = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(ort, { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : null);
+                  /*
+                   * Nichts mehr offen (1.12.2026): "werden gerade ausgewertet: 3.069 / 3.069" mit voller Leiste war irrefuehrend - der Betreiber: "was
+                   * heisst das??". Ist alles gelesen, wird nur noch die Tabelle gebaut; dauert das zu lange, steht das ehrlich da (der Server hat ihren Bau
+                   * dann neu angestossen, app/api/cup-spieler). Gab Epic fuer kein Spiel ein Replay her, gibt es keine Werte je Spieler - auch das steht so da.
+                   */
+                  if (st && st.offen === 0 && st.ausgewertet > 0) {
+                    const tb = spielerWerte.tabelle;
+                    return (
+                      <>
+                        <p className="flex items-center justify-center gap-2 text-slate-300">
+                          <span className={`h-2 w-2 animate-pulse rounded-full ${tb?.zuLange ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                          <span><T>Alle</T> <b className="tabular-nums text-slate-100">{st.ausgewertet.toLocaleString(ort)}</b> <T>Spiele mit Replay sind ausgewertet - die Spielertabelle wird gebaut …</T></span>
+                        </p>
+                        {tb?.seit && (
+                          <p className="mt-2 text-[12px]"><T>Letzter Schritt der Auswertung:</T> {zeitVon(tb.seit)}</p>
+                        )}
+                        {tb?.zuLange ? (
+                          <p className="mt-2 text-[12px] text-amber-400">
+                            <T>Das dauert länger als üblich. Der Bau der Tabelle wurde neu angestoßen</T>{tb.angestossen ? ` (${zeitVon(tb.angestossen)})` : ''}<T>; die Seite aktualisiert sich selbst.</T>
+                          </p>
+                        ) : (
+                          <p className="mt-2 text-[12px]"><T>Das dauert meist nur wenige Minuten; die Seite aktualisiert sich selbst.</T></p>
+                        )}
+                      </>
+                    );
+                  }
+                  if (st && st.offen === 0 && st.ausgewertet === 0) {
+                    return (
+                      <p className="text-slate-300">
+                        <T>Für die</T> {st.gesamt.toLocaleString(ort)} <T>Spiele dieses Spieltags hat Epic keine Server-Replays geliefert - Werte je Spieler gibt es hier deshalb nicht. Die Werte je Team stehen unter Team Stats.</T>
+                      </p>
+                    );
+                  }
                   return (
                     <>
                       <p className="flex items-center justify-center gap-2 text-slate-300">
@@ -5688,8 +5724,9 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                   * mehr kam - der Sammler war stehengeblieben, und niemand
                   * konnte es sehen. Die Match-Ids stehen ja im Reiter
                   * daneben, das Replay dazu ist trotzdem nicht geholt.
+                  * Nicht mehr, wenn nichts mehr offen ist (1.12.2026) - "stehen meist am Tag danach bereit" passte dann nicht.
                   */}
-                {spielerWerte.lauf ? (
+                {spielerWerte.stand?.offen === 0 ? null : spielerWerte.lauf ? (
                   <p className={`mt-2 text-[11px] ${spielerWerte.lauf.ok
                     ? 'text-slate-600' : 'text-amber-500'}`}>
                     <T>Der Replay-Sammler lief zuletzt</T>{' '}
