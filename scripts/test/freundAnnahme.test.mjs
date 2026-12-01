@@ -39,3 +39,27 @@ test('annahmeDurchgang: Fehler von Epic wird gemeldet, nichts angenommen', async
   assert.equal(r.angenommen.length, 0);
   assert.match(r.fehler, /incoming HTTP 403/);
 });
+
+test('anfrageErgebnis: Epics Fehlercodes werden zu lesbaren Staenden', async () => {
+  const { anfrageErgebnis } = await import('../../lib/freundAnnahme.mjs');
+  assert.equal(anfrageErgebnis(204), 'sent');
+  assert.equal(anfrageErgebnis(429), 'rate-limited');
+  assert.equal(anfrageErgebnis(409, 'errors.com.epicgames.friends.friend_request_already_sent'), 'already pending');
+  assert.equal(anfrageErgebnis(409, 'errors.com.epicgames.friends.duplicate_friendship'), 'already friend');
+  assert.equal(anfrageErgebnis(403, 'errors.com.epicgames.friends.cannot_friend_due_to_target_settings'), 'requests not allowed');
+  assert.equal(anfrageErgebnis(400, 'errors.com.epicgames.friends.inviter_friendships_limit_exceeded'), 'friend list full');
+  assert.equal(anfrageErgebnis(404, 'errors.com.epicgames.account.account_not_found'), 'account not found');
+  assert.equal(anfrageErgebnis(500, ''), 'error');
+});
+
+test('zielStand: Freund, offen, abgelehnt/zurueckgezogen, wartend', async () => {
+  const { zielStand } = await import('../../lib/freundAnnahme.mjs');
+  const freunde = new Set([A]); const offen = new Set([B]);
+  assert.equal(zielStand(A, { freunde, offen, anfrage: { status: 204 } }), 'accepted');
+  assert.equal(zielStand(A, { freunde, offen, anfrage: null }), 'friend');
+  assert.equal(zielStand(B, { freunde, offen, anfrage: { status: 204 } }), 'pending');
+  assert.equal(zielStand(ICH, { freunde, offen, anfrage: { status: 204 } }), 'declined/withdrawn');
+  assert.equal(zielStand(ICH, { freunde, offen: null, anfrage: { status: 204 } }), 'pending');
+  assert.equal(zielStand(ICH, { freunde, offen, anfrage: { status: 403, code: 'cannot_friend_due_to_target_settings' } }), 'requests not allowed');
+  assert.equal(zielStand(ICH, { freunde, offen, anfrage: null }), 'queued');
+});

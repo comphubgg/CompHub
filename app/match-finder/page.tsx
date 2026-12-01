@@ -241,6 +241,137 @@ function Freigaben() {
 }
 
 /*
+ * Vorrang-Ziele des Bot-Kontos (nur Admin, Betreiber 01.12.2026: "schick den Top 26, die sich heute fuers Finale qualifiziert haben, eine Anfrage"):
+ * der XMPP-Dienst schickt ihnen VOR den Power-Rankings-Zielen und schneller eine Freundschaftsanfrage. Fuellen: Qualifizierte eines Cup-Fensters
+ * (aus /api/cup-catalog: Fenster mit "qualifiziert") oder eingefuegte Epic-Ids/Namen. Je Ziel der Stand aus dem Dienst (GET /anfragen), alle 30 s neu.
+ * Epic meldet Ablehnungen nicht - eine Anfrage, die ohne Freundschaft verschwindet, steht als "declined/withdrawn".
+ */
+interface FAnfragen {
+  takt: { vorrangS: number; vorrangTag: number; normalMin: number; normalTag: number };
+  heute: { vorrang: number; normal: number }; pauseBis: string | null; letzterFehler: string | null; offenStand: string | null;
+  vorrang: { id: string; stand: string; t?: string; status?: number; code?: string }[];
+}
+interface FQualiFenster { eventId: string; windowId: string; bis: number; text: string; begin: number }
+const STAND_FARBE: Record<string, string> = {
+  accepted: 'text-emerald-400', friend: 'text-emerald-400', pending: 'text-sky-300', queued: 'text-slate-400',
+  'declined/withdrawn': 'text-amber-400', 'requests not allowed': 'text-amber-400', 'rate-limited': 'text-red-400', error: 'text-red-400',
+};
+function VorrangZiele() {
+  const [liste, setListe] = useState<FFreigabe[] | null>(null);
+  const [anfragen, setAnfragen] = useState<FAnfragen | null>(null);
+  const [fenster, setFenster] = useState<FQualiFenster[]>([]);
+  const [wahl, setWahl] = useState('');
+  const [bis, setBis] = useState('');
+  const [eingabe, setEingabe] = useState('');
+  const [meldung, setMeldung] = useState('');
+  const [laeuft, setLaeuft] = useState(false);
+  // Die Liste je Spieler zugeklappt als Vorgabe (wie die Freigaben), die Zaehler bleiben sichtbar; je Browser gemerkt.
+  const [klapp, setKlapp] = useGemerkt('matchfinder-vorrang', 'zu', AUF_ZU);
+  const nimm = useCallback((j: { ok?: boolean; error?: string; prioritaet?: FFreigabe[]; anfragen?: FAnfragen | null; dazu?: number }) => {
+    if (!j?.ok) { setMeldung(j?.error ?? 'Error'); return; }
+    setListe(j.prioritaet ?? []); setAnfragen(j.anfragen ?? null);
+    setMeldung(typeof j.dazu === 'number' ? `${j.dazu} added` : '');
+  }, []);
+  useEffect(() => {
+    let weg = false;
+    const laden = () => fetch('/api/admin/matchid-freigaben', { cache: 'no-store' }).then((r) => r.json())
+      .then((j) => { if (!weg && j?.ok) { setListe(j.prioritaet ?? []); setAnfragen(j.anfragen ?? null); } }).catch(() => {});
+    void laden();
+    const uhr = setInterval(laden, 30_000);
+    // Fenster mit Qualifikation (Rang <= "qualifiziert" kommt weiter), neueste zuerst.
+    fetch('/api/cup-catalog', { cache: 'no-store' }).then((r) => r.json()).then((k: { cups?: { titel: string; regionen: Record<string, { eventId: string; windowId: string; begin: number; qualifiziert?: number; runde?: number }[]> }[] }) => {
+      const raus: FQualiFenster[] = [];
+      for (const c of k.cups ?? []) for (const [region, ws] of Object.entries(c.regionen ?? {})) for (const w of ws) {
+        if (!w.qualifiziert || w.begin > Date.now()) continue;
+        raus.push({ eventId: w.eventId, windowId: w.windowId, bis: w.qualifiziert, begin: w.begin, text: `${c.titel} · ${region} · ${w.windowId.replace(/^S\d+_/, '')} · Top ${w.qualifiziert}` });
+      }
+      raus.sort((a, b) => b.begin - a.begin);
+      if (!weg) { setFenster(raus.slice(0, 40)); if (raus[0]) { setWahl(raus[0].windowId); setBis(String(raus[0].bis)); } }
+    }).catch(() => {});
+    return () => { weg = true; clearInterval(uhr); };
+  }, []);
+  const senden = async (body: object) => {
+    setLaeuft(true);
+    try { nimm(await fetch('/api/admin/matchid-freigaben', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json())); }
+    catch { setMeldung('Not saved'); } finally { setLaeuft(false); }
+  };
+  const quali = () => { const f = fenster.find((x) => x.windowId === wahl); if (f) void senden({ aktion: 'quali', eventId: f.eventId, windowId: f.windowId, bis: Number(bis) || f.bis }); };
+  const weg = async (id: string) => {
+    if (id === 'alle' && !window.confirm('Remove all priority targets? Requests already sent stay open at Epic.')) return;
+    setLaeuft(true);
+    try { nimm(await fetch(`/api/admin/matchid-freigaben?vorrang=${id}`, { method: 'DELETE' }).then((r) => r.json())); } catch { setMeldung('Not saved'); } finally { setLaeuft(false); }
+  };
+  const stand = useMemo(() => new Map((anfragen?.vorrang ?? []).map((v) => [v.id, v])), [anfragen]);
+  const zaehler = useMemo(() => {
+    const z: Record<string, number> = {};
+    for (const v of anfragen?.vorrang ?? []) z[v.stand] = (z[v.stand] ?? 0) + 1;
+    return Object.entries(z).sort((a, b) => b[1] - a[1]);
+  }, [anfragen]);
+  return (
+    <section className={`${karte} mb-4`} data-teil="vorrang">
+      <h2 className="text-base font-bold text-white">Priority friend requests from &quot;comphub.&quot;</h2>
+      <p className="mt-1 text-xs text-slate-400">
+        The bot sends these players a friend request before the Power Rankings targets
+        {anfragen ? ` - one every ${anfragen.takt.vorrangS} s, at most ${anfragen.takt.vorrangTag} per day (sent today: ${anfragen.heute.vorrang})` : ''}.
+        Their own requests to the bot are accepted too. Epic does not report declines: a request that disappears without a friendship shows as &quot;declined/withdrawn&quot;.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <select value={wahl} onChange={(e) => { setWahl(e.target.value); const f = fenster.find((x) => x.windowId === e.target.value); if (f) setBis(String(f.bis)); }}
+          aria-label="Qualifier window" className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-white">
+          {!fenster.length && <option value="">No qualifier windows in the catalog</option>}
+          {fenster.map((f) => <option key={f.windowId} value={f.windowId}>{f.text}</option>)}
+        </select>
+        <input value={bis} onChange={(e) => setBis(e.target.value.replace(/\D/g, ''))} aria-label="Top teams" title="Top teams (rank limit)"
+          className="w-16 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-white" />
+        <button type="button" onClick={quali} disabled={laeuft || !wahl}
+          className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-sm font-semibold text-white disabled:opacity-50">Add qualifiers</button>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <textarea value={eingabe} onChange={(e) => setEingabe(e.target.value)} rows={2} placeholder="Paste Epic account ids or exact Epic names (comma or one per line)"
+          aria-label="Epic account ids or names" className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-white placeholder:text-slate-500" />
+        <button type="button" onClick={() => { void senden({ aktion: 'vorrang', eingabe }).then(() => setEingabe('')); }} disabled={laeuft || !eingabe.trim()}
+          className="self-start rounded-lg border border-zinc-700 px-3.5 py-1.5 text-sm font-semibold text-white disabled:opacity-50">Add</button>
+      </div>
+      {meldung && <p className="mt-2 text-xs text-slate-300">{meldung}</p>}
+      {anfragen?.pauseBis && <p className="mt-2 text-xs text-red-400">Epic rate limit - requests paused until {datumZeit(anfragen.pauseBis)}.</p>}
+      {anfragen === null && liste !== null && liste.length > 0 && <p className="mt-2 text-[11px] text-amber-400">XMPP service not reachable (or not updated yet) - no request status.</p>}
+      {zaehler.length > 0 && <p className="mt-2 text-xs text-slate-300">{zaehler.map(([k, n]) => `${n} ${k}`).join(' · ')}</p>}
+      {liste === null ? <p className="mt-3 text-xs text-slate-500">Loading …</p>
+        : !liste.length ? <p className="mt-3 text-xs text-slate-500">No priority targets.</p>
+          : (
+            <>
+              <button type="button" onClick={() => setKlapp(klapp === 'auf' ? 'zu' : 'auf')} aria-expanded={klapp === 'auf'}
+                className="mt-3 flex w-full items-center justify-between gap-2 text-left text-sm font-semibold text-slate-200">
+                <span>{liste.length} priority targets</span>
+                <span aria-hidden className="text-slate-400">{klapp === 'auf' ? '▾' : '▸'}</span>
+              </button>
+              {klapp === 'auf' && <>
+              <ul className="mt-3 max-h-96 divide-y divide-zinc-800 overflow-y-auto text-sm">
+                {liste.map((f, i) => {
+                  const v = stand.get(f.id);
+                  return (
+                    <li key={f.id} className="flex flex-wrap items-center gap-2 py-1.5">
+                      <span className="w-6 text-right text-[11px] text-slate-500">{i + 1}</span>
+                      <span className="font-semibold text-white">{f.name || f.id.slice(0, 8)}</span>
+                      <span className={`text-xs font-semibold ${STAND_FARBE[v?.stand ?? ''] ?? 'text-red-400'}`}>{v?.stand ?? '–'}</span>
+                      {v?.t && <span className="text-[11px] text-slate-500">requested {datumZeit(v.t)}</span>}
+                      <span className="ml-auto truncate text-[11px] text-slate-500">{f.von}</span>
+                      <button type="button" onClick={() => void weg(f.id)} disabled={laeuft} aria-label={`Remove ${f.name || f.id}`}
+                        className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-slate-300 hover:border-red-500 hover:text-red-300 disabled:opacity-50">Remove</button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <button type="button" onClick={() => void weg('alle')} disabled={laeuft}
+                className="mt-2 rounded border border-zinc-700 px-2 py-0.5 text-xs text-slate-300 hover:border-red-500 hover:text-red-300 disabled:opacity-50">Remove all</button>
+              </>}
+            </>
+          )}
+    </section>
+  );
+}
+
+/*
  * Nur fuer den Admin (Betreiber, 17.11.2026): alle Epic-Freunde des Bot-Kontos "comphub.", ohne sie als Favoriten anzulegen - live zuerst, dann nach Namen.
  * Nicht die Freunde des persoenlichen Kontos des Betreibers (23.11.2026, bot-only). Ein Abruf je TAKT_LIVE_MS (5 s): der XMPP-Dienst hat den Stand in
  * Echtzeit, so stehen neue Match-IDs ohne Neuladen binnen Sekunden da (/api/match-finder?ansicht=freunde -> ein Abruf beim XMPP-Dienst, keine Epic-Last).
@@ -455,7 +586,7 @@ export default function MatchFinder() {
           </div>
         )}
 
-        {zugang.admin && ansicht === 'freunde' ? <><Freigaben /><AlleFreunde kopiert={kopiert} kopieren={kopieren} /></> : <>
+        {zugang.admin && ansicht === 'freunde' ? <><VorrangZiele /><Freigaben /><AlleFreunde kopiert={kopiert} kopieren={kopieren} /></> : <>
         {fehler && <p className="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">{fehler}</p>}
 
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">

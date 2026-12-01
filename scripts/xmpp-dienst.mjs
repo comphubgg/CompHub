@@ -12,7 +12,8 @@
  *                     "status" bei jedem Verbinden/Trennen, Lebenszeichen alle 15 s
  *   GET /status    -> { status }
  *   GET /freunde?alle=1 -> dazu "liste" (die Freunde des Bot-Kontos laut Epics Freundesliste, auch wer offline ist) und "verlauf" (siehe unten)
- *   GET/POST /freigaben -> { ids } - die Epic-Ids, deren Freundschaftsanfragen an das Bot-Konto angenommen werden (POST { ids } setzt sie, von der Seite)
+ *   GET/POST /freigaben -> { ids } - die Epic-Ids, deren Freundschaftsanfragen an das Bot-Konto angenommen werden (POST { ids, ziele, prioritaet } setzt sie, von der Seite)
+ *   GET /anfragen  -> Stand der eigenen Anfragen des Bots: Takt, heute gesendet, Pause, und je Vorrang-Ziel { id, stand, t, code } (siehe anfrageSchicken)
  *   GET /verlauf[?ids=a,b] -> { verlauf: { <epicId>: [{ matchId, von, bis, playlist, zeile }] } } - jede Sitzung, die ein Freund hatte (neueste zuletzt)
  *
  * Verlauf (Betreiber, 17.11.2026: "wenn ich das Match verlasse, ist die ID sofort weg - als Verlauf darunter behalten"): je Freund die letzten 50
@@ -34,7 +35,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { client, xml } from '@xmpp/client';
-import { annahmeDurchgang, freigabenAus } from '../lib/freundAnnahme.mjs';
+import { annahmeDurchgang, anfrageErgebnis, freigabenAus, zielStand } from '../lib/freundAnnahme.mjs';
 
 const PORT = Number(process.env.XMPP_DIENST_PORT || 3210);
 const HOST = process.env.XMPP_DIENST_HOST || '0.0.0.0';
@@ -52,6 +53,10 @@ const log = (...t) => console.log(new Date().toISOString(), ...t);
 const VERLAUF_DATEI = path.join(DATEN, 'xmpp-verlauf.json');
 const VERLAUF_JE = 50;
 const VERLAUF_TAGE_MS = 14 * 86_400_000;
+
+/** Die offenen eigenen Anfragen laut Epic des Bot-Kontos (aus listeHolen oder dem letzten Versand, siehe anfrageSchicken) - null, solange unbekannt. */
+let ausgehend = null;
+let ausgehendZeit = null;
 
 /** Je Konto der Zustand. */
 const konten = {
@@ -350,7 +355,7 @@ async function diagnose(id) {
     probeGeschickt: probe,
     sitzungssucheBot: findeBot,
     sitzungssuche,
-    anfragen: { ziele: ziele.length, gesendet: Object.keys(anfragen).filter((x) => HEX32.test(x)).length, angenommen: Object.keys(anfragen).filter((x) => HEX32.test(x) && konten.bot.liste.has(x)).length, ...anfrageStand },
+    anfragen: { ziele: ziele.length, vorrang: prioritaet.length, gesendet: Object.keys(anfragen).filter((x) => HEX32.test(x)).length, angenommen: Object.keys(anfragen).filter((x) => HEX32.test(x) && konten.bot.liste.has(x)).length, heute: { vorrang: heuteGesendet(true), normal: heuteGesendet(false) }, pauseBis: pauseBis(), ...anfrageStand },
     eos: { verbunden: eos.verbunden, seit: eos.seit, verbindungen: eos.verbindungen, letzterFehler: eos.letzterFehler, eigenerStatus: eos.eigenerStatus, nachrichten: eos.nachrichten, presences: eos.presences, funde: eos.funde, typen: eos.typen, protokoll: eos.protokoll.slice(-10), freundeMitStatus: eos.jeId.size, ziel: eos.jeId.get(id) ?? null },
     sitzungssucheHaupt: findeHaupt,
     versuch,
@@ -717,6 +722,8 @@ async function listeHolen(k, erzwingen = false) {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const j = await r.json();
     const ids = (j.friends ?? []).map((f) => String(f.accountId ?? '').replace(/-/g, '').toLowerCase()).filter((x) => HEX32.test(x));
+    // Die offenen eigenen Anfragen stehen in derselben Antwort - fuer den Stand der Vorrang-Ziele (GET /anfragen).
+    if (k.name === 'bot' && Array.isArray(j.outgoing)) { ausgehend = new Set(j.outgoing.map((f) => String(f.accountId ?? '').replace(/-/g, '').toLowerCase())); ausgehendZeit = new Date().toISOString(); }
     if (ids.length !== k.liste.size) log(`[${k.name}] Freundesliste: ${ids.length} Freunde`);
     // Der erste Abruf nach dem Start ist die Grundlage - die laufende Sitzung kennt diese Freunde schon.
     const neu = k.listeGeladen ? ids.filter((id) => !k.liste.has(id)) : [];
@@ -796,7 +803,11 @@ const server = http.createServer((req, res) => {
       });
       return;
     }
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ ids: [...freigaben] }));
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ ids: [...freigaben], prioritaet }));
+    return;
+  }
+  if (u.pathname === '/anfragen') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(anfragenStand()));
     return;
   }
   if (u.pathname === '/strom') {
@@ -844,18 +855,25 @@ const FREIGABEN_DATEI = path.join(DATEN, 'matchid-freigaben.json');
 let freigaben = new Set();
 /** Ziele fuer eigene Anfragen des Bots (Top-Pros, in Reihenfolge) - ihre Anfragen werden ebenfalls angenommen. */
 let ziele = [];
+/** Vorrang-Ziele (Admin, z. B. die Qualifizierten eines Finals): vor den Zielen, in eigenem, schnellerem Takt - siehe anfrageSchicken. */
+let prioritaet = [];
 try {
   const roh = JSON.parse(await fs.readFile(FREIGABEN_DATEI, 'utf8'));
-  freigaben = freigabenAus(roh); ziele = [...freigabenAus(roh?.ziele ?? [])];
-  log(`Freigaben geladen: ${freigaben.size}, Ziele: ${ziele.length}`);
+  freigaben = freigabenAus(roh); ziele = [...freigabenAus(roh?.ziele ?? [])]; prioritaet = [...freigabenAus(roh?.prioritaet ?? [])];
+  log(`Freigaben geladen: ${freigaben.size}, Ziele: ${ziele.length}, Vorrang: ${prioritaet.length}`);
 } catch { /* noch keine */ }
-const annehmbar = () => new Set([...freigaben, ...ziele]);
+const annehmbar = () => new Set([...freigaben, ...ziele, ...prioritaet]);
 async function freigabenSetzen(roh) {
   freigaben = freigabenAus(roh);
   if (Array.isArray(roh?.ziele)) ziele = [...freigabenAus(roh.ziele)];
-  await fs.mkdir(DATEN, { recursive: true }).then(() => fs.writeFile(FREIGABEN_DATEI, JSON.stringify({ ids: [...freigaben], ziele }))).catch((e) => log(`Freigaben nicht geschrieben: ${e.message}`));
-  log(`Freigaben gesetzt: ${freigaben.size}, Ziele: ${ziele.length}`);
+  // Fehlt "prioritaet" (aeltere Seite), bleibt die bisherige Vorrang-Liste stehen.
+  const vorher = prioritaet.length;
+  if (Array.isArray(roh?.prioritaet)) prioritaet = [...freigabenAus(roh.prioritaet)];
+  await fs.mkdir(DATEN, { recursive: true }).then(() => fs.writeFile(FREIGABEN_DATEI, JSON.stringify({ ids: [...freigaben], ziele, prioritaet }))).catch((e) => log(`Freigaben nicht geschrieben: ${e.message}`));
+  log(`Freigaben gesetzt: ${freigaben.size}, Ziele: ${ziele.length}, Vorrang: ${prioritaet.length}`);
   void annahme();
+  // Neue Vorrang-Ziele: gleich die erste Anfrage, nicht erst im naechsten Takt.
+  if (prioritaet.length > vorher) setTimeout(() => { void anfrageSchicken(true); }, 3_000);
 }
 let annahmeLaeuft = false;
 async function annahme() {
@@ -876,38 +894,81 @@ setInterval(() => { void annahme(); }, ANNAHME_MS);
  * Eigene Freundschaftsanfragen des Bots an die Top-Pros (Betreiber, 26.11.2026: "Die Spieler adden mich nicht ... mach Punkt 2"). Epic gibt den Status
  * nur an Freunde - ein Klick auf "Annehmen" reicht dem Pro. Langsam (eine Anfrage alle 50 min, hoechstens 25 am Tag), damit Epic es nicht als Spam
  * wertet. Wer schon Freund ist oder eine offene Anfrage hat, wird uebersprungen; jede Anfrage nur einmal (<daten>/bot-anfragen.json).
- * Am 7.11. gingen schon einmal Anfragen an alle Pros (scripts/bot-freunde.mjs, am 16.11. entfernt, #21) - noch offene stehen in "outgoing".
+ * Am 7.11. gingen schon einmal Anfragen an alle Pros (scripts/bot-freunde.mjs, am 16.11. entfernt, #21) - eine alle 4 s, ohne Sperre durch Epic.
+ *
+ * Vorrang-Ziele (Betreiber, 01.12.2026: "schick den Top 26, die sich heute fuer das Finale qualifiziert haben, eine Anfrage - jetzt"): eine eigene
+ * Liste vom Admin (matchid-freigaben.json -> prioritaet), VOR den Power-Rankings-Zielen und in eigenem Takt: eine Anfrage alle BOT_PRIO_S (90) s,
+ * hoechstens BOT_PRIO_TAG (80) am Tag (UTC) - ein Trio-Finale sind 26 Teams = 78 Spieler, die vor dem Finale durch sein sollen. Das ist 22-mal
+ * langsamer als der Versand am 7.11. (4 s); der normale Takt (50 min, 25 am Tag) bleibt und zaehlt getrennt.
+ * Sagt Epic "zu viele" (429 / too_many / rate_limit): beide Takte ruhen BOT_PAUSE_MIN (180) min, die Anfrage wird danach erneut versucht.
  */
 const ANFRAGE_MS = Number(process.env.BOT_ANFRAGE_MIN || 50) * 60_000;
 const ANFRAGEN_TAG = Number(process.env.BOT_ANFRAGEN_TAG || 25);
+const PRIO_MS = Number(process.env.BOT_PRIO_S || 90) * 1000;
+const PRIO_TAG = Number(process.env.BOT_PRIO_TAG || 80);
+const PAUSE_MS = Number(process.env.BOT_PAUSE_MIN || 180) * 60_000;
 const ANFRAGEN_DATEI = path.join(DATEN, 'bot-anfragen.json');
 let anfragen = {};
 try { anfragen = JSON.parse(await fs.readFile(ANFRAGEN_DATEI, 'utf8')); } catch { /* noch keine */ }
 const anfrageStand = { offenBeiEpic: null, letzte: null, letzterFehler: null };
 let anfrageLaeuft = false;
-async function anfrageSchicken() {
+const heuteUtc = () => new Date().toISOString().slice(0, 10);
+/** Heute (UTC) gesendete Anfragen - Vorrang und normal getrennt. Nur echte Konten zaehlen (alte "pause-..."-Eintraege nicht). */
+const heuteGesendet = (vorrang) => Object.entries(anfragen).filter(([id, a]) => HEX32.test(id) && String(a?.t).startsWith(heuteUtc()) && !!a?.prio === vorrang).length;
+const pauseBis = () => (anfragen._pause?.bis && Date.parse(anfragen._pause.bis) > Date.now() ? anfragen._pause.bis : null);
+
+async function anfrageSchicken(vorrang = false) {
   const k = konten.bot;
-  if (anfrageLaeuft || !ziele.length || !k.verbunden || !k.konto || !k.listeGeladen) return;
-  const heute = new Date().toISOString().slice(0, 10);
-  if (Object.values(anfragen).filter((a) => String(a.t).startsWith(heute)).length >= ANFRAGEN_TAG) return;
+  const liste = vorrang ? prioritaet : ziele;
+  if (anfrageLaeuft || !liste.length || !k.verbunden || !k.konto || !k.listeGeladen || pauseBis()) return;
+  if (heuteGesendet(vorrang) >= (vorrang ? PRIO_TAG : ANFRAGEN_TAG)) return;
+  // Normale Ziele warten, solange ein Vorrang-Ziel noch dran waere (sonst teilen sie sich Epics Geduld).
+  if (!vorrang && prioritaet.some((x) => !k.liste.has(x) && !ausgehend?.has(x) && !anfragen[x] && x !== k.konto) && heuteGesendet(true) < PRIO_TAG) return;
   anfrageLaeuft = true;
   try {
     const o = await epicAbruf(k, `${FRIENDS}/friends/api/v1/${k.konto}/outgoing`, { signal: AbortSignal.timeout(10_000) });
     const offen = new Set(o.ok ? (await o.json()).map((x) => String(x.accountId ?? '').replace(/-/g, '').toLowerCase()) : []);
     anfrageStand.offenBeiEpic = o.ok ? offen.size : `HTTP ${o.status}`;
-    const id = ziele.find((x) => !k.liste.has(x) && !offen.has(x) && !anfragen[x] && x !== k.konto);
+    if (o.ok) { ausgehend = offen; ausgehendZeit = new Date().toISOString(); }
+    if (!o.ok) return;
+    const id = liste.find((x) => !k.liste.has(x) && !offen.has(x) && !anfragen[x] && x !== k.konto);
     if (!id) return;
     const r = await epicAbruf(k, `${FRIENDS}/friends/api/v1/${k.konto}/friends/${id}`, { method: 'POST', signal: AbortSignal.timeout(10_000) });
     const text = r.ok ? '' : (await r.text()).slice(0, 200);
-    anfragen[id] = { t: new Date().toISOString(), status: r.status, ...(text ? { fehler: text } : {}) };
-    anfrageStand.letzte = { id: id.slice(0, 8), status: r.status };
-    if (!r.ok) anfrageStand.letzterFehler = `HTTP ${r.status}: ${text}`;
-    log(`[bot] Anfrage an ${id}: HTTP ${r.status}${text ? ` ${text}` : ''}`);
+    let code = '';
+    try { code = String(JSON.parse(text)?.errorCode ?? ''); } catch { /* kein JSON */ }
+    const ergebnis = anfrageErgebnis(r.status, code);
+    anfrageStand.letzte = { id: id.slice(0, 8), status: r.status, ergebnis, vorrang };
+    log(`[bot] ${vorrang ? 'Vorrang-' : ''}Anfrage an ${id}: HTTP ${r.status} ${ergebnis}${code ? ` (${code})` : ''}`);
+    if (ergebnis === 'rate-limited') {
+      // Epic sagt "zu viele": beide Takte ruhen, diese Anfrage kommt danach noch einmal dran.
+      anfragen._pause = { t: new Date().toISOString(), bis: new Date(Date.now() + PAUSE_MS).toISOString() };
+      anfrageStand.letzterFehler = `HTTP ${r.status}: ${text} - Pause bis ${anfragen._pause.bis}`;
+    } else {
+      anfragen[id] = { t: new Date().toISOString(), status: r.status, ...(vorrang ? { prio: true } : {}), ...(code ? { code } : {}), ...(text ? { fehler: text } : {}) };
+      if (!r.ok) anfrageStand.letzterFehler = `HTTP ${r.status}: ${text}`;
+      if (r.ok) ausgehend?.add(id);
+    }
     await fs.writeFile(ANFRAGEN_DATEI, JSON.stringify(anfragen)).catch(() => {});
-    // Epic sagt "zu viele": einen Tag Pause.
-    if (r.status === 429 || /too.?many|limit/i.test(text)) { anfragen[`pause-${heute}`] = { t: new Date().toISOString() }; for (let i = 0; i < ANFRAGEN_TAG; i++) anfragen[`pause-${heute}-${i}`] = { t: new Date().toISOString() }; }
   } catch (e) { anfrageStand.letzterFehler = e?.message ?? String(e); } finally { anfrageLaeuft = false; }
 }
 setTimeout(() => { void anfrageSchicken(); setInterval(() => { void anfrageSchicken(); }, ANFRAGE_MS); }, 5 * 60_000);
+setTimeout(() => { void anfrageSchicken(true); setInterval(() => { void anfrageSchicken(true); }, PRIO_MS); }, 60_000);
+
+/** GET /anfragen: Takt, heute gesendet, Pause - und je Vorrang-Ziel der Stand (accepted / friend / pending / declined/withdrawn / queued / Fehler). */
+function anfragenStand() {
+  const k = konten.bot;
+  return {
+    takt: { vorrangS: PRIO_MS / 1000, vorrangTag: PRIO_TAG, normalMin: ANFRAGE_MS / 60_000, normalTag: ANFRAGEN_TAG },
+    heute: { vorrang: heuteGesendet(true), normal: heuteGesendet(false) },
+    pauseBis: pauseBis(), letzterFehler: anfrageStand.letzterFehler, letzte: anfrageStand.letzte,
+    listeGeladen: k.listeGeladen, offenStand: ausgehendZeit,
+    ziele: ziele.length,
+    vorrang: prioritaet.map((id) => {
+      const a = anfragen[id] ?? null;
+      return { id, stand: zielStand(id, { freunde: k.liste, offen: ausgehend, anfrage: a }), ...(a ? { t: a.t, status: a.status, ...(a.code ? { code: a.code } : {}) } : {}) };
+    }),
+  };
+}
 
 for (const k of Object.values(konten)) void verbinde(k);

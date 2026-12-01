@@ -42,8 +42,11 @@ services:
     mem_limit: 256m
     volumes:
       - ./daten:/app/daten-hintergrund:ro
+      # Eigener Datenordner (01.12.2026): bot-anfragen.json (wem der Bot schon eine Anfrage schickte - sonst fragt er nach jedem neuen Image
+      # Abgelehnte erneut an), Freigaben und Verlauf ueberleben so auch ein neues Image. Die Epic-Zugaenge werden beim Start wie bisher frisch geholt.
+      - ./xmpp-daten:/app/data
     entrypoint: ["sh", "-c"]
-    command: ["mkdir -p data; node scripts/daten-sync.mjs --herunterladen --nur epic-auth.json,epic-auth-bot.json 2>&1 | tail -2; for f in epic-auth.json epic-auth-bot.json; do [ -s data/$$f ] || cp /app/daten-hintergrund/$$f data/ 2>/dev/null; done; exec node scripts/xmpp-dienst.mjs"]
+    command: ["mkdir -p data; rm -f data/epic-auth.json data/epic-auth-bot.json; node scripts/daten-sync.mjs --herunterladen --nur epic-auth.json,epic-auth-bot.json 2>&1 | tail -2; for f in epic-auth.json epic-auth-bot.json; do [ -s data/$$f ] || cp /app/daten-hintergrund/$$f data/ 2>/dev/null; done; exec node scripts/xmpp-dienst.mjs"]
 
   # Der Lobby-Dienst (scripts/lobby-dienst.mjs, Dockerfile.lobby, 30.11.2026): CompHub-Bot-Konten bringen Cup-Teams wie bei Yunite in eine Party mit dem
   # Custom-Matchmaking-Schluessel (Freundschaft, Party, Schluessel, Einladung, Teamchef wird Leiter, Bot geht). Eigener Dienst - der XMPP-Dienst
