@@ -20,7 +20,17 @@ interface TierListStateData {
    * nie etwas umbenannt hat, bekommt weiterhin die Namen des Admins.
    */
   eigeneStufen?: boolean;
+  /*
+   * Aus welchem Speicher dieser Stand stammt (Konto-Liste oder Gast-Stand).
+   *
+   * Zurueckgeschrieben wird nur in denselben Speicher. Wechselt die Seite den Speicher (die Anmeldung steht fest), laeuft
+   * das Sichern sonst noch einmal mit dem alten Stand - und schriebe die Konto-Liste in den Gast-Stand oder umgekehrt.
+   */
+  quelle?: Speicher;
 }
+
+/** Konto: die Liste des Kontos (tierlist:lists, geht beim Sichern zum Server). Gast: nur im Browser, je Modus. */
+export type Speicher = 'konto' | 'gast';
 
 const createDefaultList = (listId: string): TierListStateData => ({
   listId,
@@ -30,7 +40,7 @@ const createDefaultList = (listId: string): TierListStateData => ({
   updatedAt: Date.now(),
 });
 
-export function useTierList(listId: string, mode: 'solo' | 'duo' | 'trio') {
+export function useTierList(listId: string, mode: 'solo' | 'duo' | 'trio', speicher: Speicher = 'konto') {
   const [listState, setListState] = useState<TierListStateData>(createDefaultList(listId));
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -66,6 +76,16 @@ export function useTierList(listId: string, mode: 'solo' | 'duo' | 'trio') {
     if (typeof window === 'undefined') return;
 
     const ausSpeicher = () => {
+      if (speicher === 'gast') {
+        // Der Gast-Stand: nur Eintraege, Stufennamen bleiben S A B C D E F (umbenennen darf ein Gast nicht).
+        setListState({
+          ...createDefaultList(listId),
+          entries: ohneDubletten(storageService.getGastEintraege(), konten.current),
+          quelle: 'gast',
+        });
+        setIsLoaded(true);
+        return;
+      }
       const lists = storageService.getTierLists();
       const existing = lists.find(list => list.listId === listId);
       if (existing) {
@@ -85,10 +105,11 @@ export function useTierList(listId: string, mode: 'solo' | 'duo' | 'trio') {
            */
           entries: ohneDubletten(existing.entries || [], konten.current),
           updatedAt: existing.updatedAt || Date.now(),
+          quelle: 'konto',
         });
         storageService.setCurrentListId(existing.listId);
       } else {
-        setListState(createDefaultList(listId));
+        setListState({ ...createDefaultList(listId), quelle: 'konto' });
         storageService.setCurrentListId(listId);
       }
       setIsLoaded(true);
@@ -103,19 +124,28 @@ export function useTierList(listId: string, mode: 'solo' | 'duo' | 'trio') {
     // in einem frischen Browser immer leer aus.
     window.addEventListener('tierlist-cloud-sync', ausSpeicher);
     return () => window.removeEventListener('tierlist-cloud-sync', ausSpeicher);
-  }, [listId]);
+  }, [listId, speicher]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !isLoaded) return;
+    // Nur in den Speicher, aus dem der Stand kam (siehe quelle).
+    if (listState.quelle !== speicher) return;
+    if (speicher === 'gast') {
+      storageService.saveGastEintraege(listState.entries);
+      return;
+    }
     storageService.setCurrentListId(listId);
     const lists = storageService.getTierLists();
+    // Die Herkunft bleibt hier - sie gehoert nicht in die gespeicherte Liste (und nicht zum Server).
+    const stand: Partial<TierListStateData> = { ...listState };
+    delete stand.quelle;
     const nextLists = [...lists.filter(item => item.listId !== listId), {
-      ...listState,
+      ...stand,
       listId,
       updatedAt: Date.now(),
     }];
     storageService.saveTierLists(nextLists);
-  }, [isLoaded, listId, listState.entries, listState.tierLabels, listState.listName]);
+  }, [isLoaded, listId, speicher, listState.quelle, listState.entries, listState.tierLabels, listState.listName]);
 
   const entries = listState.entries;
   const tierLabels = listState.tierLabels;

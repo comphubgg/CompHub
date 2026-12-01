@@ -94,7 +94,7 @@ export const TierRow: React.FC<TierRowProps> = ({
             onDoubleClick={() => {
               if (!disableLabelEdit) setIsEditingLabel(true);
             }}
-            title={disableLabelEdit ? undefined : 'Doppelklick zum Umbenennen'}
+            title={disableLabelEdit ? undefined : 'Double-click to rename'}
             className={`transition ${disableLabelEdit ? 'cursor-default opacity-80' : 'cursor-text hover:opacity-80'}`}
           >
             {tierLabel}

@@ -77,10 +77,10 @@ export const PlayerPool: React.FC<PlayerPoolProps> = ({
       ) : filteredEntries.length === 0 ? (
         <div className="pool-empty">
           {searchQuery
-            ? <T>Kein Spieler gefunden</T>
+            ? <T>No players found</T>
             : leerHinweis
               ? <T>{leerHinweis}</T>
-              : <T>Alle Spieler sind eingestuft</T>}
+              : <T>All players assigned</T>}
         </div>
       ) : (
         filteredEntries.map(entry => (

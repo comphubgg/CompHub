@@ -1475,13 +1475,7 @@ const AUF_ENGLISCH: Record<string, string> = {
   'Form geöffnet — ziehen verschiebt sie, die Punkte ändern sie. Der Papierkorb an der Karte löscht sie, Strg+Z holt sie zurück.':
     'Shape open — drag to move it, the points reshape it. The bin on the map deletes it, Ctrl+Z brings it back.',
 
-  // Tierlist - was dasteht, wenn nichts dasteht
   'Kein Spieler gefunden': 'No players found',
-  'Alle Spieler sind eingestuft': 'All players assigned',
-  'Melde dich an, um deine Tierlist zu sehen':
-    'Sign in to see your tier list',
-  'Deine Tierlist ist noch leer - lege unten Spieler an':
-    'Your tier list is empty — add players below',
 
   // Statusmeldungen - erscheinen erst nach einer Aktion
   'Alle Spieler entfernt, Formen bleiben': 'All players removed, the shapes stay',
@@ -3528,8 +3522,6 @@ const AUF_ENGLISCH: Record<string, string> = {
   'Alle Stufen, Spieler und Karte': 'All stages, players and map',
   'Fotos an - zum Ausschalten klicken': 'Photos on - click to turn off',
   'Fotos aus - zum Einschalten klicken': 'Photos off - click to turn on',
-  'Das Duo ließ sich nicht speichern und wurde wieder entfernt.': 'The duo could not be saved and was removed again.',
-  'Das Trio ließ sich nicht speichern und wurde wieder entfernt.': 'The trio could not be saved and was removed again.',
   'Mit Solo-Werten vergleichen': 'Compare with solo values',
   'Zählung': 'Counting',
   'Zusammen gespielt': 'Played together',
@@ -4790,10 +4782,6 @@ const AUF_ENGLISCH: Record<string, string> = {
   'Läuft alles? Was wartet auf dich?': 'Is everything running? What is waiting for you?',
   'Usage': 'Usage',
   'Besucher, Konten, Zugänge': 'Visitors, accounts, access',
-  'Titel, zum Beispiel „Solos 22. 2026“': 'Title, for example “Solos 22 2026”',
-  'Du findest sie im Dashboard unter Mein Archiv.': 'You will find it in the dashboard under My archive.',
-  'Speichern hat nicht geklappt. Bitte gleich noch einmal versuchen.': 'Saving did not work. Please try again in a moment.',
-  'Zum Speichern bitte anmelden.': 'Please sign in to save.',
   'Ladezeiten der Seiten': 'Page load times',
   'letzte 24 Stunden': 'last 24 hours',
   'Der Verlauf beginnt mit der nächsten Seitenprüfung.': 'The history starts with the next page check.',
@@ -5762,6 +5750,27 @@ const AUF_DEUTSCH: Record<string, string> = {
   'Silver I': 'Silber I', 'Silver II': 'Silber II', 'Silver III': 'Silber III',
   'Platinum I': 'Platin I', 'Platinum II': 'Platin II', 'Platinum III': 'Platin III',
   'Diamond I': 'Diamant I', 'Diamond II': 'Diamant II', 'Diamond III': 'Diamant III',
+
+  // --------------------------------------------------------- Tierlist (/tierlist)
+  'No players found': 'Kein Spieler gefunden',
+  'All players assigned': 'Alle Spieler sind eingestuft',
+  'Drag players from the pool into the tiers to build your tier list':
+    'Zieh Spieler aus dem Pool in die Stufen, um deine Tierlist zu bauen',
+  'Your tier list is empty – add players below': 'Deine Tierlist ist noch leer – lege unten Spieler an',
+  'Sign in to save your tier list': 'Melde dich an, um deine Tierlist zu speichern',
+  'Until then it stays in this browser.': 'Bis dahin bleibt sie in diesem Browser.',
+  'Saved': 'Gespeichert',
+  'Title, for example “Solos 22 2026”': 'Titel, zum Beispiel „Solos 22. 2026“',
+  'You will find it in the dashboard under My archive.': 'Du findest sie im Dashboard unter Mein Archiv.',
+  'Saving did not work. Please try again in a moment.': 'Speichern hat nicht geklappt. Bitte gleich noch einmal versuchen.',
+  'The tier list you made as a guest is now saved to your account.':
+    'Die Tierlist, die du als Gast gebaut hast, liegt jetzt in deinem Konto.',
+  'Your account already has a tier list, so it was kept. The one you made as a guest is still in this browser.':
+    'Dein Konto hat schon eine Tierlist, sie bleibt. Die als Gast gebaute liegt weiter in diesem Browser.',
+  'Your guest tier list could not be saved to your account. It will be tried again next time you open the tier list.':
+    'Die Gast-Tierlist ließ sich nicht in deinem Konto sichern. Beim nächsten Öffnen der Tierlist wird es noch einmal versucht.',
+  'The duo could not be saved and was removed again.': 'Das Duo ließ sich nicht speichern und wurde wieder entfernt.',
+  'The trio could not be saved and was removed again.': 'Das Trio ließ sich nicht speichern und wurde wieder entfernt.',
 };
 
 /**

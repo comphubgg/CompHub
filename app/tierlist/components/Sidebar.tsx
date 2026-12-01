@@ -117,7 +117,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onLand={onLand}
             leerHinweis={leerHinweis}
             laedt={laedt}
-            disabled={createDisabled}
+            // Kein disabled mehr: auch Gaeste ziehen aus dem Pool (Betreiber, 1.12.2026). Gesperrt bleibt nur das Anlegen
+            // darunter (CreatePanel); Bearbeiten und Loeschen an der Kachel haengen ohnehin am Admin bzw. am eigenen Eintrag.
           />
         </div>
       </div>

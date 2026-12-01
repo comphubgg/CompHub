@@ -26,6 +26,10 @@ export const TIER_LABELS_DEFAULT: Record<'S'|'A'|'B'|'C'|'D'|'E'|'F', string> = 
 export const STORAGE_KEYS = {
   TIER_LISTS: 'tierlist:lists',
   CURRENT_LIST_ID: 'tierlist:currentListId',
+  /** Der Stand eines Gastes, je Modus ein Schluessel: tierlist:gast:solo, :duo, :trio (siehe storageService). */
+  GAST: 'tierlist:gast:',
+  /** Gesetzt, wenn ein Gast ueber "Speichern" zur Anmeldung geht - danach sagt die Seite, was mit seinem Stand geschah. */
+  GAST_ANMELDEN: 'tierlist:gast-anmelden',
 };
 
 export const TIER_COLORS: Record<string,string> = {

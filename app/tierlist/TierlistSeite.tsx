@@ -14,6 +14,8 @@ import {
   useSearch,
   useMode,
 } from './hooks';
+import type { Speicher } from './hooks/useTierList';
+import { ohneDubletten } from './utils/dubletten';
 
 // Services
 import { dataProvider, duoService, playerService, storageService } from './services';
@@ -96,12 +98,26 @@ function soloDuoPoolAus(j: Pick<TierlistStart, 'solo' | 'duo'>): { solo: any[]; 
  * start: der Startstand (Pool, Trios, Entfernt-Liste, Namensauskunft), den der Server gleich mit der Seite schickt (app/tierlist/page.tsx,
  * lib/tierlistStart) - dann steht der Pool, sobald die Seite im Browser laeuft, ohne eine weitere Anfrage. Fehlt er (der Server hatte ihn
  * noch nicht fertig), holt die Seite ihn selbst ueber /api/tierlist-start.
+ *
+ * ohneSitzung: der Server sah kein Anmelde-Cookie - dann ist der Besucher ein Gast, und die Seite nimmt gleich den Gast-Stand,
+ * statt erst auf die Pruefung der Anmeldung zu warten (die dauert zwei Anfragen; so lange stuende sonst die falsche Liste da).
  */
-export default function TierListPage({ start = null }: { start?: TierlistStart | null }) {
+export default function TierListPage({ start = null, ohneSitzung = false }: { start?: TierlistStart | null; ohneSitzung?: boolean }) {
   // 1. Always call component state hooks in deterministic order
   const isMounted = useIsMounted();
   const { user, previewMode, loading: anmeldungLaedt } = useAuth();
   const isGuest = !user;
+  /*
+   * Gaeste ziehen mit (Betreiber, 1.12.2026: "signed-out guests may drag players in the tierlist").
+   *
+   * Ihr Stand liegt getrennt von der Konto-Liste im Browser (storageService, Gast-Stand je Modus) und geht nie zum Server.
+   * Solange die Anmeldung noch geprueft wird, entscheidet der Hinweis des Servers; danach die Pruefung selbst.
+   */
+  const speicher: Speicher = user ? 'konto' : (anmeldungLaedt && !ohneSitzung ? 'konto' : 'gast');
+  /** Steht fest, dass niemand angemeldet ist? (Waehrend der Pruefung gilt noch niemand als Gast.) */
+  const gast = !user && !anmeldungLaedt;
+  const speicherRef = useRef(speicher);
+  speicherRef.current = speicher;
 
   // List initialization
   const [listId, setListId] = useState<string>('static-tierlist');
@@ -118,7 +134,7 @@ export default function TierListPage({ start = null }: { start?: TierlistStart |
   const { searchQuery, setSearchQuery, clearSearch } = useSearch();
 
   // Tier list state (stabiler Hook-Aufruf)
-  const tierListState = useTierList(listId, mode);
+  const tierListState = useTierList(listId, mode, speicher);
 
   /*
    * Ziehen und Ablegen ueber Pointer Events (hooks/useZeigerZiehen) statt
@@ -368,6 +384,8 @@ export default function TierListPage({ start = null }: { start?: TierlistStart |
   const [showImportTextArea, setShowImportTextArea] = useState(false);
   const [importText, setImportText] = useState('');
   const isInitialCloudSave = useRef(true);
+  /** Laeuft gerade die Uebernahme des Gast-Standes? Dann wartet das automatische Sichern (siehe unten). */
+  const gastUebernahmeLaeuft = useRef(false);
   const uploadStatusTimer = useRef<number | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -521,6 +539,8 @@ export default function TierListPage({ start = null }: { start?: TierlistStart |
     };
 
     const tryLoadCloud = async () => {
+      // Ein Gast hat keine Liste auf dem Server - nicht nachfragen (auch nicht jede Minute).
+      if (speicherRef.current === 'gast') { setKontoGeprueft(true); return; }
       try {
         const response = await fetch('/api/tierlists', { cache: 'no-store' });
         if (!response.ok) return;
@@ -741,11 +761,92 @@ export default function TierListPage({ start = null }: { start?: TierlistStart |
     if (!tierListState.entries.length) return;
 
     const timeout = window.setTimeout(() => {
+      // Sonst kaeme der Stand von vor der Uebernahme womoeglich nach ihr an; danach wird ohnehin neu gesichert.
+      if (gastUebernahmeLaeuft.current) return;
       void saveTierlistsToCloud();
     }, 1000);
 
     return () => window.clearTimeout(timeout);
   }, [darfSpeichern, tierListState.entries, tierListState.tierLabels, tierListState.listName]);
+
+  /*
+   * Nach dem Anmelden: den Stand, den man als Gast gezogen hat, aufs Konto holen (Betreiber, 1.12.2026).
+   *
+   * Nur wenn das Konto noch keine eigene Liste hat - also nichts eingestuft und nichts selbst angelegt (eine Liste, in der nur
+   * der Pool steht, zaehlt nicht; die entsteht schon beim blossen Oeffnen). Hat das Konto eine, bleibt sie, wie sie ist: nichts
+   * wird still ueberschrieben, und auch der Gast-Stand im Browser bleibt liegen. Kam der Gast ueber "Save" zur Anmeldung, sagt
+   * die Seite ihm, was geschah.
+   */
+  const [gastMeldung, setGastMeldung] = useState<'uebernommen' | 'behalten' | 'fehler' | null>(null);
+  const gastGeprueft = useRef(false);
+  useEffect(() => {
+    if (anmeldungLaedt || !user || gastGeprueft.current) return;
+    gastGeprueft.current = true;
+    let vonSpeichern = false;
+    try {
+      vonSpeichern = window.localStorage.getItem(STORAGE_KEYS.GAST_ANMELDEN) === '1';
+      window.localStorage.removeItem(STORAGE_KEYS.GAST_ANMELDEN);
+    } catch { /* ohne Merker keine Meldung */ }
+    const gastEintraege = storageService.getGastEintraege();
+    if (!gastEintraege.some((e: any) => e?.tier)) return;
+    gastUebernahmeLaeuft.current = true;
+    void (async () => {
+      try {
+        const antwort = await fetch('/api/tierlists', { cache: 'no-store' });
+        const daten = await antwort.json().catch(() => null);
+        if (!antwort.ok || !daten?.angemeldet) return;
+        const listen: any[] = Array.isArray(daten.lists) ? daten.lists : [];
+        const hauptId: string = daten.currentListId || 'static-tierlist';
+        const haupt = listen.find((l) => l?.listId === hauptId);
+        const eigene = (Array.isArray(haupt?.entries) ? haupt.entries : []) as any[];
+        if (eigene.some((e) => e?.tier || !e?.vonPool)) {
+          if (vonSpeichern) setGastMeldung('behalten');
+          return;
+        }
+        // Gast-Stand vorn: beim Zusammenlegen gewinnt der eingestufte Eintrag; die Pool-Eintraege des Kontos bleiben dabei
+        // (sonst lehnte der Server das Sichern ab - es saehe aus, als verschwaenden auf einmal die meisten Eintraege).
+        const uebernommen = {
+          ...(haupt ?? {}),
+          listId: hauptId,
+          listName: haupt?.listName || 'Tierlist',
+          tierLabels: haupt?.tierLabels || { ...TIER_LABELS_DEFAULT },
+          entries: ohneDubletten([...gastEintraege, ...eigene]),
+          updatedAt: Date.now(),
+        };
+        const alle = [...listen.filter((l) => l?.listId !== hauptId), uebernommen];
+        const gesichert = await fetch('/api/tierlists', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lists: alle, currentListId: hauptId }),
+        });
+        const ergebnis = await gesichert.json().catch(() => null);
+        if (!gesichert.ok || !ergebnis?.success) { setGastMeldung('fehler'); return; }
+        storageService.saveTierLists(alle);
+        storageService.setCurrentListId(hauptId);
+        setListId(hauptId);
+        window.dispatchEvent(new Event('tierlist-cloud-sync'));
+        setGastMeldung('uebernommen');
+      } catch {
+        setGastMeldung('fehler');
+      } finally {
+        gastUebernahmeLaeuft.current = false;
+      }
+    })();
+  }, [anmeldungLaedt, user]);
+  useEffect(() => {
+    if (!gastMeldung) return;
+    const uhr = window.setTimeout(() => setGastMeldung(null), 12000);
+    return () => window.clearTimeout(uhr);
+  }, [gastMeldung]);
+
+  /** Zur Anmeldung und danach zurueck in die Tierlist, im selben Modus. */
+  const anmeldeZiel = (): string => {
+    const pfad = typeof window !== 'undefined' ? window.location.pathname : '';
+    return `/sign-in?weiter=${encodeURIComponent(/^\/tierlist(\/(solos|duos|trios))?$/.test(pfad) ? pfad : '/tierlist')}`;
+  };
+  const zurAnmeldung = () => {
+    try { window.localStorage.setItem(STORAGE_KEYS.GAST_ANMELDEN, '1'); } catch { /* dann ohne Meldung danach */ }
+  };
 
   const readFileAsText = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -1202,7 +1303,7 @@ export default function TierListPage({ start = null }: { start?: TierlistStart |
         void duoService.createDuo(player1, player2, countryCode1, countryCode2).then((gespeichert) => {
           if (gespeichert) return;
           tierListState.loescheEintraege(new Set([duoId]));
-          if (typeof window !== 'undefined') window.alert(txt('Das Duo ließ sich nicht speichern und wurde wieder entfernt.'));
+          if (typeof window !== 'undefined') window.alert(txt('The duo could not be saved and was removed again.'));
         });
       } else {
         duo = {
@@ -1273,7 +1374,7 @@ export default function TierListPage({ start = null }: { start?: TierlistStart |
 
         } catch (fehler) {
           tierListState.loescheEintraege(new Set([trio.id]));
-          if (typeof window !== 'undefined') window.alert((fehler as Error)?.message || txt('Das Trio ließ sich nicht speichern und wurde wieder entfernt.'));
+          if (typeof window !== 'undefined') window.alert((fehler as Error)?.message || txt('The trio could not be saved and was removed again.'));
         }
       })();
       return;
@@ -1376,7 +1477,7 @@ export default function TierListPage({ start = null }: { start?: TierlistStart |
   if (!isMounted) return <TierlistGeruest />;
 
   /*
-   * Laedt die Liste noch? Dann Platzhalter-Kacheln statt "Deine Tierlist ist noch leer".
+   * Laedt die Liste noch? Dann Platzhalter-Kacheln statt "Your tier list is empty".
    *
    * Der Hinweis stand vorher schon da, waehrend Pool und eigene Liste noch unterwegs waren (Betreiber, 30.11.2026: "es dauert
    * bis zu 30 Sekunden, bis es normal laedt"). Jetzt erst, wenn der Pool da ist und - angemeldet - die Liste vom Konto.
@@ -1403,7 +1504,7 @@ export default function TierListPage({ start = null }: { start?: TierlistStart |
               className={`tierlist-button ${ablegenOffen ? 'tierlist-button-primary' : 'tierlist-button-secondary'}`}
               onClick={() => { setAblegenOffen((v) => !v); setAblegenStand(null); }}
             >
-              <T>Speichern</T>
+              <T>Save</T>
             </button>
             <div className="tierlist-controls">
               <button
@@ -1435,7 +1536,15 @@ export default function TierListPage({ start = null }: { start?: TierlistStart |
                 Solo
               </button>
             </div>
-            {ablegenOffen && (
+            {/* Ein Gast sichert nicht: "Save" fuehrt zur Anmeldung und danach zurueck hierher (siehe Uebernahme oben). */}
+            {ablegenOffen && gast && (
+              <div role="status" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10, flexBasis: '100%' }}>
+                <span style={{ color: '#fbbf24', fontWeight: 600 }}><T>Sign in to save your tier list</T></span>
+                <span style={{ color: '#94a3b8', fontSize: 13 }}><T>Until then it stays in this browser.</T></span>
+                <a href={anmeldeZiel()} onClick={zurAnmeldung} className="tierlist-button tierlist-button-primary"><T>Sign in</T></a>
+              </div>
+            )}
+            {ablegenOffen && !gast && (
               <form
                 style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10, flexBasis: '100%' }}
                 onSubmit={(e) => { e.preventDefault(); void unterTitelAblegen(); }}
@@ -1443,18 +1552,38 @@ export default function TierListPage({ start = null }: { start?: TierlistStart |
                 <input
                   value={ablegenTitel}
                   onChange={(e) => { setAblegenTitel(e.target.value); setAblegenStand(null); }}
-                  placeholder={txt('Titel, zum Beispiel „Solos 22. 2026“')}
+                  placeholder={txt('Title, for example “Solos 22 2026”')}
                   maxLength={80}
                   autoFocus
                   style={{ minWidth: 240, padding: '8px 12px', borderRadius: 8, border: '1px solid #3f3f46', background: '#0a0a0a', color: '#e2e8f0', fontSize: 14 }}
                 />
                 <button type="submit" disabled={!ablegenTitel.trim() || isCloudSaving} className="tierlist-button tierlist-button-primary">
-                  <T>Speichern</T>
+                  <T>Save</T>
                 </button>
-                {ablegenStand === 'ok' && <span style={{ color: '#4ade80', fontWeight: 600 }}><T>Gespeichert</T> ✓ <span style={{ color: '#94a3b8', fontWeight: 400 }}><T>Du findest sie im Dashboard unter Mein Archiv.</T></span></span>}
-                {ablegenStand === 'fehler' && <span style={{ color: '#f87171' }}><T>Speichern hat nicht geklappt. Bitte gleich noch einmal versuchen.</T></span>}
-                {ablegenStand === 'anmelden' && <span style={{ color: '#fbbf24' }}><T>Zum Speichern bitte anmelden.</T></span>}
+                {ablegenStand === 'ok' && <span style={{ color: '#4ade80', fontWeight: 600 }}><T>Saved</T> ✓ <span style={{ color: '#94a3b8', fontWeight: 400 }}><T>You will find it in the dashboard under My archive.</T></span></span>}
+                {ablegenStand === 'fehler' && <span style={{ color: '#f87171' }}><T>Saving did not work. Please try again in a moment.</T></span>}
+                {ablegenStand === 'anmelden' && (
+                  <span style={{ color: '#fbbf24' }}>
+                    <T>Sign in to save your tier list</T>{' '}
+                    <a href={anmeldeZiel()} onClick={zurAnmeldung} style={{ textDecoration: 'underline' }}><T>Sign in</T></a>
+                  </span>
+                )}
               </form>
+            )}
+            {gastMeldung && (
+              <div
+                role="status"
+                style={{
+                  marginTop: 10, flexBasis: '100%', fontSize: 14,
+                  color: gastMeldung === 'uebernommen' ? '#4ade80' : gastMeldung === 'behalten' ? '#fbbf24' : '#f87171',
+                }}
+              >
+                <T>{gastMeldung === 'uebernommen'
+                  ? 'The tier list you made as a guest is now saved to your account.'
+                  : gastMeldung === 'behalten'
+                    ? 'Your account already has a tier list, so it was kept. The one you made as a guest is still in this browser.'
+                    : 'Your guest tier list could not be saved to your account. It will be tried again next time you open the tier list.'}</T>
+              </div>
             )}
             {/* Der Dateiimport ist entfernt.
                 Eine Tierlist aus einer fremden Datei zu laden hat sich nicht
@@ -1507,21 +1636,20 @@ export default function TierListPage({ start = null }: { start?: TierlistStart |
           /*
            * Warum nichts dasteht - statt "All players assigned".
            *
-           * Die Tierlist haengt am Konto. Wer nicht angemeldet ist, sieht
-           * deshalb eine leere Liste, und das sah bisher aus wie ein
-           * Datenverlust ("Ich sehe einfach keinen einzigen Spieler in der
-           * Tierlist, das ist ein Disaster").
+           * Eine ganz leere Liste sah frueher aus wie ein Datenverlust ("Ich
+           * sehe einfach keinen einzigen Spieler in der Tierlist, das ist ein
+           * Disaster").
            */
           laedt={laedtNoch}
+          // Ein Gast wird zum Ziehen eingeladen, nicht mehr zum Anmelden - einsortieren darf er jetzt auch ohne Konto.
           leerHinweis={tierListState.entries.length === 0 && !laedtNoch
             ? (isGuest
-              ? 'Melde dich an, um deine Tierlist zu sehen'
-              : 'Deine Tierlist ist noch leer - lege unten Spieler an')
+              ? 'Drag players from the pool into the tiers to build your tier list'
+              : 'Your tier list is empty – add players below')
             : undefined}
-          // Ohne Anmeldung nichts anlegen: ein Gast kann seinen Stand
-          // ohnehin nicht behalten - die Liste haengt am Konto. Was er
-          // anlegt, waere beim naechsten Aufruf weg, und das sieht nach
-          // einem Fehler aus.
+          // Ohne Anmeldung nichts anlegen: Neue Spieler, Duos und Trios
+          // gehoeren zu einem Konto. Ziehen darf ein Gast trotzdem - das
+          // regelt der Pool selbst, nicht dieser Schalter.
           createDisabled={previewMode || isGuest}
         />
       </div>
