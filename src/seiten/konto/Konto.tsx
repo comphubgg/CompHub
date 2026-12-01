@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate } from 'react-router-dom';
+import Fusszeile from '../../ds/Fusszeile';
 import Kopf, { abmelden } from '../../teile/Kopf';
 import { Glas } from '../../teile/Glas';
 import { useWer } from '../../teile/Anmeldung';
@@ -62,6 +63,7 @@ export default function KontoSeite() {
           <Route path="classic" element={<Rahmen pfad="/account" titel="Account (classic)" />} />
         </Routes>
       </main>
+      <Fusszeile />
     </div>
   );
 }

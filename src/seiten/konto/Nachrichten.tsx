@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import Fusszeile from '../../ds/Fusszeile';
 import Kopf from '../../teile/Kopf';
 import { Glas } from '../../teile/Glas';
 import { useWer } from '../../teile/Anmeldung';
@@ -168,6 +169,7 @@ export default function Nachrichten() {
           </div>
         )}
       </main>
+      <Fusszeile />
     </div>
   );
 }

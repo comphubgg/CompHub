@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Kopf from '../teile/Kopf';
+import Fusszeile from './Fusszeile';
 import { BEREICHE, aktiveSeite, type BereichInfo, type Seite } from './seiten';
 
 /*
@@ -129,6 +130,7 @@ export default function Schale({ bereich, children, ohneRand = false }: { bereic
       <Kopf bereich={bereich} />
       <Leiste bereich={b} />
       <main className={ohneRand ? '' : 'px-4 py-7 lg:px-8'}>{children}</main>
+      <Fusszeile />
     </div>
   );
 }

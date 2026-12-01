@@ -5,6 +5,7 @@ import { dauer, useJetzt } from '../ds/Bausteine';
 import { sucheOeffnen } from '../ds/Suche';
 import { useWer } from '../teile/Anmeldung';
 import { useLive } from './streamer/live';
+import { EpicZeile } from '../ds/Fusszeile';
 
 /*
  * Der Startbildschirm, neu (Betreiber, 27.11.2026: "du kannst wirklich ultimativ viel Besseres daraus machen ... ich will nichts 1:1 gleich
@@ -256,9 +257,10 @@ export default function Start() {
             : <button type="button" onClick={() => oeffnen('konto')} className="h-9 rounded-full bg-white px-5 text-sm font-bold text-black transition hover:bg-sky-300">Sign in</button>}
         </div>
       </motion.div>
-      <motion.p initial={{ opacity: 0 }} animate={{ opacity: ziel !== null ? 0 : 1 }} transition={{ delay: 1 }} className="pointer-events-none absolute inset-x-0 bottom-3 hidden text-center text-[11px] uppercase tracking-[0.3em] text-white/35 md:block">
+      <motion.p initial={{ opacity: 0 }} animate={{ opacity: ziel !== null ? 0 : 1 }} transition={{ delay: 1 }} className="pointer-events-none absolute inset-x-0 bottom-9 hidden text-center text-[11px] uppercase tracking-[0.3em] text-white/35 md:block">
         ← → choose · Enter open
       </motion.p>
+      <EpicZeile className="pointer-events-none absolute inset-x-0 bottom-2 z-10 mx-auto max-w-3xl px-4 text-center" />
     </main>
   );
 }
