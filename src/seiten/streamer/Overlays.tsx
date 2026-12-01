@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { Bild, Laedt, Marke } from '../../ds/Bausteine';
 import { useWer } from '../../teile/Anmeldung';
 import { ARTEN, FREIE_ARTEN, darfArt, overlayAdresse } from './ov/OverlayGeruest';
-import { KopierFeld, ObsSchritte, obsGroesse, type OverlayGroesse } from './ov/Bausteine';
+import { KopierFeld, ObsSchritte } from './ov/Bausteine';
 import { customParamUrl, STANDARD as CUSTOM_STANDARD } from './ov/custom/Baukasten';
 import { REIHENFOLGE, probeVon, useProbeDaten } from './ov/proben';
 import HubLink from './ov/Link';
@@ -70,7 +70,6 @@ export default function Overlays() {
   const [start] = useState(() => Date.now() + 2 * 3_600_000 + 14 * 60_000);
   const meine = useMeineOverlays(zugang.nutzer);
   const partner = usePartner();
-  const [groessen, setGroessen] = useState<Record<string, OverlayGroesse>>({});
 
   const arten = useMemo(() => REIHENFOLGE.map((k) => ARTEN.find((a) => a.schluessel === k)).filter((a): a is Art => Boolean(a && !a.versteckt)), []);
   const [wahl, setWahl] = useState<string>(() => {
@@ -85,7 +84,12 @@ export default function Overlays() {
   const frei = darfArt(zugang, a.schluessel);
   const istCustom = a.schluessel === 'custom';
   const eigene = (meine ?? []).filter((o) => o.typ === a.schluessel);
-  const obs = obsGroesse(groessen[a.schluessel] ?? null);
+  /*
+   * Die OBS-Groesse: immer die volle Flaeche der Art (1920 x 1080) - jedes Overlay setzt sich darauf selbst an seinen Platz. Vorher stand hier
+   * die gemessene Groesse der BEISPIEL-Vorschau (z. B. Offspawn 300 x 100, Qual line 230 x 70) - fuer ein eigenes Overlay mit groesserer
+   * Schrift oder anderer Position zu klein und im Stream abgeschnitten; die Baukaesten sagten gleichzeitig 1920 x 1080.
+   */
+  const obs = a.obs;
   const probe = probeVon(a.schluessel, daten, start);
   const neuPfad = a.ohneCup ? a.pfad : `${a.pfad}?neu=1`;
   const hatAdresse = frei && (eigene.length > 0 || istCustom);
@@ -170,8 +174,7 @@ export default function Overlays() {
             </div>
             <AnimatePresence mode="wait">
               <motion.div key={a.schluessel} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
-                <ProbeBuehne probe={probe} titel={a.titel} maxMass={2.4} className="aspect-video w-full"
-                  onGroesse={(g) => setGroessen((alt) => (alt[a.schluessel]?.w === g.w && alt[a.schluessel]?.h === g.h && alt[a.schluessel]?.x === g.x ? alt : { ...alt, [a.schluessel]: g }))}>
+                <ProbeBuehne probe={probe} titel={a.titel} maxMass={2.4} className="aspect-video w-full">
                   {!frei && (
                     <div className="absolute inset-0 grid place-items-center bg-grund/55 backdrop-blur-[2px]">
                       <div className="text-center">
@@ -251,7 +254,8 @@ export default function Overlays() {
           </div>
 
           <div className="fl-fest p-5 text-xs leading-relaxed text-white/55 lg:col-span-2 2xl:col-span-1">
-            <p><b className="text-white/80">Crisp at 1080p.</b> Never stretch the source in OBS – use the overlay's own size setting. Blurry text almost always means the source was scaled.</p>
+            <p><b className="text-white/80">Always 1920 × 1080.</b> Every overlay places itself on the full source – a smaller source cuts it off.</p>
+            <p className="mt-2"><b className="text-white/80">Crisp at 1080p.</b> Never stretch the source in OBS – use the overlay's own size setting. Blurry text almost always means the source was scaled.</p>
             <p className="mt-2"><b className="text-white/80">Transparent by default.</b> Leave the custom CSS field in OBS empty.</p>
             <p className="mt-2"><b className="text-white/80">Every overlay you saved</b> is in your archive – <Link to="/streamer/vip#archiv" className="text-akz hover:brightness-125">VIP → My archive</Link>.</p>
           </div>
