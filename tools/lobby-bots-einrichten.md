@@ -236,21 +236,23 @@ muss, Regeln fuer die "Key is set"-Nachricht.
 Auf dem Server:
 
 ```
-cd /opt/comphub && docker compose exec -T lobby node scripts/lobby-dienst.mjs --probe-zwei
+cd /opt/comphub && docker compose exec -T lobby node scripts/lobby-dienst.mjs --probe-zwei 2>&1 | grep PROBE
 ```
 
 Ganz unten steht eine Tabelle: jeder Versuch ohne Befoerderung mit Epics Antwort, ob ein Mitglied den Schluessel lesen kann, ob er nach
 Rueckgabe/Verlassen bleibt, ob Emotes ohne Besitz gehen. Steht dort `ERGEBNIS ohne Befoerderung | MOEGLICH`: unter "Lobby bot settings" das
 Haekchen "Party leader must promote the bot" entfernen - dann faellt der Schritt in DM und /cup weg.
 
-Mit dir als Spieler (dein eigenes Konto nur als Gegenueber, nie als Bot - vorher CompHub1 in Fortnite als Freund hinzufuegen, in Fortnite in
-einer Party sitzen):
+Mit dir als Spieler (dein eigenes Konto nur als Gegenueber, nie als Bot). In Fortnite in der Lobby sein, dann auf dem Server:
 
 ```
-cd /opt/comphub && docker compose exec -T lobby node scripts/lobby-dienst.mjs --probe-spieler <deine Epic-Id>
+cd /opt/comphub && docker compose exec -T lobby node scripts/lobby-dienst.mjs --probe-spieler <deine Epic-Id> 2>&1 | grep PROBE
 ```
 
-Das Programm sagt an, wann du was klickst (Beitrittsanfrage annehmen, "Promote to Party Leader"). Am Ende: Screenshot der Tabelle schicken.
+Das Programm sagt an, wann du was klickst: Freundschaftsanfrage von CompHub1 annehmen (schickt der Bot selbst, falls ihr noch keine Freunde
+seid), "CompHub1 moechte deiner Party beitreten" annehmen, CompHub1 zum Partyleiter befoerdern. Am Ende: Screenshot der Tabelle schicken.
+Waehrend einer Probe meldet der Lobby-Dienst die benutzten Bots ab (zwei Anmeldungen desselben Kontos stoeren sich) und danach von selbst
+wieder an - spaetestens nach 15 Minuten. Anderer Bot: `--bot 3` anhaengen.
 
 ## Konto verbinden in Discord (Kategorie CONNECT ACCOUNT)
 

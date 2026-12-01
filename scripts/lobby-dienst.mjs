@@ -138,6 +138,25 @@ function httpProtokoll(name) {
   return (e) => plog(`HTTP [${name}] ${e.m} ${e.p} -> ${e.s}${e.code ? ` ${e.code}` : ''}${e.fehler ? ` ${e.fehler}` : ''} (${e.ms ?? '-'} ms)`);
 }
 
+/**
+ * Die Bots der Probe im laufenden Dienst abmelden (HTTP /probe im selben Container) - sonst stoeren sich zwei Anmeldungen desselben Kontos.
+ * -> async Funktion, die sie dem Dienst zurueckgibt. Laeuft kein Dienst, gibt es nichts zu tun.
+ */
+async function dienstPause(nrs) {
+  const headers = { 'Content-Type': 'application/json', ...(GEHEIM ? { Authorization: `Bearer ${GEHEIM}` } : {}) };
+  const rufen = (an) => fetch(`http://127.0.0.1:${PORT}/probe`, { method: 'POST', headers, body: JSON.stringify({ bots: nrs, an }), signal: AbortSignal.timeout(30_000) });
+  const liste = nrs.join(' + ');
+  let r;
+  try { r = await rufen(true); } catch { plog(`PROBE Dienst: nicht erreichbar - Bot ${liste} ist nur in der Probe angemeldet`); return async () => {}; }
+  if (r.status === 409) { const j = await r.json().catch(() => ({})); throw new Error(`Dienst: ${j.fehler ?? 'Bot beschaeftigt'} - gleich nochmal versuchen`); }
+  if (!r.ok) { plog(`PROBE Dienst: Pause geht nicht (HTTP ${r.status}) - der Dienst bleibt mit Bot ${liste} angemeldet, das kann die Probe stoeren`); return async () => {}; }
+  plog(`PROBE Dienst: Bot ${liste} fuer die Probe im Dienst abgemeldet (kommt danach von selbst zurueck)`);
+  await warte(2000);
+  return async () => {
+    try { await rufen(false); plog(`PROBE Dienst: Bot ${liste} wieder im Dienst`); } catch { plog('PROBE Dienst: Rueckgabe nicht erreicht - der Dienst meldet die Bots nach 15 Minuten von selbst wieder an'); }
+  };
+}
+
 async function lobbyMeta(c, party) {
   const roh = await c.getRawFortniteParty(party.id);
   return {
@@ -157,7 +176,9 @@ async function probeEins() {
   plog(`PROBE eins: Bot ${kurz(z.accountId)}, Testschluessel "${KEY}"`);
   const { c } = await botClient(z, { protokoll: httpProtokoll('bot') });
   let ok = true;
+  let zurueck = async () => {};
   try {
+    if (z.nr) zurueck = await dienstPause([z.nr]);
     await schritt('anmelden (device auth, XMPP + STOMP, ohne andere Sitzungen zu beenden)', async () => {
       await c.login();
       return { konto: kurz(c.user.self.id), name: c.user.self.displayName, xmpp: c.xmpp.isConnected, stomp: c.stomp.isConnected, freunde: c.friend.list.size, partyBuild: c.config.partyBuildId };
@@ -177,8 +198,9 @@ async function probeEins() {
     });
     await schritt('Schluessel leeren', async () => { await c.party.setCustomMatchmakingKey(''); const n = await lobbyMeta(c, c.party); return { customKey: n.customKey }; });
     await schritt('Party verlassen', async () => { await c.party.leave(false); const s = await c.eosParty.getUserState(); return { party: c.party ? 'noch da' : 'keine', eosAktuell: s?.current ? kurz(s.current.id) : null }; });
-  } catch { ok = false; } finally {
+  } catch (e) { ok = false; plog(`PROBE abgebrochen: ${fehlerText(e) || e?.constructor?.name}`); } finally {
     await schritt('abmelden (nur eigene Sitzungen)', () => c.logout()).catch(() => {});
+    await zurueck();
   }
   await probeEnde(ok);
 }
@@ -219,10 +241,13 @@ async function probeZwei() {
   const zeile = (frage, antwort, beleg = '') => { tabelle.push([frage, antwort, beleg]); plog(`PROBE | ${frage} | ${antwort}${beleg ? ` | ${beleg}` : ''}`); };
   /** Einen Versuch ausfuehren: -> 'erlaubt' | 'verboten (<Epic-Code>)' | 'Fehler (...)'. */
   const versuch = async (fn) => { try { await fn(); return 'erlaubt'; } catch (e) { const code = e?.code ?? e?.response?.data?.errorCode ?? ''; return /forbidden|permission|not_leader|PartyPermission/i.test(`${code} ${e?.constructor?.name}`) ? `verboten (${code || e?.constructor?.name})` : `Fehler (${fehlerText(e) || e?.constructor?.name})`; } };
-  const keyBei = async (c) => (await c.getRawFortniteParty(c.party.id).catch(() => null))?.meta?.['Default:CustomMatchKey_s'] ?? null;
-  const captain = async (c) => (await c.getRawFortniteParty(c.party.id).catch(() => null))?.members?.find((m) => m.role === 'CAPTAIN')?.account_id ?? null;
+  // c.party kann nach einem Mitgliederwechsel kurz fehlen - dann null statt TypeError (der sonst die ganze Probe ohne Grund abbricht).
+  const keyBei = async (c) => (c.party ? (await c.getRawFortniteParty(c.party.id).catch(() => null))?.meta?.['Default:CustomMatchKey_s'] ?? null : null);
+  const captain = async (c) => (c.party ? (await c.getRawFortniteParty(c.party.id).catch(() => null))?.members?.find((m) => m.role === 'CAPTAIN')?.account_id ?? null : null);
   let ok = true;
+  let zurueck = async () => {};
   try {
+    zurueck = await dienstPause([z[0].nr, z[1].nr]);
     await schritt('beide anmelden', async () => { await Promise.all([a.login(), b.login()]); return { A: a.user.self.displayName, B: b.user.self.displayName }; });
     await schritt('Freundschaft A <-> B', async () => {
       if (a.friend.list.has(b.user.self.id)) return 'schon Freunde';
@@ -304,14 +329,31 @@ async function probeZwei() {
     // 5. Leiter zurueck an A, Schluessel noch da? Dann B geht - Schluessel noch da?
     await schritt('B gibt den Leiter an A zurueck', async () => { await b.party.promote(a.user.self.id); await warte(3000); return { leiterA: a.party?.me?.isLeader }; });
     zeile('Schluessel nach Rueckgabe des Leiters (A ist fnbr, kein echtes Fortnite)', (await keyBei(a)) === KEY ? 'bleibt' : 'WEG');
+    // Die Lobby-Id vorher merken: nach dem Gehen kann a.party kurz fehlen oder eine neue Party sein (fnbr baut sie dann neu auf).
+    const lobbyVorher = a.party?.id;
     await schritt('B verlaesst die Party', async () => { await b.party.leave(false); await warte(3000); return 'raus'; });
-    zeile('Schluessel nachdem der Bot gegangen ist', (await keyBei(a)) === KEY ? 'bleibt' : 'WEG');
-    if ((await keyBei(a)) !== KEY) ok = false;
-    await schritt('A raeumt auf (Schluessel leeren, Party verlassen)', async () => { await a.party.setCustomMatchmakingKey('').catch(() => {}); await a.party.leave(false); return 'raus'; });
-  } catch { ok = false; } finally {
+    for (let i = 0; i < 5 && !a.party; i++) await warte(1000);
+    const lage = !a.party ? 'a.party fehlt' : a.party.id === lobbyVorher ? 'A in derselben Lobby' : `A in neuer Lobby ${kurz(a.party.id)}`;
+    try {
+      const raw = await a.getRawFortniteParty(a.party?.id ?? lobbyVorher);
+      const k = raw?.meta?.['Default:CustomMatchKey_s'] ?? null;
+      zeile('Schluessel nachdem der Bot gegangen ist', k === KEY ? 'bleibt' : 'WEG', `${lage}, gelesen aus Lobby ${kurz(raw?.id ?? lobbyVorher)}`);
+      if (k !== KEY) ok = false;
+    } catch (e) {
+      zeile('Schluessel nachdem der Bot gegangen ist', `Fehler (${fehlerText(e) || e?.constructor?.name})`, lage);
+      ok = false;
+    }
+    await schritt('A raeumt auf (Schluessel leeren, Party verlassen)', async () => {
+      if (!a.party) return 'keine Party mehr';
+      await a.party.setCustomMatchmakingKey('').catch(() => {});
+      await a.party.leave(false);
+      return 'raus';
+    });
+  } catch (e) { ok = false; plog(`PROBE abgebrochen: ${fehlerText(e) || e?.constructor?.name}`); } finally {
     plog('PROBE TABELLE (Frage | Antwort | Beleg):');
     for (const [f, r, beleg] of tabelle) plog(`PROBE   ${f.padEnd(70)} ${r}${beleg ? `  (${beleg})` : ''}`);
     await Promise.all([a.logout().catch(() => {}), b.logout().catch(() => {})]);
+    await zurueck();
   }
   await probeEnde(ok);
 }
@@ -327,7 +369,9 @@ async function probeZwei() {
  */
 async function probeSpieler() {
   const ziel = String(arg('--probe-spieler') ?? '').replace(/-/g, '').toLowerCase();
-  const z = (await zugaengeLaden())[0];
+  const alle = await zugaengeLaden();
+  // --bot N: ein anderer Bot als LOBBY_BOT_1
+  const z = alle.find((x) => x.nr === Number(arg('--bot'))) ?? alle[0];
   if (!z || !HEX32.test(ziel)) { plog('PROBE spieler: braucht LOBBY_BOT_1 und --probe-spieler <32-stellige Epic-Id des Spielers>'); await probeEnde(false); }
   const KEY = arg('--schluessel') || `chprobe${crypto.randomInt(1000, 9999)}`;
   const { c } = await botClient(z, { protokoll: httpProtokoll('bot') });
@@ -336,20 +380,37 @@ async function probeSpieler() {
   const keyJetzt = async () => (await c.getRawFortniteParty(c.party.id).catch(() => null))?.meta?.['Default:CustomMatchKey_s'] ?? null;
   const captain = async () => (await c.getRawFortniteParty(c.party.id).catch(() => null))?.members?.find((m) => m.role === 'CAPTAIN')?.account_id ?? null;
   let ok = true;
+  let zurueck = async () => {};
   try {
+    zurueck = await dienstPause([z.nr]);
     await schritt('anmelden', async () => { await c.login(); return c.user.self.displayName; });
-    if (!c.friend.list.has(ziel)) { zeile('Spieler ist Freund des Bots', 'nein - erst den Bot in Fortnite als Freund hinzufuegen'); throw new Error('kein Freund'); }
+    const bot = c.user.self.displayName;
+    plog(`PROBE >>> Spieler: sei in Fortnite in der Lobby (Hauptmenue), am besten allein in deiner Party - du bist dann Partyleiter.`);
+    // Noch kein Freund: der Bot schickt selbst die Anfrage (eine Anfrage des Spielers lehnt der laufende Dienst ab, wenn der Spieler nicht zugeteilt ist).
+    if (!c.friend.list.has(ziel)) {
+      const offen = c.friend.pendingList.find((p) => p.id === ziel);
+      if (offen?.direction === 'INCOMING') await schritt('offene Anfrage des Spielers annehmen', async () => { await offen.accept(); return 'angenommen'; });
+      else if (!offen) await schritt('Freundschaftsanfrage an den Spieler', async () => { await c.friend.add(ziel); return 'geschickt'; });
+      const t = Date.now();
+      if (!c.friend.list.has(ziel)) plog(`PROBE >>> Spieler: Nimm in Fortnite die Freundschaftsanfrage von ${bot} an (Freunde-Symbol > Anfragen > annehmen) - ich warte 3 Minuten`);
+      while (!c.friend.list.has(ziel) && Date.now() - t < 180_000) await warte(500);
+      zeile('Spieler ist Freund des Bots', c.friend.list.has(ziel) ? `ja (neu, nach ${Math.round((Date.now() - t) / 1000)} s)` : 'nein (3 Minuten)');
+      if (!c.friend.list.has(ziel)) throw new Error('Freundschaftsanfrage nicht angenommen');
+      // Die Presence (Party des Spielers) kommt kurz nach der Freundschaft.
+      const t2 = Date.now();
+      while (!c.friend.list.get(ziel)?.party && Date.now() - t2 < 15_000) await warte(500);
+    } else zeile('Spieler ist Freund des Bots', 'ja (schon vorher)');
     if (c.party) await c.party.leave(false).catch(() => {});
     const pp = c.friend.list.get(ziel)?.party;
     zeile('Presence des Spielers: Party / privat / Build', pp ? `${pp.id ? 'ja' : 'nein'} / ${pp.isPrivate} / ${pp.buildId ?? '-'}` : 'keine');
     if (pp?.buildId && /^1:3:\d+$/.test(String(pp.buildId))) c.config.partyBuildId = String(pp.buildId);
     let inv = null;
     c.on('party:invite', (i) => { if (i.sender?.id === ziel) inv = i; });
-    plog(`PROBE >>> Spieler: in Fortnite die Benachrichtigung "${c.user.self.displayName} moechte deiner Party beitreten" ANNEHMEN (60 s)`);
+    plog(`PROBE >>> Spieler: gleich kommt in Fortnite die Benachrichtigung "${bot} moechte deiner Party beitreten" - ANNEHMEN (90 s). Das ist NICHT die Freundschaftsanfrage.`);
     await c.sendRequestToJoin(ziel);
     const t0 = Date.now();
-    while (!inv && Date.now() - t0 < 60_000) await warte(250);
-    zeile('Beitrittsanfrage angenommen (Fortnite schickt Einladung)', inv ? `ja, nach ${Math.round((Date.now() - t0) / 1000)} s` : 'nein (60 s)');
+    while (!inv && Date.now() - t0 < 90_000) await warte(250);
+    zeile('Beitrittsanfrage angenommen (Fortnite schickt Einladung)', inv ? `ja, nach ${Math.round((Date.now() - t0) / 1000)} s` : 'nein (90 s)');
     if (!inv) throw new Error('nicht angenommen');
     await inv.accept();
     const lobby = await c.getRawFortniteParty(c.party.id);
@@ -363,7 +424,7 @@ async function probeSpieler() {
     zeile('ohne Befoerderung: uebernimmt der Client des Leiters den Schluessel aus der Mitglieds-Meta?', (await keyJetzt()) === KEY ? 'JA' : 'nein');
     await c.party.me.sendPatch({ 'Default:CustomMatchKey_s': '' }).catch(() => {});
     // Mit Befoerderung
-    plog(`PROBE >>> Spieler: in Fortnite ${c.user.self.displayName} anwaehlen -> "Promote to Party Leader" (90 s)`);
+    plog(`PROBE >>> Spieler: ${bot} ist jetzt in deiner Party. In Fortnite ${bot} in der Lobby anwaehlen -> "Zum Partyleiter befoerdern" / "Promote to Party Leader" (90 s)`);
     try { await c.party.sendMessage(`Probe: please promote ${c.user.self.displayName} to party leader`); } catch { /* egal */ }
     const t1 = Date.now();
     while (!c.party?.me?.isLeader && Date.now() - t1 < 90_000) await warte(250);
@@ -375,6 +436,7 @@ async function probeSpieler() {
     await warte(1500);
     zeile('Schluessel als Leiter setzen', `${r2}; bei Epic: ${(await keyJetzt()) === KEY ? 'stimmt' : 'fehlt'}`);
     if ((await keyJetzt()) !== KEY) ok = false;
+    plog(`PROBE >>> Spieler: nichts tun - ${bot} gibt dir den Partyleiter gleich zurueck.`);
     await c.party.promote(ziel);
     await warte(6000);
     zeile('Schluessel 6 s nachdem der echte Client den Leiter zurueckbekam', (await keyJetzt()) === KEY ? 'bleibt' : 'WEG (Client hat ihn ueberschrieben)');
@@ -384,8 +446,9 @@ async function probeSpieler() {
     await c.party?.leave(false).catch(() => {});
     plog('PROBE TABELLE (Frage | Antwort):');
     for (const [f, r] of tabelle) plog(`PROBE   ${f.padEnd(80)} ${r}`);
-    plog('PROBE >>> Spieler: den Custom-Schluessel in Fortnite wieder leeren (Einstellungen > Spiel), falls er geblieben ist.');
+    plog('PROBE >>> Spieler: den Custom-Schluessel in Fortnite wieder leeren (Einstellungen > Spiel), falls er geblieben ist. Dann Screenshot dieser Tabelle schicken.');
     await c.logout().catch(() => {});
+    await zurueck();
   }
   await probeEnde(ok);
 }
@@ -576,7 +639,7 @@ async function dienst() {
 
   const BACKOFF = [30_000, 120_000, 300_000, 900_000];
   async function anmelden(b) {
-    if (b.anmeldenLaeuft) return;
+    if (b.anmeldenLaeuft || b.zustand === 'probe') return;
     b.anmeldenLaeuft = true;
     b.zustand = 'anmelden';
     try {
@@ -982,6 +1045,38 @@ async function dienst() {
     const u = new URL(req.url, 'http://x');
     if (GEHEIM && req.headers.authorization !== `Bearer ${GEHEIM}`) { res.writeHead(401).end(); return; }
     if (u.pathname === '/status') return json(res, 200, status());
+    // Proben (--probe, --probe-zwei, --probe-spieler per "docker compose exec" im selben Container) melden sich mit denselben Bot-Konten an. Zwei
+    // Anmeldungen desselben Kontos stoeren sich: beide bekommen dieselben Party-Ereignisse, und eine Neuanmeldung des Dienstes verlaesst die Party
+    // der Probe. Darum meldet der Dienst diese Bots fuer die Probe ab - hoechstens 15 Minuten, dann meldet er sie von selbst wieder an.
+    if (u.pathname === '/probe' && req.method === 'POST') {
+      const k = await koerper(req);
+      const nrs = [...new Set((Array.isArray(k?.bots) ? k.bots : []).map(Number))].filter((n) => bots.has(n));
+      if (!nrs.length) return json(res, 400, { ok: false, fehler: 'bots fehlt' });
+      if (k.an === false) {
+        for (const nr of nrs) {
+          const b = bots.get(nr);
+          if (b.zustand !== 'probe') continue;
+          clearTimeout(b.probeUhr); b.zustand = 'aus';
+          log(`[bot ${nr}] Probe vorbei - melde wieder an`);
+          void anmelden(b);
+        }
+        return json(res, 200, { ok: true });
+      }
+      const belegt = nrs.filter((nr) => bots.get(nr).auftrag || bots.get(nr).anmeldenLaeuft);
+      if (belegt.length) return json(res, 409, { ok: false, fehler: `Bot ${belegt.join(', ')} ist gerade beschaeftigt (Auftrag oder Anmeldung)` });
+      for (const nr of nrs) {
+        const b = bots.get(nr);
+        clearTimeout(b.probeUhr);
+        b.zustand = 'probe'; b.frei = false;
+        if (b.c) { const c = b.c; b.c = null; try { c.removeAllListeners(); await c.logout(); } catch { /* egal */ } }
+        b.probeUhr = setTimeout(() => {
+          if (b.zustand !== 'probe') return;
+          b.zustand = 'aus'; log(`[bot ${nr}] Probe-Pause abgelaufen - melde wieder an`); void anmelden(b);
+        }, 15 * 60_000);
+        log(`[bot ${nr}] fuer eine Probe abgemeldet (hoechstens 15 Minuten)`);
+      }
+      return json(res, 200, { ok: true, pausiert: nrs });
+    }
     if (u.pathname === '/auftraege' && req.method === 'GET') {
       const ids = (u.searchParams.get('ids') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
       const raus = {};

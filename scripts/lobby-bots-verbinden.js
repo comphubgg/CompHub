@@ -67,6 +67,8 @@ const erwartet = (nr) => `CompHub${nr}`;
 /** Die Nummer aus dem Anzeigenamen: "CompHub3", "CompHub 3", "CompHub_03" -> 3; sonst 0. */
 const nummerAus = (name) => { const m = String(name || '').match(/^comphub[\s._-]*0*(\d{1,2})$/i); return m ? Number(m[1]) : 0; };
 const schlafen = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Wie schlafen, aber abraeumbar: -> { p, weg } */
+const wecker = (ms) => { let t; const p = new Promise((r) => { t = setTimeout(r, ms); }); return { p, weg: () => clearTimeout(t) }; };
 
 const HILFE = `
 Lobby-Bots verbinden - alle auf einmal.
@@ -83,17 +85,51 @@ Anleitung: tools/lobby-bots-einrichten.md im CompHub-Repo.
 
 /* ------------------------------------------------------------ kleine Helfer (fuer Tests austauschbar) */
 
+/** Der Browser als Datei (Edge bzw. Chrome an den ueblichen Orten) - oder null. */
+function browserDatei(chrome) {
+  const teil = chrome ? ['Google', 'Chrome', 'Application', 'chrome.exe'] : ['Microsoft', 'Edge', 'Application', 'msedge.exe'];
+  for (const basis of [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]) {
+    if (!basis) continue;
+    const p = path.join(basis, ...teil);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+/** Zaehlt die Fenster: ein Hinweis gilt nur fuer das zuletzt geoeffnete (nie ein spaeter Nachzuegler eines frueheren Bots). */
+let fensterZaehler = 0;
+
 const hilfen = {
   fetch: (...a) => fetch(...a),
-  /** Privates Fenster mit der Adresse oeffnen. */
+  /**
+   * Privates Fenster mit der Adresse oeffnen. Der Browser laeuft losgeloest (eigene Prozessgruppe, keine geteilten Ausgabe-Kanaele) - sonst
+   * meldet sich sein Ende viel spaeter hier zurueck. Der Hinweis "ging nicht auf" kommt nur, wenn der Start wirklich scheitert.
+   */
   fensterOeffnen(url) {
     if (process.platform !== 'win32') { console.log('  Im privaten Fenster diese Adresse oeffnen:\n  ' + url + '\n'); return; }
-    const browser = ARG.includes('--chrome') ? 'chrome --incognito' : 'msedge --inprivate';
-    // URL in Anfuehrungszeichen - sonst schneidet cmd.exe sie am & ab.
-    cp.exec(`start "" ${browser} "${url}"`, (e) => {
-      if (e) console.log('\n  Das Fenster ging nicht auf. Selbst ein privates Fenster oeffnen (Strg + Umschalt + N) und diese Adresse:\n  ' + url + '\n');
-    });
+    const nr = ++fensterZaehler;
+    let gemeldet = false;
+    const hinweis = () => {
+      if (gemeldet || nr !== fensterZaehler) return;
+      gemeldet = true;
+      console.log('\n  Das Fenster ging nicht auf. Selbst ein privates Fenster oeffnen (Strg + Umschalt + N) und diese Adresse:\n  ' + url + '\n');
+    };
+    const chrome = ARG.includes('--chrome');
+    const schalter = chrome ? '--incognito' : '--inprivate';
+    const datei = browserDatei(chrome);
+    try {
+      const kind = datei
+        ? cp.spawn(datei, [schalter, url], { detached: true, stdio: 'ignore' })
+        // Rueckfall ueber "start" - URL in Anfuehrungszeichen, sonst schneidet cmd.exe sie am & ab.
+        : cp.spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"start "" ${chrome ? 'chrome' : 'msedge'} ${schalter} "${url}""`],
+          { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
+      kind.once('error', hinweis);
+      // Nur "start" sagt mit seinem Rueckgabewert, ob es geklappt hat (der Browser selbst endet mit beliebigen Werten).
+      if (!datei) kind.once('exit', (code) => { if (code) hinweis(); });
+      kind.unref();
+    } catch { hinweis(); }
   },
+  /** Am Ende eines Bots: spaete Meldungen frueherer Fenster gelten nicht mehr. */
+  fensterVergessen() { fensterZaehler += 1; },
   /** Text in die Windows-Zwischenablage. -> true/false */
   inZwischenablage(text) {
     if (process.platform !== 'win32') return false;
@@ -256,7 +292,9 @@ async function geraetecodeAnmeldung() {
   let zeileP = naechsteZeile().then((t) => ({ t }));
   let stumm = false;
   while (Date.now() < ende) {
-    const z = await Promise.race([schlafen(abstand).then(() => null), stumm ? new Promise(() => {}) : zeileP]);
+    const w = wecker(abstand);
+    const z = await Promise.race([w.p.then(() => null), stumm ? new Promise(() => {}) : zeileP]);
+    w.weg();
     if (z) {
       if (z.t === null) { stumm = true; continue; } // keine Tastatur (z. B. umgeleitet): nur noch warten
       zeileP = naechsteZeile().then((t) => ({ t }));
@@ -409,6 +447,7 @@ async function aufDenServer() {
   const a = await frage(`\nJetzt auf den Server (${SERVER}) hochladen, dort eintragen und die Probe machen? (j/n): `);
   // Ab hier keine Fragen mehr - die Tastatur gehoert jetzt scp/ssh (Server-Passwort).
   eingabeSchliessen();
+  hilfen.fensterVergessen();
   if (!/^\s*[jy]/i.test(a || '')) {
     console.log('\nNicht hochgeladen. Spaeter: dasselbe nochmal starten (fertige Bots werden uebersprungen) und dann "j".');
     return null;
@@ -469,6 +508,7 @@ async function main() {
   for (let nr = VON; nr <= BIS; nr++) {
     if (lauf.bots.has(nr) && nr !== NEU) { console.log(`${lauf.bots.get(nr).name} ✓ (schon verbunden)`); continue; }
     const ok = MANUELL ? await botManuell(nr, lauf) : await botGeraetecode(nr, lauf);
+    hilfen.fensterVergessen();
     // Kurz Luft holen, bevor das naechste Fenster aufgeht.
     if (ok && !MANUELL && nr < BIS) { console.log(`  Weiter mit ${erwartet(nr + 1)} ...`); await schlafen(2000); }
   }
