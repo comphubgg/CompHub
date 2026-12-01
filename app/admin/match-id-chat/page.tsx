@@ -72,7 +72,7 @@ export default function MatchIdChatSeite() {
   return (
     <main className="mx-auto max-w-5xl px-4 py-8 text-slate-200">
       <SeitenKopf className="mb-6" marke="Live" titel="Match-ID chat"
-        text="Posts each new match ID of a streamer into his Twitch chat - immediately and again 5 minutes later (same match only). The bot is a normal chatter: the streamer does nothing (no mod rights, no commands)." />
+        text="Posts each new match ID of a streamer into his Twitch chat - immediately and again 5 minutes later (same match only), with one short announcement before a cup (only the number of connected players in the lobby). Optionally answers when someone asks for the match ID. The bot is a normal chatter: the streamer does nothing (no mod rights, no commands)." />
 
       {fehler && <p className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{fehler}</p>}
       {hinweis && <p className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{hinweis}</p>}
@@ -144,6 +144,10 @@ export default function MatchIdChatSeite() {
                   <label className="flex items-center gap-1.5">
                     <input type="checkbox" checked={s.immer} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, immer: e.target.checked }, s.id)} />
                     Always (immediately + again after 5 min)
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={s.aufAnfrage} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, aufAnfrage: e.target.checked }, s.id)} />
+                    On request (&quot;match id&quot;, &quot;!matchid&quot;, bot name … - 30 s cooldown)
                   </label>
                   <select value={s.modus} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, modus: e.target.value }, s.id)}
                     className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5">

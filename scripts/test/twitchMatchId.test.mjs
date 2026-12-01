@@ -93,3 +93,23 @@ test('Bremse: hoechstens 8 Nachrichten in 30 s, 1,2 s Abstand', () => {
   assert.equal(darfSenden(voll, 20_000), false);
   assert.equal(darfSenden(voll, 31_000), true);
 });
+
+test('Ankuendigung: einmal je Cup-Fenster und Kanal, nur mit laufendem Cup; Texte', async () => {
+  const { ankuendigungFaellig, ankuendigungVermerken, ankuendigungText, antwortText } = await import('../../lib/twitchMatchIdLogik.mjs');
+  const st = neuerStand();
+  assert.equal(ankuendigungFaellig(st, '111', []), false);
+  assert.equal(ankuendigungFaellig(st, '111', ['w1']), true);
+  ankuendigungVermerken(st, '111', ['w1']);
+  assert.equal(ankuendigungFaellig(st, '111', ['w1']), false);
+  assert.equal(ankuendigungFaellig(st, '111', ['w1', 'w2']), false);
+  assert.equal(ankuendigungFaellig(st, '222', ['w1']), true);
+  assert.equal(ankuendigungFaellig(st, '111', ['w3']), true);
+  assert.match(ankuendigungText(5), /^5 players in this lobby connected via CompHub friends/);
+  assert.match(ankuendigungText(1), /^1 player in/);
+  assert.match(ankuendigungText(0), /first player is eliminated/);
+  assert.match(ankuendigungText(null), /first player is eliminated/);
+  assert.equal(antwortText(M1, true), `Match ID: ${M1} · CompHub`);
+  assert.match(antwortText(null, true), /^No match ID yet/);
+  assert.match(antwortText(null, false), /^Not in a match right now/);
+  for (const t of [ankuendigungText(3), antwortText(null, true), nachrichtText(M1)]) assert.doesNotMatch(t, /https?:|\.com/);
+});
