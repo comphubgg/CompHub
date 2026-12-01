@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
-import { adminStand, eintragen, schalten, testSenden } from '@/lib/twitchMatchId';
+import { adminStand, eintragen, schalten, setzeAllgemein, testSenden } from '@/lib/twitchMatchId';
 
 /*
  * Match-ID im Twitch-Chat - die Admin-Karte (app/admin/match-id-chat, lib/twitchMatchId). Nur Admins; ohne Anmeldung 403.
@@ -8,6 +8,7 @@ import { adminStand, eintragen, schalten, testSenden } from '@/lib/twitchMatchId
  *   GET                                          Bot-Konto (verbunden als, Scopes ok), die Streamer mit Chat-Einstellungen, das Protokoll
  *   POST { aktion: 'eintragen', kanal, epic[], immer, aufAnfrage, modus }   anlegen oder aendern (gleicher Kanal = derselbe Eintrag)
  *   POST { aktion: 'schalten', id, an?, immer?, aufAnfrage?, modus?, fortsetzen?, loeschen? }
+ *   POST { aktion: 'allgemein', aktiv?, erlaubt? } Hauptschalter (Bot active/paused) und "Allowed Twitch users" fuer !matchid
  *   POST { aktion: 'test', id }                  eine Probe-Nachricht in diesen Kanal
  */
 
@@ -39,7 +40,13 @@ export async function POST(request: Request) {
       await schalten(text(b.id, 20), {
         an: typeof b.an === 'boolean' ? b.an : undefined, immer: typeof b.immer === 'boolean' ? b.immer : undefined,
         aufAnfrage: typeof b.aufAnfrage === 'boolean' ? b.aufAnfrage : undefined, modus: text(b.modus, 10) || undefined,
+        ankuendigung: typeof b.ankuendigung === 'boolean' ? b.ankuendigung : undefined, wer: text(b.wer, 10) || undefined,
         fortsetzen: b.fortsetzen === true, loeschen: b.loeschen === true,
+      });
+    } else if (b.aktion === 'allgemein') {
+      await setzeAllgemein({
+        aktiv: typeof b.aktiv === 'boolean' ? b.aktiv : undefined,
+        erlaubt: b.erlaubt === undefined ? undefined : (Array.isArray(b.erlaubt) ? b.erlaubt : String(b.erlaubt).split(/[,\s]+/)).map((x) => text(x, 30)),
       });
     } else if (b.aktion === 'test') {
       const r = await testSenden(text(b.id, 20));

@@ -78,11 +78,23 @@ test('nach einem Neustart mit gespeichertem Stand: keine Wiederholung', () => {
   assert.equal(lauf(kopie, () => new Map([[EPIC, turnier(M1)]]), 10 * 60_000).length, 0);
 });
 
-test('Ausloeser im Chat', () => {
-  for (const t of ['match id', 'MATCH ID?', 'matchid', '!matchid', 'need match id pls', 'brauche die match id', 'match-id', 'whats the match_id', 'hey @comphubbot', 'comphubbot what id']) {
-    assert.equal(istAnfrage(t, 'CompHubBot'), true, t);
+test('Ausloeser im Chat: nur !matchid / !mid am Anfang, keine Erwaehnung, keine losen Saetze', () => {
+  for (const t of ['!matchid', '!matchID', '!MID', '!mid pls', '  !matchid']) assert.equal(istAnfrage(t), true, t);
+  for (const t of ['lol @thecomphub', 'thecomphub', 'match id', 'need match id', 'brauche die match id', 'what is the !matchid', '!matchids', '!middle', 'matchid', '']) {
+    assert.equal(istAnfrage(t), false, t);
   }
-  for (const t of ['matching idea', 'rematch identity', 'nice match', 'comphubbotter', '', 'id please']) assert.equal(istAnfrage(t, 'comphubbot'), false, t);
+});
+
+test('wer ausloesen darf: Streamer, Mods, VIPs, eingetragene Konten - oder jeder', async () => {
+  const { darfAusloesen } = await import('../../lib/twitchMatchIdLogik.mjs');
+  assert.equal(darfAusloesen({ login: 'x', badges: 'broadcaster/1' }), true);
+  assert.equal(darfAusloesen({ login: 'x', badges: 'moderator/1,subscriber/6' }), true);
+  assert.equal(darfAusloesen({ login: 'x', badges: '', mod: '1' }), true);
+  assert.equal(darfAusloesen({ login: 'x', badges: 'vip/1' }), true);
+  assert.equal(darfAusloesen({ login: 'x', badges: 'subscriber/12' }), false);
+  assert.equal(darfAusloesen({ login: 'Juanito', badges: '' }, 'mods', ['juanito']), true);
+  assert.equal(darfAusloesen({ login: 'other', badges: '' }, 'mods', ['juanito']), false);
+  assert.equal(darfAusloesen({ login: 'other', badges: '' }, 'alle', []), true);
 });
 
 test('Bremse: hoechstens 8 Nachrichten in 30 s, 1,2 s Abstand', () => {
@@ -108,8 +120,7 @@ test('Ankuendigung: einmal je Cup-Fenster und Kanal, nur mit laufendem Cup; Text
   assert.match(ankuendigungText(1), /^1 player in/);
   assert.match(ankuendigungText(0), /first player is eliminated/);
   assert.match(ankuendigungText(null), /first player is eliminated/);
-  assert.equal(antwortText(M1, true), `Match ID: ${M1} · CompHub`);
-  assert.match(antwortText(null, true), /^No match ID yet/);
-  assert.match(antwortText(null, false), /^Not in a match right now/);
-  for (const t of [ankuendigungText(3), antwortText(null, true), nachrichtText(M1)]) assert.doesNotMatch(t, /https?:|\.com/);
+  assert.equal(antwortText(M1), `Match ID: ${M1} · CompHub`);
+  assert.equal(antwortText(null), null);
+  for (const t of [ankuendigungText(3), ankuendigungText(0), nachrichtText(M1)]) assert.doesNotMatch(t, /https?:|\.com/);
 });

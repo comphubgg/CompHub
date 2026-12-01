@@ -12,10 +12,10 @@ import SeitenKopf from '@/app/components/SeitenKopf';
 interface Chat { folgen: boolean; folgenMin: number; langsamSek: number; abo: boolean; emotes: boolean }
 interface Streamer {
   id: string; kanal: string; kanalId: string; name: string; epicIds: string[]; epicNamen: Array<string | null>;
-  an: boolean; immer: boolean; aufAnfrage: boolean; modus: 'turniere' | 'br'; pausiert: { grund: string; seit: string } | null; chat: Chat | null;
+  an: boolean; immer: boolean; aufAnfrage: boolean; ankuendigung: boolean; wer: 'mods' | 'alle'; modus: 'turniere' | 'br'; pausiert: { grund: string; seit: string } | null; chat: Chat | null;
 }
 interface Log { zeit: string; kanal: string; matchId: string | null; grund: string; ok: boolean; info?: string; text?: string }
-interface Daten { ok: boolean; error?: string; bot: { login: string; scopesOk: boolean; problem?: string | null } | null; streamer: Streamer[]; log: Log[] }
+interface Daten { ok: boolean; error?: string; aktiv: boolean; erlaubt: string[]; bot: { login: string; scopesOk: boolean; problem?: string | null } | null; streamer: Streamer[]; log: Log[] }
 
 const GRUND: Record<string, string> = { erste: 'new match', zweite: '+5 min repeat', test: 'test', anfrage: 'on request', ankuendigung: 'pre-cup' };
 const zeit = (iso: string) => new Date(iso).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -28,6 +28,7 @@ export default function MatchIdChatSeite() {
   const [kanal, setKanal] = useState('');
   const [epic, setEpic] = useState('');
   const [modus, setModus] = useState<'turniere' | 'br'>('turniere');
+  const [erlaubt, setErlaubt] = useState<string | null>(null);
 
   const laden = useCallback(async () => {
     try {
@@ -72,7 +73,17 @@ export default function MatchIdChatSeite() {
   return (
     <main className="mx-auto max-w-5xl px-4 py-8 text-slate-200">
       <SeitenKopf className="mb-6" marke="Live" titel="Match-ID chat"
-        text="Posts each new match ID of a streamer into his Twitch chat - immediately and again 5 minutes later (same match only), with one short announcement before a cup (only the number of connected players in the lobby). Optionally answers when someone asks for the match ID. The bot is a normal chatter: the streamer does nothing (no mod rights, no commands)." />
+        text="Posts a streamer's match ID into his Twitch chat - automatically (immediately + again after 5 min, optional short pre-cup note) and/or when a mod types !matchid. The bot is a normal chatter: the streamer does nothing." />
+
+      {d && (
+        <section className={`mb-5 flex flex-wrap items-center gap-3 rounded-2xl border p-4 ${d.aktiv ? 'border-emerald-500/40 bg-emerald-500/[0.06]' : 'border-amber-500/50 bg-amber-500/10'}`}>
+          <span className={`text-sm font-bold ${d.aktiv ? 'text-emerald-300' : 'text-amber-300'}`}>{d.aktiv ? 'Bot active' : 'Bot paused - nothing is sent anywhere'}</span>
+          <button type="button" disabled={!!laeuft} onClick={() => senden({ aktion: 'allgemein', aktiv: !d.aktiv }, 'aktiv', d.aktiv ? 'Bot paused.' : 'Bot active.')}
+            className={`ml-auto ${knopf} ${d.aktiv ? 'bg-amber-500 text-zinc-950 hover:bg-amber-400' : 'bg-emerald-600 text-white hover:bg-emerald-500'}`}>
+            {d.aktiv ? 'Pause bot' : 'Activate bot'}
+          </button>
+        </section>
+      )}
 
       {fehler && <p className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{fehler}</p>}
       {hinweis && <p className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{hinweis}</p>}
@@ -92,6 +103,17 @@ export default function MatchIdChatSeite() {
         <a href="/api/twitch-bot/verbinden?zurueck=match-id-chat" className="mt-3 inline-block rounded-lg bg-violet-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-400">
           {d?.bot ? 'Reconnect Twitch bot account' : 'Connect Twitch bot account'}
         </a>
+      </section>
+
+      <section className="mb-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+        <h2 className="text-sm font-bold text-white">Allowed Twitch users for !matchid</h2>
+        <p className="mt-1 text-xs text-slate-400">Besides the streamer, his mods and VIPs, these Twitch logins may use !matchid in every channel (comma-separated).</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <input value={erlaubt ?? (d?.erlaubt ?? []).join(', ')} onChange={(e) => setErlaubt(e.target.value)} placeholder="e.g. yourlogin, friend2"
+            className="min-w-[240px] flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-violet-500" />
+          <button type="button" disabled={!!laeuft || erlaubt === null} onClick={async () => { if (await senden({ aktion: 'allgemein', erlaubt: (erlaubt ?? '').split(/[,\s]+/).filter(Boolean) }, 'erlaubt', 'Saved.')) setErlaubt(null); }}
+            className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-400 disabled:opacity-50">Save</button>
+        </div>
       </section>
 
       <section className="mb-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
@@ -133,7 +155,7 @@ export default function MatchIdChatSeite() {
                   <div className="ml-auto flex flex-wrap gap-1.5">
                     <button type="button" disabled={!!laeuft} onClick={() => senden({ aktion: 'schalten', id: s.id, an: !s.an }, s.id)}
                       className={`${knopf} ${s.an ? 'bg-zinc-700 text-white hover:bg-zinc-600' : 'bg-emerald-600 text-white hover:bg-emerald-500'}`}>{s.an ? 'Disable' : 'Enable'}</button>
-                    <button type="button" disabled={!!laeuft} onClick={() => senden({ aktion: 'test', id: s.id }, `t${s.id}`, `Test message sent to ${s.kanal}.`)}
+                    <button type="button" disabled={!!laeuft} onClick={() => { if (confirm(`This posts "CompHub bot connected." in ${s.kanal}'s chat - continue?`)) void senden({ aktion: 'test', id: s.id }, `t${s.id}`, `Test message sent to ${s.kanal}.`); }}
                       className={`${knopf} bg-violet-600 text-white hover:bg-violet-500`}>{laeuft === `t${s.id}` ? 'Sending …' : 'Send test message'}</button>
                     {s.pausiert && <button type="button" disabled={!!laeuft} onClick={() => senden({ aktion: 'schalten', id: s.id, fortsetzen: true }, s.id)}
                       className={`${knopf} bg-amber-500 text-zinc-950 hover:bg-amber-400`}>Resume</button>}
@@ -144,12 +166,21 @@ export default function MatchIdChatSeite() {
                 <div className="mt-1.5 flex flex-wrap gap-3 text-xs text-slate-400">
                   <label className="flex items-center gap-1.5">
                     <input type="checkbox" checked={s.immer} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, immer: e.target.checked }, s.id)} />
-                    Always (immediately + again after 5 min)
+                    Auto-post (immediately + again after 5 min)
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={s.ankuendigung} disabled={!!laeuft || !s.immer} onChange={(e) => senden({ aktion: 'schalten', id: s.id, ankuendigung: e.target.checked }, s.id)} />
+                    Pre-cup note
                   </label>
                   <label className="flex items-center gap-1.5">
                     <input type="checkbox" checked={s.aufAnfrage} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, aufAnfrage: e.target.checked }, s.id)} />
-                    On request (&quot;match id&quot;, &quot;!matchid&quot;, bot name … - 30 s cooldown)
+                    On request: !matchid / !mid (silent when not in a match, 30 s cooldown)
                   </label>
+                  <select value={s.wer} disabled={!!laeuft || !s.aufAnfrage} onChange={(e) => senden({ aktion: 'schalten', id: s.id, wer: e.target.value }, s.id)}
+                    className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5">
+                    <option value="mods">Streamer, mods, VIPs + allowed users</option>
+                    <option value="alle">Everyone</option>
+                  </select>
                   <select value={s.modus} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, modus: e.target.value }, s.id)}
                     className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5">
                     <option value="turniere">Tournaments only</option>

@@ -10,7 +10,7 @@ import { epicNamen } from '@/lib/epicNamenVorrat';
 import { nachDienst, epicNamenSuche } from '@/lib/konten';
 import { epicZuKanal } from '@/lib/matchIdAuskunft';
 import {
-  plane, vermerke, neuerStand, nachrichtText, darfSenden, istAnfrage, aktuellesMatch, ankuendigungFaellig, ankuendigungVermerken, ankuendigungText, antwortText, HEX32,
+  plane, vermerke, neuerStand, nachrichtText, darfSenden, istAnfrage, aktuellesMatch, ankuendigungFaellig, ankuendigungVermerken, ankuendigungText, antwortText, darfAusloesen, HEX32,
 } from '@/lib/twitchMatchIdLogik.mjs';
 
 /*
@@ -45,8 +45,12 @@ export interface ChatStreamer {
   an: boolean;
   /** "immer": sofort + 5 min spaeter. */
   immer: boolean;
-  /** "auf Nachfrage": antwortet auf "match id" & Co. im Chat. */
+  /** "auf Nachfrage": antwortet auf !matchid / !mid im Chat. */
   aufAnfrage: boolean;
+  /** Wer !matchid ausloesen darf: 'mods' (Streamer, Mods, VIPs, "Allowed Twitch users" - Voreinstellung) oder 'alle'. */
+  wer?: 'mods' | 'alle';
+  /** Die Ankuendigung vor dem Cup (Voreinstellung an). */
+  ankuendigung?: boolean;
   modus: ChatModus;
   /** Angehalten, weil Twitch Nachrichten verwarf (gebannt, Follower-only ...) - bis der Admin fortsetzt. */
   pausiert: { grund: string; seit: string } | null;
@@ -63,13 +67,28 @@ const HALTER_PLATTE = path.join(ORDNER, 'twitch-matchid-halter.json');
 const LOG_MAX = 400;
 const HALTER_MS = 50_000;
 
+/*
+ * Die Datei: { aktiv, erlaubt, streamer }. aktiv=false ("Bot paused", Betreiber 1.12.2026): nirgends wird etwas gesendet - keine Match-IDs, keine
+ * Antworten, keine Ankuendigungen, keine Probe-Nachricht; Liste und Einstellungen bleiben. erlaubt: Twitch-Logins, die !matchid immer ausloesen duerfen.
+ */
+interface Datei { aktiv?: boolean; erlaubt?: string[]; streamer: ChatStreamer[] }
+export async function liesDatei(): Promise<{ aktiv: boolean; erlaubt: string[]; streamer: ChatStreamer[] }> {
+  const d = await liesJson<Partial<Datei>>(DATEI, { streamer: [] }).catch(() => ({ streamer: [] as ChatStreamer[] } as Partial<Datei>));
+  return { aktiv: d.aktiv !== false, erlaubt: (d.erlaubt ?? []).filter(Boolean), streamer: (d.streamer ?? []).filter((s) => s?.id && s.kanal) };
+}
 export async function liesListe(): Promise<ChatStreamer[]> {
-  const d = await liesJson<{ streamer?: ChatStreamer[] }>(DATEI, { streamer: [] }).catch(() => ({ streamer: [] as ChatStreamer[] }));
-  return (d.streamer ?? []).filter((s) => s?.id && s.kanal);
+  return (await liesDatei()).streamer;
 }
 async function aendereListe(f: (l: ChatStreamer[]) => void): Promise<ChatStreamer[]> {
-  const d = await aendereJson<{ streamer: ChatStreamer[] }>(DATEI, { streamer: [] }, (w) => { w.streamer ??= []; f(w.streamer); });
+  const d = await aendereJson<Datei>(DATEI, { streamer: [] }, (w) => { w.streamer ??= []; f(w.streamer); });
   return d.streamer;
+}
+/** Der Hauptschalter und die erlaubten Twitch-Konten. */
+export async function setzeAllgemein(a: { aktiv?: boolean; erlaubt?: string[] }): Promise<void> {
+  await aendereJson<Datei>(DATEI, { streamer: [] }, (w) => {
+    if (typeof a.aktiv === 'boolean') w.aktiv = a.aktiv;
+    if (a.erlaubt) w.erlaubt = [...new Set(a.erlaubt.map((x) => x.trim().toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_]/g, '')).filter(Boolean))].slice(0, 50);
+  });
 }
 
 /* ------------------------------------------------------------------ Stand (Platte, Abschrift in der Ablage) */
@@ -276,8 +295,10 @@ export async function matchIdChatTakt(): Promise<void> {
   if (Z.laeuft) return;
   Z.laeuft = true;
   try {
-    const alle = (await liesListe()).filter((s) => s.an && s.kanalId && s.epicIds.length && !s.pausiert);
+    const datei = await liesDatei();
+    const alle = datei.aktiv ? datei.streamer.filter((s) => s.an && s.kanalId && s.epicIds.length && !s.pausiert) : [];
     if (!alle.length) { Z.halter = false; leserAbgleich([], null); return; }
+    L.erlaubt = datei.erlaubt;
     const warHalter = Z.halter;
     Z.halter = halterPruefen();
     if (!Z.halter) { leserAbgleich([], null); return; }
@@ -293,7 +314,7 @@ export async function matchIdChatTakt(): Promise<void> {
       const s = liste.find((x) => x.id === a.streamerId);
       if (!s) continue;
       // Vor der ersten Match-ID eines Cups (einmal je Cup-Fenster und Kanal): die Ankuendigung - nur die Zahl der verbundenen Spieler in der Lobby.
-      if (a.grund === 'erste' && aktuellesMatch(s.epicIds, live, 'turniere')?.matchId === a.matchId && ankuendigungFaellig(stand, a.kanalId, Z.liveFenster)) {
+      if (a.grund === 'erste' && s.ankuendigung !== false && aktuellesMatch(s.epicIds, live, 'turniere')?.matchId === a.matchId && ankuendigungFaellig(stand, a.kanalId, Z.liveFenster)) {
         const n = await freundeInLobby(a.matchId);
         const r0 = await sendeMitPruefung(stand, s, ankuendigungText(n), a.matchId, 'ankuendigung');
         if (r0 === null) continue;
@@ -319,7 +340,7 @@ export async function matchIdChatTakt(): Promise<void> {
  * Match-ID. Gelesen wird der oeffentliche Chat anonym ueber Twitchs IRC (wie scripts/twitch-statistik.mjs, "justinfan") - der Streamer muss dafuer
  * nichts freigeben, der Bot braucht keine Moderatorrechte. Nur der Prozess, der den Halter hat, liest und antwortet. Je Kanal hoechstens alle 30 s.
  */
-interface Leser { ws: WebSocket | null; offen: boolean; drin: Set<string>; wunsch: Map<string, ChatStreamer>; abklingen: Map<string, number>; bot: { id: string; login: string } | null; neu: ReturnType<typeof setTimeout> | null }
+interface Leser { erlaubt?: string[]; ws: WebSocket | null; offen: boolean; drin: Set<string>; wunsch: Map<string, ChatStreamer>; abklingen: Map<string, number>; bot: { id: string; login: string } | null; neu: ReturnType<typeof setTimeout> | null }
 const gl = globalThis as unknown as { __twMatchIdLeser?: Leser };
 const L: Leser = (gl.__twMatchIdLeser ??= { ws: null, offen: false, drin: new Set(), wunsch: new Map(), abklingen: new Map(), bot: null, neu: null });
 const ABKLINGEN_MS = 30_000;
@@ -355,7 +376,7 @@ function verbindeLeser() {
       const m = /^(?:@(\S+) )?:(\w+)!\S+ PRIVMSG #(\w+) :(.*)$/.exec(zeile);
       if (!m) continue;
       const tags = Object.fromEntries((m[1] ?? '').split(';').map((t) => { const i = t.indexOf('='); return [t.slice(0, i), t.slice(i + 1)]; }));
-      void nachricht(m[3].toLowerCase(), m[2].toLowerCase(), tags['user-id'] ?? '', tags.id ?? '', m[4]).catch(() => {});
+      void nachricht(m[3].toLowerCase(), m[2].toLowerCase(), tags['user-id'] ?? '', tags.id ?? '', m[4], tags.badges ?? '', tags.mod ?? '').catch(() => {});
     }
   });
   ws.addEventListener('close', () => {
@@ -368,19 +389,22 @@ function verbindeLeser() {
   ws.addEventListener('error', () => { /* close folgt */ });
 }
 
-async function nachricht(kanal: string, wer: string, werId: string, nachrichtId: string, text: string) {
+async function nachricht(kanal: string, wer: string, werId: string, nachrichtId: string, text: string, badges: string, mod: string) {
   const s = L.wunsch.get(kanal);
   if (!s || !Z.halter) return;
   if (L.bot && (werId === L.bot.id || wer === L.bot.login.toLowerCase())) return;
-  if (!istAnfrage(text, L.bot?.login ?? '')) return;
+  // Nur "!matchid" / "!mid" am Anfang, und nur von Streamer, Mods, VIPs und den eingetragenen Konten (ausser "everyone").
+  if (!istAnfrage(text) || !darfAusloesen({ login: wer, badges, mod }, s.wer ?? 'mods', L.erlaubt ?? [])) return;
   const jetzt = Date.now();
   if ((L.abklingen.get(kanal) ?? 0) > jetzt) return;
-  L.abklingen.set(kanal, jetzt + ABKLINGEN_MS);
   const live = await liveSitzungen(s.epicIds);
   const akt = aktuellesMatch(s.epicIds, live, s.modus);
+  // Kein laufendes Match: keine Antwort (Betreiber: "stay silent when there's nothing").
+  const antwort = antwortText(akt?.matchId ?? null);
+  if (!antwort || !akt) return;
+  L.abklingen.set(kanal, jetzt + ABKLINGEN_MS);
   const stand = await liesStand();
-  const antwort = antwortText(akt?.matchId ?? null, Z.liveFenster.length > 0);
-  const r = await sendeMitPruefung(stand, s, antwort, akt?.matchId ?? null, 'anfrage', false, nachrichtId || undefined);
+  const r = await sendeMitPruefung(stand, s, antwort, akt.matchId, 'anfrage', false, nachrichtId || undefined);
   if (r === null) { L.abklingen.delete(kanal); return; }
   speichereStand(stand);
 }
@@ -394,10 +418,12 @@ export async function protokollLesen(): Promise<ChatLog[]> {
 
 /** Probe-Nachricht (Knopf "Send test message") - ohne Bremse, nur fuer einen eingetragenen Kanal. */
 export async function testSenden(id: string): Promise<{ ok: boolean; info: string }> {
-  const s = (await liesListe()).find((x) => x.id === id);
+  const d = await liesDatei();
+  if (!d.aktiv) return { ok: false, info: 'The bot is paused - nothing is sent. Switch it to active first.' };
+  const s = d.streamer.find((x) => x.id === id);
   if (!s?.kanalId) return { ok: false, info: 'Unknown channel' };
   const stand = await liesStand();
-  const r = await sendeMitPruefung(stand, s, 'CompHub test message - match IDs will appear here automatically.', null, 'test', true);
+  const r = await sendeMitPruefung(stand, s, 'CompHub bot connected.', null, 'test', true);
   speichereStand(stand);
   const letzte = stand.log[stand.log.length - 1];
   return { ok: !!r, info: r ? 'Sent' : letzte?.info ?? 'Not sent' };
@@ -443,6 +469,7 @@ export async function eintragen(e: { id?: string; kanal: string; epic: string[];
     const neu: ChatStreamer = {
       id: alt?.id ?? crypto.randomUUID().slice(0, 8), kanal: nutzer.login, kanalId: nutzer.id, name: nutzer.name, epicIds: ids.slice(0, 4),
       an: e.an ?? alt?.an ?? true, immer: e.immer ?? alt?.immer ?? true, aufAnfrage: e.aufAnfrage ?? alt?.aufAnfrage ?? false,
+      wer: alt?.wer ?? 'mods', ankuendigung: alt?.ankuendigung ?? true,
       modus: e.modus === 'br' ? 'br' : 'turniere', pausiert: alt?.pausiert ?? null, angelegt: alt?.angelegt ?? new Date().toISOString(),
     };
     const i = l.findIndex((x) => x.id === neu.id);
@@ -451,7 +478,7 @@ export async function eintragen(e: { id?: string; kanal: string; epic: string[];
   return { ok: true, liste };
 }
 
-export async function schalten(id: string, aenderung: { an?: boolean; immer?: boolean; aufAnfrage?: boolean; modus?: string; fortsetzen?: boolean; loeschen?: boolean }): Promise<ChatStreamer[]> {
+export async function schalten(id: string, aenderung: { an?: boolean; immer?: boolean; aufAnfrage?: boolean; ankuendigung?: boolean; wer?: string; modus?: string; fortsetzen?: boolean; loeschen?: boolean }): Promise<ChatStreamer[]> {
   return aendereListe((l) => {
     const i = l.findIndex((x) => x.id === id);
     if (i < 0) return;
@@ -460,6 +487,8 @@ export async function schalten(id: string, aenderung: { an?: boolean; immer?: bo
     if (typeof aenderung.an === 'boolean') s.an = aenderung.an;
     if (typeof aenderung.immer === 'boolean') s.immer = aenderung.immer;
     if (typeof aenderung.aufAnfrage === 'boolean') s.aufAnfrage = aenderung.aufAnfrage;
+    if (typeof aenderung.ankuendigung === 'boolean') s.ankuendigung = aenderung.ankuendigung;
+    if (aenderung.wer === 'mods' || aenderung.wer === 'alle') s.wer = aenderung.wer;
     if (aenderung.modus === 'br' || aenderung.modus === 'turniere') s.modus = aenderung.modus;
     if (aenderung.fortsetzen) s.pausiert = null;
   });
@@ -467,7 +496,8 @@ export async function schalten(id: string, aenderung: { an?: boolean; immer?: bo
 
 /** Fuer die Admin-Karte: Bot-Konto, Liste mit Namen und Chat-Einstellungen, Protokoll. */
 export async function adminStand() {
-  const [zugang, liste, log, namen] = await Promise.all([botToken(), liesListe(), protokollLesen(), epicNamen().catch(() => ({} as Record<string, string>))]);
+  const [zugang, datei, log, namen] = await Promise.all([botToken(), liesDatei(), protokollLesen(), epicNamen().catch(() => ({} as Record<string, string>))]);
+  const liste = datei.streamer;
   const gespeichert = zugang ? null : await liesZugang();
   // Was Twitch selbst zum Token sagt: gueltig, Konto, Scopes (Client-Id wird beim Senden genau so verwendet).
   const pruefung = zugang ? await pruefeBotToken(zugang.access) : null;
@@ -478,6 +508,7 @@ export async function adminStand() {
       login: zugang.login, scopesOk: scopes.includes('user:write:chat'),
       problem: pruefung && !pruefung.gueltig ? 'Twitch rejects the stored token - click "Reconnect Twitch bot account"' : null,
     } : gespeichert ? { login: gespeichert.login, scopesOk: false, problem: 'Token expired and could not be renewed - click "Reconnect Twitch bot account"' } : null,
-    streamer, log,
+    aktiv: datei.aktiv, erlaubt: datei.erlaubt,
+    streamer: streamer.map((s) => ({ ...s, wer: s.wer ?? 'mods', ankuendigung: s.ankuendigung !== false })), log,
   };
 }
