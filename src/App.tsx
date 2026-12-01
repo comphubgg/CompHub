@@ -1,42 +1,63 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { lazy, Suspense, type ComponentType, type LazyExoticComponent } from 'react';
 import Baustelle from './teile/Baustelle';
 import Suche from './ds/Suche';
 import Hintergrund from './teile/Hintergrund';
+import { Laedt } from './ds/Bausteine';
 import Start from './seiten/Start';
-import Competitive from './seiten/Competitive';
-import Rahmen from './seiten/comp/Rahmen';
-import Rankings from './seiten/comp/Rankings';
-import Events from './seiten/comp/Events';
-import EventDetail from './seiten/comp/EventDetail';
-import Spieler from './seiten/comp/Spieler';
-import Statistics from './seiten/comp/Statistics';
-import DeepStats from './seiten/comp/DeepStats';
-import Replays from './seiten/comp/Replays';
-import MatchFinder from './seiten/comp/MatchFinder';
-import Tierlist from './seiten/comp/Tierlist';
-import Fncs from './seiten/comp/Fncs';
-import Maps from './seiten/comp/mehr/maps/Maps';
-import MapsKarte from './seiten/comp/mehr/maps/MapsKarte';
-import TurnierKarte from './seiten/comp/mehr/maps/TurnierKarte';
-import Globals from './seiten/comp/mehr/Globals';
-import GlobalsSolos from './seiten/comp/mehr/GlobalsSolos';
-import Predictions from './seiten/comp/mehr/Predictions';
-import { AwardsKategorie, AwardsUebersicht } from './seiten/comp/mehr/Awards';
-import CupSeite from './seiten/comp/mehr/Cup';
-import { CreatorRahmen, CreatorSeite } from './seiten/comp/mehr/Creator';
-import Scrims from './seiten/comp/mehr/Scrims';
-import Pov, { PovAnsicht, PovEinladung } from './seiten/comp/mehr/pov/Pov';
-import { OrgKonto, OrgsListe, TeamSeite } from './seiten/comp/mehr/Orgs';
-import HowItWorks from './seiten/comp/mehr/HowItWorks';
-import { MatchSeite, Posts, PostsHeute } from './seiten/comp/mehr/Posts';
-import Community from './seiten/community/Community';
-import Streamer from './seiten/streamer/Streamer';
-import Admin from './seiten/admin/Admin';
-import KontoSeite from './seiten/konto/Konto';
-import Nachrichten from './seiten/konto/Nachrichten';
-import Passwort from './seiten/konto/Passwort';
 
+/*
+ * Vorschlag (Audit 01.12.2026): Bereiche erst laden, wenn man sie oeffnet. Vorher stand hier jede Seite als feste Einbindung - das Haupt-Skript
+ * war 2,7 MB gross und enthielt fuer jeden Besucher auch alle Admin-Werkzeuge, Streamer und Competitive. Jetzt holt der Browser jede Seite
+ * als eigene Datei, sobald sie gebraucht wird. Jede Seite hat ihr eigenes Suspense, damit Kopf und Leiste stehen bleiben.
+ */
+type Teil = LazyExoticComponent<ComponentType<any>>; // eslint-disable-line @typescript-eslint/no-explicit-any
+const teil = (laden: () => Promise<{ default: ComponentType<any> }>): Teil => lazy(laden); // eslint-disable-line @typescript-eslint/no-explicit-any
+const benannt = <M,>(laden: () => Promise<M>, name: keyof M) => teil(() => laden().then((m) => ({ default: m[name] as unknown as ComponentType<any> }))); // eslint-disable-line @typescript-eslint/no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const S = (C: Teil, props: Record<string, any> = {}) => <Suspense fallback={<Laedt />}><C {...props} /></Suspense>;
+
+const Competitive = teil(() => import('./seiten/Competitive'));
+const Rahmen = teil(() => import('./seiten/comp/Rahmen'));
+const Rankings = teil(() => import('./seiten/comp/Rankings'));
+const Events = teil(() => import('./seiten/comp/Events'));
+const EventDetail = teil(() => import('./seiten/comp/EventDetail'));
+const Spieler = teil(() => import('./seiten/comp/Spieler'));
+const Statistics = teil(() => import('./seiten/comp/Statistics'));
+const DeepStats = teil(() => import('./seiten/comp/DeepStats'));
+const Replays = teil(() => import('./seiten/comp/Replays'));
+const MatchFinder = teil(() => import('./seiten/comp/MatchFinder'));
+const Tierlist = teil(() => import('./seiten/comp/Tierlist'));
+const Fncs = teil(() => import('./seiten/comp/Fncs'));
+const Maps = teil(() => import('./seiten/comp/mehr/maps/Maps'));
+const MapsKarte = teil(() => import('./seiten/comp/mehr/maps/MapsKarte'));
+const TurnierKarte = teil(() => import('./seiten/comp/mehr/maps/TurnierKarte'));
+const Globals = teil(() => import('./seiten/comp/mehr/Globals'));
+const GlobalsSolos = teil(() => import('./seiten/comp/mehr/GlobalsSolos'));
+const Predictions = teil(() => import('./seiten/comp/mehr/Predictions'));
+const AwardsKategorie = benannt(() => import('./seiten/comp/mehr/Awards'), 'AwardsKategorie');
+const AwardsUebersicht = benannt(() => import('./seiten/comp/mehr/Awards'), 'AwardsUebersicht');
+const CupSeite = teil(() => import('./seiten/comp/mehr/Cup'));
+const CreatorRahmen = benannt(() => import('./seiten/comp/mehr/Creator'), 'CreatorRahmen');
+const CreatorSeite = benannt(() => import('./seiten/comp/mehr/Creator'), 'CreatorSeite');
+const Scrims = teil(() => import('./seiten/comp/mehr/Scrims'));
+const Pov = teil(() => import('./seiten/comp/mehr/pov/Pov'));
+const PovAnsicht = benannt(() => import('./seiten/comp/mehr/pov/Pov'), 'PovAnsicht');
+const PovEinladung = benannt(() => import('./seiten/comp/mehr/pov/Pov'), 'PovEinladung');
+const OrgKonto = benannt(() => import('./seiten/comp/mehr/Orgs'), 'OrgKonto');
+const OrgsListe = benannt(() => import('./seiten/comp/mehr/Orgs'), 'OrgsListe');
+const TeamSeite = benannt(() => import('./seiten/comp/mehr/Orgs'), 'TeamSeite');
+const HowItWorks = teil(() => import('./seiten/comp/mehr/HowItWorks'));
+const MatchSeite = benannt(() => import('./seiten/comp/mehr/Posts'), 'MatchSeite');
+const Posts = benannt(() => import('./seiten/comp/mehr/Posts'), 'Posts');
+const PostsHeute = benannt(() => import('./seiten/comp/mehr/Posts'), 'PostsHeute');
+const Community = teil(() => import('./seiten/community/Community'));
+const Streamer = teil(() => import('./seiten/streamer/Streamer'));
+const Admin = teil(() => import('./seiten/admin/Admin'));
+const KontoSeite = teil(() => import('./seiten/konto/Konto'));
+const Nachrichten = teil(() => import('./seiten/konto/Nachrichten'));
+const Passwort = teil(() => import('./seiten/konto/Passwort'));
 
 /*
  * CompHub Hub - lokale Vorschau (Betreiber, 26.11.2026: "CompHub 3.0 ... only localhost ... Startbildschirm wie Fortnite: mittig Competitive,
@@ -58,51 +79,51 @@ export default function App() {
         transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}>
         <Routes location={ort}>
           <Route path="/" element={<Start />} />
-          <Route path="/competitive" element={<Rahmen />}>
-            <Route index element={<Competitive />} />
-            <Route path="rankings" element={<Rankings />} />
-            <Route path="events" element={<Events />} />
-            <Route path="events/:id" element={<EventDetail />} />
-            <Route path="player/:id" element={<Spieler />} />
-            <Route path="statistics" element={<Statistics />} />
-            <Route path="deep-stats" element={<DeepStats />} />
-            <Route path="replays" element={<Replays />} />
-            <Route path="match-finder" element={<MatchFinder />} />
+          <Route path="/competitive" element={S(Rahmen)}>
+            <Route index element={S(Competitive)} />
+            <Route path="rankings" element={S(Rankings)} />
+            <Route path="events" element={S(Events)} />
+            <Route path="events/:id" element={S(EventDetail)} />
+            <Route path="player/:id" element={S(Spieler)} />
+            <Route path="statistics" element={S(Statistics)} />
+            <Route path="deep-stats" element={S(DeepStats)} />
+            <Route path="replays" element={S(Replays)} />
+            <Route path="match-finder" element={S(MatchFinder)} />
             <Route path="streams" element={<Navigate to="/streamer/streams" replace />} />
-            <Route path="tierlist" element={<Tierlist />} />
-            <Route path="fncs" element={<Fncs />} />
-            <Route path="maps" element={<Maps />} />
-            <Route path="maps/cup" element={<MapsKarte />} />
-            <Route path="maps/view" element={<TurnierKarte />} />
-            <Route path="globals/*" element={<Globals />} />
-            <Route path="globals-solos/*" element={<GlobalsSolos />} />
-            <Route path="predictions" element={<Predictions />} />
-            <Route path="cup" element={<CupSeite />} />
-            <Route path="c/:slug" element={<CreatorSeite />} />
-            <Route path="c/:slug/manage" element={<CreatorRahmen verwalten />} />
-            <Route path="c/:slug/:session" element={<CreatorRahmen />} />
-            <Route path="awards" element={<AwardsUebersicht />} />
-            <Route path="awards/:kategorie" element={<AwardsKategorie />} />
-            <Route path="scrims" element={<Scrims />} />
-            <Route path="pov" element={<Pov />} />
-            <Route path="pov/invite" element={<PovEinladung />} />
-            <Route path="pov/view" element={<PovAnsicht />} />
-            <Route path="orgs" element={<OrgsListe />} />
-            <Route path="team/:org" element={<TeamSeite />} />
-            <Route path="org" element={<OrgKonto />} />
-            <Route path="posts" element={<PostsHeute />} />
-            <Route path="posts/:datum" element={<Posts />} />
-            <Route path="match/:tag/:nr" element={<MatchSeite />} />
-            <Route path="how-it-works" element={<HowItWorks />} />
+            <Route path="tierlist" element={S(Tierlist)} />
+            <Route path="fncs" element={S(Fncs)} />
+            <Route path="maps" element={S(Maps)} />
+            <Route path="maps/cup" element={S(MapsKarte)} />
+            <Route path="maps/view" element={S(TurnierKarte)} />
+            <Route path="globals/*" element={S(Globals)} />
+            <Route path="globals-solos/*" element={S(GlobalsSolos)} />
+            <Route path="predictions" element={S(Predictions)} />
+            <Route path="cup" element={S(CupSeite)} />
+            <Route path="c/:slug" element={S(CreatorSeite)} />
+            <Route path="c/:slug/manage" element={S(CreatorRahmen, { verwalten: true })} />
+            <Route path="c/:slug/:session" element={S(CreatorRahmen)} />
+            <Route path="awards" element={S(AwardsUebersicht)} />
+            <Route path="awards/:kategorie" element={S(AwardsKategorie)} />
+            <Route path="scrims" element={S(Scrims)} />
+            <Route path="pov" element={S(Pov)} />
+            <Route path="pov/invite" element={S(PovEinladung)} />
+            <Route path="pov/view" element={S(PovAnsicht)} />
+            <Route path="orgs" element={S(OrgsListe)} />
+            <Route path="team/:org" element={S(TeamSeite)} />
+            <Route path="org" element={S(OrgKonto)} />
+            <Route path="posts" element={S(PostsHeute)} />
+            <Route path="posts/:datum" element={S(Posts)} />
+            <Route path="match/:tag/:nr" element={S(MatchSeite)} />
+            <Route path="how-it-works" element={S(HowItWorks)} />
             <Route path="tournament-maps" element={<Navigate to="/competitive/maps" replace />} />
             <Route path="*" element={<Baustelle />} />
           </Route>
-          <Route path="/community/*" element={<Community />} />
-          <Route path="/streamer/*" element={<Streamer />} />
-          <Route path="/admin/*" element={<Admin />} />
-          <Route path="/account/*" element={<KontoSeite />} />
-          <Route path="/messages" element={<Nachrichten />} />
-          <Route path="/password" element={<Passwort />} />
+          <Route path="/community/*" element={S(Community)} />
+          <Route path="/streamer/*" element={S(Streamer)} />
+          <Route path="/admin/*" element={S(Admin)} />
+          <Route path="/account/*" element={S(KontoSeite)} />
+          <Route path="/messages" element={S(Nachrichten)} />
+          <Route path="/password" element={S(Passwort)} />
           <Route path="*" element={<Start />} />
         </Routes>
       </motion.div>
