@@ -695,7 +695,13 @@ export default function Multiview(props: MultiviewProps) {
       <style>{CSS}</style>
 
       {/* Die Wand */}
-      <div ref={wand} className="absolute inset-0">
+      {/*
+        * Die Wand nur im freien Raum (ab lg): links die Seitenleiste (20rem), rechts die Schublade "Live now" (24rem). Vorher lag die Wand
+        * unter beiden - mit zwei Streams wurden Bild und Titel links und rechts abgeschnitten. Die Kacheln rechnen sich aus der Groesse der
+        * Wand (ResizeObserver), Ziehen misst an ihrem eigenen Rechteck - beides passt sich von selbst an.
+        */}
+      <div ref={wand} className={`absolute inset-y-0 left-0 right-0 transition-[left,right] duration-200
+        ${seite ? 'lg:left-[20rem]' : ''} ${props.buehne && sichtbar.length > 0 && schublade ? 'lg:right-[24rem]' : ''}`}>
         {zeichenReihe.map((s) => {
           const id = s.id;
           const i = platz.get(id);
