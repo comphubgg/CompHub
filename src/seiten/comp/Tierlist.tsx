@@ -18,6 +18,10 @@ import { useWer } from '../../teile/Anmeldung';
  *   - Stufen lassen sich UMBENENNEN (Klick auf das Farbfeld), hinzufuegen und entfernen; die Farbe bleibt an der Stufe.
  *   - Alle Kacheln sind gleich gross und gleich aufgebaut (ein Raster): Fotostreifen nur, wenn JEDER Spieler des Teams ein Foto hat - sonst dieselbe
  *     Kachel ohne Streifen. Keine Buchstaben-Kaesten.
+ *
+ * Gaeste (Betreiber, 1.12.2026 - wie /tierlist auf main): ziehen und einstufen wie Angemeldete, der Stand bleibt je Modus im Browser, zum Server geht
+ * nichts. "Save" fuehrt zur Anmeldung (dasselbe Fenster wie oben rechts); danach wird der Gast-Stand ins Archiv uebernommen - aber nur in den Modi,
+ * fuer die das Konto noch keine eigene Hub-Liste hat. Eine vorhandene bleibt, wie sie ist, und auch im Browser wird nichts geloescht.
  */
 
 type Modus = 'solo' | 'duo' | 'trio';
@@ -136,7 +140,7 @@ function StufenFeld({ tier, platzieren, umbenennen }: { tier: Tier; platzieren: 
 }
 
 export default function Tierlist() {
-  const { wer } = useWer();
+  const { wer, oeffnen } = useWer();
   const [modus, setModus] = useState<Modus>('solo');
   const [pools, setPools] = useState<Partial<Record<Modus, Eintrag[]>>>({});
   const [stand, setStand] = useState<Stand>(() => lese('solo'));
@@ -145,7 +149,11 @@ export default function Tierlist() {
   const [gewaehlt, setGewaehlt] = useState<string | null>(null);
   const [zieht, setZieht] = useState<string | null>(null);
   const [ueber, setUeber] = useState<string | null>(null);
-  const [meldung, setMeldung] = useState<{ ok: boolean; text: string } | null>(null);
+  const [meldung, setMeldung] = useState<{ ok: boolean; text: string; hinweis?: boolean } | null>(null);
+  /** Ein Gast hat "Save" gedrueckt: der Hinweis zur Anmeldung steht da. */
+  const [anmeldeHinweis, setAnmeldeHinweis] = useState(false);
+  /** Ein Gast ist ueber "Save" zur Anmeldung gegangen - nach dem Anmelden wird sein Stand uebernommen (siehe unten). */
+  const nachAnmeldungSichern = useRef(false);
   const [sichert, setSichert] = useState(false);
   const [poolZu, setPoolZu] = useState(false);
 
@@ -223,27 +231,68 @@ export default function Tierlist() {
   const gesetzt = reihen.reduce((s, r) => s + r.liste.length, 0);
   const gewaehlterEintrag = gewaehlt ? nachKey.get(gewaehlt) : undefined;
 
-  /** In das Archiv des Kontos sichern: eigene Liste "hub-<modus>", die uebrigen Listen bleiben, wie sie sind. */
-  const sichern = async () => {
+  /** Die Liste eines Modus, wie sie ins Archiv geht: eigene Liste "hub-<modus>" (nur Eingestufte). */
+  const archivListe = (m: Modus, s: Stand) => {
+    const nach = new Map((pools[m] ?? []).map((e) => [e.key, e]));
+    const stufenListe = s.tiers ?? STANDARD;
+    const eintraege = s.reihe.filter((k) => s.stufen[k] && nach.has(k)).map((k) => {
+      const e = nach.get(k)!;
+      const sp = e.spieler.map((x, i) => ({ id: `${k}-${i}`, name: x.name, countryCode: x.land?.toLowerCase(), region: e.region }));
+      const data = sp.length === 1 ? sp[0] : sp.length === 2 ? { id: k, player1: sp[0], player2: sp[1], region: e.region } : { id: k, player1: sp[0], player2: sp[1], player3: sp[2], region: e.region };
+      return { id: k, tier: s.stufen[k], data, isDuo: sp.length === 2, isTrio: sp.length === 3, vonHand: true };
+    });
+    // tierLabels traegt die eigenen Namen (wie auf der echten Seite); hubStufen dazu Reihenfolge und Farbe fuer den Hub.
+    return { listId: `hub-${m}`, listName: `Hub · ${MODI.find((x) => x.id === m)!.name}`, modus: m, tierLabels: Object.fromEntries(stufenListe.map((t) => [t.id, t.name])), hubStufen: stufenListe, entries: eintraege, eigeneStufen: true, updatedAt: Date.now() };
+  };
+
+  /**
+   * In das Archiv des Kontos sichern; die uebrigen Listen bleiben, wie sie sind.
+   *
+   * Von Hand ("Save to account"): der aktuelle Modus, eine vorhandene Hub-Liste dieses Modus wird ersetzt - das ist ausdruecklich gewollt.
+   * Nach dem Anmelden aus dem Gast-Stand: jeder Modus mit Eingestuften, aber nur, wo das Konto noch keine eigene Hub-Liste hat (Betreiber,
+   * 1.12.2026: nichts still ueberschreiben, nichts loeschen).
+   */
+  const sichern = async (nachAnmeldung = false) => {
     setSichert(true); setMeldung(null);
+    let zeit = 4000;
     try {
-      const alt = await fetch('/api/tierlists', { cache: 'no-store' }).then((r) => r.json()) as { lists?: Array<{ listId?: string }>; currentListId?: string | null; angemeldet?: boolean };
-      if (!alt.angemeldet) { setMeldung({ ok: false, text: 'Sign in to save your tierlist to your account.' }); return; }
-      const id = `hub-${modus}`;
-      const eintraege = stand.reihe.filter((k) => stand.stufen[k] && nachKey.has(k)).map((k) => {
-        const e = nachKey.get(k)!;
-        const sp = e.spieler.map((s, i) => ({ id: `${k}-${i}`, name: s.name, countryCode: s.land?.toLowerCase(), region: e.region }));
-        const data = sp.length === 1 ? sp[0] : sp.length === 2 ? { id: k, player1: sp[0], player2: sp[1], region: e.region } : { id: k, player1: sp[0], player2: sp[1], player3: sp[2], region: e.region };
-        return { id: k, tier: stand.stufen[k], data, isDuo: sp.length === 2, isTrio: sp.length === 3, vonHand: true };
-      });
-      // tierLabels traegt die eigenen Namen (wie auf der echten Seite); hubStufen dazu Reihenfolge und Farbe fuer den Hub.
-      const liste = { listId: id, listName: `Hub · ${MODI.find((m) => m.id === modus)!.name}`, modus, tierLabels: Object.fromEntries(tiers.map((t) => [t.id, t.name])), hubStufen: tiers, entries: eintraege, eigeneStufen: true, updatedAt: Date.now() };
-      const lists = [...(alt.lists ?? []).filter((l) => l.listId !== id), liste];
+      const alt = await fetch('/api/tierlists', { cache: 'no-store' }).then((r) => r.json()) as { lists?: Array<{ listId?: string; entries?: unknown[] }>; currentListId?: string | null; angemeldet?: boolean };
+      if (!alt.angemeldet) { setMeldung({ ok: false, text: 'Sign in to save your tier list.' }); return; }
+      let neue: Array<ReturnType<typeof archivListe>> = [];
+      const behalten: string[] = [];
+      if (nachAnmeldung) {
+        zeit = 9000;
+        for (const m of MODI) {
+          const liste = archivListe(m.id, m.id === modus ? stand : lese(m.id));
+          if (!liste.entries.length) continue;
+          const da = (alt.lists ?? []).find((l) => l.listId === liste.listId);
+          if (Array.isArray(da?.entries) && da.entries.length) behalten.push(m.name);
+          else neue.push(liste);
+        }
+        const kept = `Your account already has a ${behalten.join(' and ')} tier list, so it was kept – “Save to account” would replace it.`;
+        if (!neue.length) { if (behalten.length) setMeldung({ ok: true, hinweis: true, text: kept }); return; }
+      } else {
+        neue = [archivListe(modus, stand)];
+      }
+      const ids = new Set(neue.map((l) => l.listId));
+      const lists = [...(alt.lists ?? []).filter((l) => !ids.has(l.listId ?? '')), ...neue];
       const r = await fetch('/api/tierlists', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lists, currentListId: alt.currentListId ?? null }) });
       const j = await r.json().catch(() => ({}));
-      setMeldung(r.ok && j.success ? { ok: true, text: 'Saved to your CompHub archive.' } : { ok: false, text: j.error || 'Could not save.' });
-    } catch { setMeldung({ ok: false, text: 'Could not save.' }); } finally { setSichert(false); window.setTimeout(() => setMeldung(null), 4000); }
+      setMeldung(r.ok && j.success
+        ? { ok: true, text: behalten.length ? `Saved to your CompHub archive. Your existing ${behalten.join(' and ')} list was kept.` : 'Saved to your CompHub archive.' }
+        : { ok: false, text: j.error || 'Could not save.' });
+    } catch { setMeldung({ ok: false, text: 'Could not save.' }); } finally { setSichert(false); window.setTimeout(() => setMeldung(null), zeit); }
   };
+
+  // Gerade angemeldet, nachdem "Save" als Gast zur Anmeldung gefuehrt hat: den Gast-Stand uebernehmen (siehe sichern).
+  useEffect(() => {
+    if (!wer?.userName || !nachAnmeldungSichern.current) return;
+    nachAnmeldungSichern.current = false;
+    setAnmeldeHinweis(false);
+    void sichern(true);
+    // Nur beim Wechsel zu angemeldet.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wer?.userName]);
 
   const laedt = !pools[modus];
   const raster = { gridTemplateColumns: `repeat(auto-fill, minmax(${MASS[modus].breit}px, 1fr))` };
@@ -260,10 +309,20 @@ export default function Tierlist() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
               <span className="text-sm text-white/50"><span className="zahl font-titel text-2xl text-white">{gesetzt}</span> placed <span className="text-white/30">· {tiers.length} tiers</span></span>
               <div className="ml-auto flex flex-wrap items-center gap-2">
-                <AnimatePresence>{meldung && <motion.span initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className={`text-xs ${meldung.ok ? 'text-emerald-300' : 'text-rose-300'}`}>{meldung.text}</motion.span>}</AnimatePresence>
+                <AnimatePresence>{meldung && <motion.span initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className={`text-xs ${meldung.hinweis ? 'text-amber-200' : meldung.ok ? 'text-emerald-300' : 'text-rose-300'}`}>{meldung.text}</motion.span>}</AnimatePresence>
+                {/* Gast: "Save" fragt nach der Anmeldung (dasselbe Fenster wie oben rechts), danach wird uebernommen. */}
+                {!wer?.userName && anmeldeHinweis && (
+                  <span className="flex flex-wrap items-center gap-2 text-xs">
+                    <b className="text-amber-200">Sign in to save your tier list</b>
+                    <span className="text-white/40">Until then it stays in this browser.</span>
+                    <button type="button" onClick={() => { nachAnmeldungSichern.current = true; oeffnen('konto'); }} className="knopf-prim !px-3 !py-1.5 !text-xs">Sign in</button>
+                  </span>
+                )}
                 <button type="button" onClick={dazu} disabled={tiers.length >= 12} className="knopf !px-3 !py-1.5 !text-xs">+ Add tier</button>
                 <button type="button" onClick={() => { if (window.confirm('Send every player back to the pool? Your tiers and their names stay.')) setStand((alt) => ({ stufen: {}, reihe: [], tiers: alt.tiers })); }} className="knopf !px-3 !py-1.5 !text-xs hover:!border-rose-400/50 hover:!text-rose-300">Reset</button>
-                {wer?.userName && <button type="button" disabled={sichert} onClick={() => void sichern()} className="knopf-prim !px-3.5 !py-1.5 !text-xs">{sichert ? 'Saving …' : 'Save to account'}</button>}
+                {wer?.userName
+                  ? <button type="button" disabled={sichert} onClick={() => void sichern()} className="knopf-prim !px-3.5 !py-1.5 !text-xs">{sichert ? 'Saving …' : 'Save to account'}</button>
+                  : <button type="button" onClick={() => setAnmeldeHinweis((v) => !v)} className="knopf-prim !px-3.5 !py-1.5 !text-xs">Save</button>}
               </div>
             </div>
             <div>
@@ -322,7 +381,7 @@ export default function Tierlist() {
                   ))}
                   {!imPool.length && <p className="col-span-full py-5 text-center text-sm text-white/35">{q ? 'Nobody matches the search.' : 'Everyone is placed – nice.'}</p>}
                 </div>
-                <p className="hidden border-t border-white/[0.07] px-4 py-1.5 text-[11px] text-white/30 sm:block">Pool: the best {modus === 'solo' ? 'EU and NAC players by Power Ranking' : modus === 'duo' ? 'duos of the latest EU and NAC duo cups' : 'trios tracked by CompHub'}. Click a placed player to send them back. Kept in this browser{wer?.userName ? ' – “Save to account” stores it in your archive' : ''}.</p>
+                <p className="hidden border-t border-white/[0.07] px-4 py-1.5 text-[11px] text-white/30 sm:block">Pool: the best {modus === 'solo' ? 'EU and NAC players by Power Ranking' : modus === 'duo' ? 'duos of the latest EU and NAC duo cups' : 'trios tracked by CompHub'}. Click a placed player to send them back. Kept in this browser{wer?.userName ? ' – “Save to account” stores it in your archive' : ' – sign in to save it to your account'}.</p>
               </>
             )}
           </div>
