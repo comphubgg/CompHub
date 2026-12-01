@@ -142,7 +142,7 @@ export async function GET(req: NextRequest) {
       const { speichereZugang } = await import('@/lib/twitchBot');
       await speichereZugang({
         id: nutzer.id, login: nutzer.login ?? '', access: voll.access_token, refresh: voll.refresh_token,
-        bis: Date.now() + (voll.expires_in ?? 3600) * 1000, scopes: voll.scope ?? [],
+        bis: Date.now() + (voll.expires_in ?? 3600) * 1000, scopes: voll.scope ?? [], clientId: CLIENT_ID,
       });
       const fertig = zurueck(req, `${ziel}?bot=verbunden`);
       fertig.cookies.set('twitch_oauth_art', '', { path: '/', maxAge: 0 });

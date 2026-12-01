@@ -15,7 +15,7 @@ interface Streamer {
   an: boolean; immer: boolean; aufAnfrage: boolean; modus: 'turniere' | 'br'; pausiert: { grund: string; seit: string } | null; chat: Chat | null;
 }
 interface Log { zeit: string; kanal: string; matchId: string | null; grund: string; ok: boolean; info?: string; text?: string }
-interface Daten { ok: boolean; error?: string; bot: { login: string; scopesOk: boolean } | null; streamer: Streamer[]; log: Log[] }
+interface Daten { ok: boolean; error?: string; bot: { login: string; scopesOk: boolean; problem?: string | null } | null; streamer: Streamer[]; log: Log[] }
 
 const GRUND: Record<string, string> = { erste: 'new match', zweite: '+5 min repeat', test: 'test', anfrage: 'on request', ankuendigung: 'pre-cup' };
 const zeit = (iso: string) => new Date(iso).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -81,7 +81,8 @@ export default function MatchIdChatSeite() {
         <h2 className="text-sm font-bold text-white">1. Twitch bot account</h2>
         {!d ? <p className="mt-2 text-sm text-slate-400">Loading …</p> : d.bot ? (
           <p className="mt-2 text-sm text-slate-300">
-            Connected as <b className="text-white">{d.bot.login}</b> · {d.bot.scopesOk ? <span className="text-emerald-400">scopes ok</span> : <span className="text-rose-400">chat scope missing - reconnect</span>}
+            Connected as <b className="text-white">{d.bot.login}</b> · {d.bot.problem ? <span className="text-rose-400">{d.bot.problem}</span>
+              : d.bot.scopesOk ? <span className="text-emerald-400">scopes ok</span> : <span className="text-rose-400">chat scope missing - reconnect</span>}
           </p>
         ) : <p className="mt-2 text-sm text-amber-300">Not connected yet - messages cannot be sent.</p>}
         <p className="mt-2 text-xs text-slate-400">
@@ -156,7 +157,7 @@ export default function MatchIdChatSeite() {
                   </select>
                   {s.chat && (s.chat.folgen || s.chat.langsamSek > 0 || s.chat.abo || s.chat.emotes) && (
                     <span className="text-amber-300">
-                      Chat: {[s.chat.folgen && `follower-only${s.chat.folgenMin ? ` (${s.chat.folgenMin} min)` : ''} - the bot account must follow this channel`,
+                      Chat: {[s.chat.folgen && `follower-only${s.chat.folgenMin ? ` (${s.chat.folgenMin} min)` : ''} - the bot account must follow this channel once: log in as ${d.bot?.login ?? 'the bot account'} on twitch.tv → open twitch.tv/${s.kanal} → click Follow${s.chat.folgenMin ? `, then wait ${s.chat.folgenMin} min` : ''}`,
                         s.chat.langsamSek > 0 && `slow mode ${s.chat.langsamSek}s`, s.chat.abo && 'subscriber-only (bot cannot post)', s.chat.emotes && 'emote-only (bot cannot post)'].filter(Boolean).join(' · ')}
                     </span>
                   )}

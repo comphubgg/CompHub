@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { liesJson, schreibJson, aendereJson } from '@/lib/ablage';
-import { botToken, liesZugang } from '@/lib/twitchBot';
+import { botToken, botClientId, liesZugang, pruefeBotToken } from '@/lib/twitchBot';
 import { twitchToken } from '@/lib/twitchToken';
 import { freundesStatus, type FreundStatus } from '@/lib/epicFreundeStatus';
 import { finde, finderCups } from '@/lib/matchFinder';
@@ -167,10 +167,12 @@ export async function sendeChat(kanalId: string, text: string, antwortAuf?: stri
   const z = await botToken();
   if (!z) return { ok: false, grund: 'Bot account not connected (or token expired) - reconnect it on this page', anhalten: false };
   if (!z.scopes?.includes('user:write:chat')) return { ok: false, grund: 'Bot token lacks user:write:chat - reconnect the bot account', anhalten: false };
+  // Genau die Client-Id der Anwendung, die das Bot-Token ausstellte (lib/twitchBot botClientId) - sonst 401 "Client ID and OAuth token do not match".
+  const client = await botClientId(z);
   try {
     const r = await fetch('https://api.twitch.tv/helix/chat/messages', {
       method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(10_000),
-      headers: { 'Client-Id': CLIENT(), Authorization: `Bearer ${z.access}`, 'Content-Type': 'application/json' },
+      headers: { 'Client-Id': client, Authorization: `Bearer ${z.access}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ broadcaster_id: kanalId, sender_id: z.id, message: text.slice(0, 480), ...(antwortAuf ? { reply_parent_message_id: antwortAuf } : {}) }),
     });
     const j = await r.json().catch(() => ({})) as { data?: Array<{ is_sent?: boolean; drop_reason?: { code?: string; message?: string } | null }>; message?: string };
@@ -465,10 +467,17 @@ export async function schalten(id: string, aenderung: { an?: boolean; immer?: bo
 
 /** Fuer die Admin-Karte: Bot-Konto, Liste mit Namen und Chat-Einstellungen, Protokoll. */
 export async function adminStand() {
-  const [zugang, liste, log, namen] = await Promise.all([liesZugang(), liesListe(), protokollLesen(), epicNamen().catch(() => ({} as Record<string, string>))]);
+  const [zugang, liste, log, namen] = await Promise.all([botToken(), liesListe(), protokollLesen(), epicNamen().catch(() => ({} as Record<string, string>))]);
+  const gespeichert = zugang ? null : await liesZugang();
+  // Was Twitch selbst zum Token sagt: gueltig, Konto, Scopes (Client-Id wird beim Senden genau so verwendet).
+  const pruefung = zugang ? await pruefeBotToken(zugang.access) : null;
+  const scopes = pruefung?.gueltig ? pruefung.scopes : zugang?.scopes ?? [];
   const streamer = await Promise.all(liste.map(async (s) => ({ ...s, epicNamen: s.epicIds.map((id) => namen[id] ?? null), chat: await chatEinstellung(s.kanalId).catch(() => null) })));
   return {
-    bot: zugang ? { login: zugang.login, scopesOk: zugang.scopes?.includes('user:write:chat') ?? false } : null,
+    bot: zugang ? {
+      login: zugang.login, scopesOk: scopes.includes('user:write:chat'),
+      problem: pruefung && !pruefung.gueltig ? 'Twitch rejects the stored token - click "Reconnect Twitch bot account"' : null,
+    } : gespeichert ? { login: gespeichert.login, scopesOk: false, problem: 'Token expired and could not be renewed - click "Reconnect Twitch bot account"' } : null,
     streamer, log,
   };
 }
