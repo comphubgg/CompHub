@@ -137,14 +137,16 @@ export async function GET(req: NextRequest) {
      */
     if (req.cookies.get('twitch_oauth_art')?.value === 'bot') {
       const voll = token as { access_token: string; refresh_token?: string; expires_in?: number; scope?: string[] };
-      if (!nutzer?.id || !voll.refresh_token) return zurueck(req, '/twitch-bot?fehler=bot-token');
+      const ziel = req.cookies.get('twitch_bot_zurueck')?.value === 'match-id-chat' ? '/admin/match-id-chat' : '/twitch-bot';
+      if (!nutzer?.id || !voll.refresh_token) return zurueck(req, `${ziel}?fehler=bot-token`);
       const { speichereZugang } = await import('@/lib/twitchBot');
       await speichereZugang({
         id: nutzer.id, login: nutzer.login ?? '', access: voll.access_token, refresh: voll.refresh_token,
         bis: Date.now() + (voll.expires_in ?? 3600) * 1000, scopes: voll.scope ?? [],
       });
-      const fertig = zurueck(req, '/twitch-bot?bot=verbunden');
+      const fertig = zurueck(req, `${ziel}?bot=verbunden`);
       fertig.cookies.set('twitch_oauth_art', '', { path: '/', maxAge: 0 });
+      fertig.cookies.set('twitch_bot_zurueck', '', { ...sitzungsDomain(req), path: '/', maxAge: 0 });
       return fertig;
     }
     /*

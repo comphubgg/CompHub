@@ -28,5 +28,7 @@ export async function GET(req: NextRequest) {
   const optionen = { ...sitzungsDomain(req), httpOnly: true, sameSite: 'lax' as const, secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 600 };
   antwort.cookies.set('twitch_oauth_state', state, optionen);
   antwort.cookies.set('twitch_oauth_art', 'bot', optionen);
+  // Von der Karte "Match-ID-Chat" (app/admin/match-id-chat): danach dorthin zurueck statt nach /twitch-bot.
+  if (req.nextUrl.searchParams.get('zurueck') === 'match-id-chat') antwort.cookies.set('twitch_bot_zurueck', 'match-id-chat', optionen);
   return antwort;
 }

@@ -1,0 +1,190 @@
+'use client';
+
+/*
+ * Match-ID im Twitch-Chat (Betreiber, 1.12.2026) - die Admin-Karte zu lib/twitchMatchId: Bot-Konto verbinden, Streamer eintragen (Twitch-Kanal +
+ * Epic-Konten), Modus, an/aus, Probe-Nachricht, Protokoll aller gesendeten Nachrichten. Keine Bestaetigung durch den Streamer - der Admin entscheidet.
+ * Texte englisch (Betreiber).
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import SeitenKopf from '@/app/components/SeitenKopf';
+
+interface Chat { folgen: boolean; folgenMin: number; langsamSek: number; abo: boolean; emotes: boolean }
+interface Streamer {
+  id: string; kanal: string; kanalId: string; name: string; epicIds: string[]; epicNamen: Array<string | null>;
+  an: boolean; immer: boolean; aufAnfrage: boolean; modus: 'turniere' | 'br'; pausiert: { grund: string; seit: string } | null; chat: Chat | null;
+}
+interface Log { zeit: string; kanal: string; matchId: string | null; grund: string; ok: boolean; info?: string; text?: string }
+interface Daten { ok: boolean; error?: string; bot: { login: string; scopesOk: boolean } | null; streamer: Streamer[]; log: Log[] }
+
+const GRUND: Record<string, string> = { erste: 'new match', zweite: '+5 min repeat', test: 'test', anfrage: 'on request', ankuendigung: 'pre-cup' };
+const zeit = (iso: string) => new Date(iso).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+export default function MatchIdChatSeite() {
+  const [d, setD] = useState<Daten | null>(null);
+  const [fehler, setFehler] = useState('');
+  const [hinweis, setHinweis] = useState('');
+  const [laeuft, setLaeuft] = useState('');
+  const [kanal, setKanal] = useState('');
+  const [epic, setEpic] = useState('');
+  const [modus, setModus] = useState<'turniere' | 'br'>('turniere');
+
+  const laden = useCallback(async () => {
+    try {
+      const r = await fetch('/api/admin/match-id-chat', { cache: 'no-store' });
+      const j = await r.json() as Daten;
+      if (!j.ok) { setFehler(j.error ?? `HTTP ${r.status}`); return; }
+      setD(j); setFehler('');
+    } catch { setFehler('Could not load.'); }
+  }, []);
+
+  useEffect(() => {
+    const start = setTimeout(() => {
+      const p = new URLSearchParams(window.location.search);
+      if (p.get('bot') === 'verbunden') setHinweis('Bot account connected.');
+      if (p.get('fehler')) setFehler('The bot account could not be connected - try again.');
+      void laden();
+    }, 0);
+    const t = setInterval(() => { void laden(); }, 20_000);
+    return () => { clearTimeout(start); clearInterval(t); };
+  }, [laden]);
+
+  async function senden(body: Record<string, unknown>, schluessel: string, erfolg?: string) {
+    setLaeuft(schluessel); setHinweis('');
+    try {
+      const r = await fetch('/api/admin/match-id-chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json() as Daten;
+      if (j.streamer) setD(j);
+      if (!j.ok) setFehler(j.error ?? `HTTP ${r.status}`);
+      else { setFehler(''); if (erfolg) setHinweis(erfolg); }
+      return j.ok;
+    } catch { setFehler('No answer from the server.'); return false; } finally { setLaeuft(''); }
+  }
+
+  async function hinzufuegen(e: React.FormEvent) {
+    e.preventDefault();
+    const ok = await senden({ aktion: 'eintragen', kanal, epic: epic.split(/[,\n]/).map((x) => x.trim()).filter(Boolean), modus }, 'neu', 'Saved.');
+    if (ok) { setKanal(''); setEpic(''); }
+  }
+
+  const knopf = 'rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50';
+
+  return (
+    <main className="mx-auto max-w-5xl px-4 py-8 text-slate-200">
+      <SeitenKopf className="mb-6" marke="Live" titel="Match-ID chat"
+        text="Posts each new match ID of a streamer into his Twitch chat - immediately and again 5 minutes later (same match only). The bot is a normal chatter: the streamer does nothing (no mod rights, no commands)." />
+
+      {fehler && <p className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{fehler}</p>}
+      {hinweis && <p className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{hinweis}</p>}
+
+      <section className="mb-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+        <h2 className="text-sm font-bold text-white">1. Twitch bot account</h2>
+        {!d ? <p className="mt-2 text-sm text-slate-400">Loading …</p> : d.bot ? (
+          <p className="mt-2 text-sm text-slate-300">
+            Connected as <b className="text-white">{d.bot.login}</b> · {d.bot.scopesOk ? <span className="text-emerald-400">scopes ok</span> : <span className="text-rose-400">chat scope missing - reconnect</span>}
+          </p>
+        ) : <p className="mt-2 text-sm text-amber-300">Not connected yet - messages cannot be sent.</p>}
+        <p className="mt-2 text-xs text-slate-400">
+          Log in to Twitch as the bot account first (twitch.tv in this browser - not your own channel), then click the button. Twitch asks for the account
+          and the permissions (read/send chat). The token stays on the server and renews itself.
+        </p>
+        <a href="/api/twitch-bot/verbinden?zurueck=match-id-chat" className="mt-3 inline-block rounded-lg bg-violet-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-400">
+          {d?.bot ? 'Reconnect Twitch bot account' : 'Connect Twitch bot account'}
+        </a>
+      </section>
+
+      <section className="mb-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+        <h2 className="text-sm font-bold text-white">2. Add a streamer</h2>
+        <form onSubmit={hinzufuegen} className="mt-3 grid gap-3 sm:grid-cols-[1fr_1.4fr_auto_auto]">
+          <input value={kanal} onChange={(e) => setKanal(e.target.value)} placeholder="Twitch channel (e.g. bugha)" required
+            className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-violet-500" />
+          <input value={epic} onChange={(e) => setEpic(e.target.value)} placeholder="Epic account ID(s), comma-separated (empty = linked account)"
+            className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-violet-500" />
+          <select value={modus} onChange={(e) => setModus(e.target.value as 'turniere' | 'br')}
+            className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm">
+            <option value="turniere">Tournaments only</option>
+            <option value="br">All Battle Royale (incl. ranked/pubs)</option>
+          </select>
+          <button type="submit" disabled={laeuft === 'neu'} className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-400 disabled:opacity-50">
+            {laeuft === 'neu' ? 'Saving …' : 'Add'}
+          </button>
+        </form>
+        <p className="mt-2 text-xs text-slate-400">
+          First Epic account = the streamer&apos;s own; add teammates for duos/trios. Match IDs come from the bot &quot;comphub.&quot; (if the player is its Epic friend:
+          already on the warm-up island) or from Epic&apos;s live leaderboard after the first elimination. Creative maps never count.
+        </p>
+      </section>
+
+      <section className="mb-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+        <h2 className="text-sm font-bold text-white">Streamers</h2>
+        {!d?.streamer.length ? <p className="mt-2 text-sm text-slate-400">None yet.</p> : (
+          <ul className="mt-3 divide-y divide-zinc-800">
+            {d.streamer.map((s) => (
+              <li key={s.id} className="py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <a href={`https://twitch.tv/${s.kanal}`} target="_blank" rel="noreferrer" className="font-semibold text-white hover:underline">{s.name || s.kanal}</a>
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${s.pausiert ? 'bg-rose-500/20 text-rose-300' : s.an ? 'bg-emerald-500/20 text-emerald-300' : 'bg-zinc-700 text-slate-300'}`}>
+                    {s.pausiert ? 'paused' : s.an ? 'on' : 'off'}
+                  </span>
+                  <span className="text-xs text-slate-400">
+                    Epic: {s.epicIds.map((id, i) => s.epicNamen[i] ?? id.slice(0, 8)).join(', ')} · {s.modus === 'br' ? 'all BR' : 'tournaments'}
+                  </span>
+                  <div className="ml-auto flex flex-wrap gap-1.5">
+                    <button type="button" disabled={!!laeuft} onClick={() => senden({ aktion: 'schalten', id: s.id, an: !s.an }, s.id)}
+                      className={`${knopf} ${s.an ? 'bg-zinc-700 text-white hover:bg-zinc-600' : 'bg-emerald-600 text-white hover:bg-emerald-500'}`}>{s.an ? 'Disable' : 'Enable'}</button>
+                    <button type="button" disabled={!!laeuft} onClick={() => senden({ aktion: 'test', id: s.id }, `t${s.id}`, `Test message sent to ${s.kanal}.`)}
+                      className={`${knopf} bg-violet-600 text-white hover:bg-violet-500`}>{laeuft === `t${s.id}` ? 'Sending …' : 'Send test message'}</button>
+                    {s.pausiert && <button type="button" disabled={!!laeuft} onClick={() => senden({ aktion: 'schalten', id: s.id, fortsetzen: true }, s.id)}
+                      className={`${knopf} bg-amber-500 text-zinc-950 hover:bg-amber-400`}>Resume</button>}
+                    <button type="button" disabled={!!laeuft} onClick={() => { if (confirm(`Remove ${s.kanal}?`)) void senden({ aktion: 'schalten', id: s.id, loeschen: true }, s.id); }}
+                      className={`${knopf} bg-zinc-800 text-rose-300 hover:bg-rose-500/20`}>Remove</button>
+                  </div>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-3 text-xs text-slate-400">
+                  <label className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={s.immer} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, immer: e.target.checked }, s.id)} />
+                    Always (immediately + again after 5 min)
+                  </label>
+                  <select value={s.modus} disabled={!!laeuft} onChange={(e) => senden({ aktion: 'schalten', id: s.id, modus: e.target.value }, s.id)}
+                    className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5">
+                    <option value="turniere">Tournaments only</option>
+                    <option value="br">All Battle Royale</option>
+                  </select>
+                  {s.chat && (s.chat.folgen || s.chat.langsamSek > 0 || s.chat.abo || s.chat.emotes) && (
+                    <span className="text-amber-300">
+                      Chat: {[s.chat.folgen && `follower-only${s.chat.folgenMin ? ` (${s.chat.folgenMin} min)` : ''} - the bot account must follow this channel`,
+                        s.chat.langsamSek > 0 && `slow mode ${s.chat.langsamSek}s`, s.chat.abo && 'subscriber-only (bot cannot post)', s.chat.emotes && 'emote-only (bot cannot post)'].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                </div>
+                {s.pausiert && <p className="mt-1.5 text-xs text-rose-300">Paused since {zeit(s.pausiert.seit)}: {s.pausiert.grund}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+        <h2 className="text-sm font-bold text-white">Sent messages</h2>
+        {!d?.log.length ? <p className="mt-2 text-sm text-slate-400">Nothing sent yet.</p> : (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-slate-500"><tr><th className="py-1 pr-3">Time</th><th className="pr-3">Channel</th><th className="pr-3">Why</th><th className="pr-3">Match ID</th><th>Result</th></tr></thead>
+              <tbody>
+                {d.log.map((l, i) => (
+                  <tr key={i} className="border-t border-zinc-800">
+                    <td className="py-1 pr-3 whitespace-nowrap text-slate-400">{zeit(l.zeit)}</td>
+                    <td className="pr-3">{l.kanal}</td>
+                    <td className="pr-3 whitespace-nowrap">{GRUND[l.grund] ?? l.grund}</td>
+                    <td className="pr-3 font-mono">{l.matchId ?? '-'}</td>
+                    <td className={l.ok ? 'text-emerald-400' : 'text-rose-300'}>{l.ok ? 'sent' : l.info ?? 'not sent'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </main>
+  );
+}

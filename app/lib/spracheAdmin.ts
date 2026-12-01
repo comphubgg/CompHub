@@ -524,6 +524,8 @@ export const ADMIN_AUF_ENGLISCH: Record<string, string> = {
   "Scrims der Community-Server (Noble, Poyo …) mit Sessions": "Scrims of the community servers (Noble, Poyo …) with sessions",
   "Freunde beider Epic-Konten live mit Match-ID, dazu die Freigaben": "Friends of both Epic accounts live with match ID, plus the approvals",
   "Cup-Tag-Vorschau": "Cup day preview",
+  "Match-ID-Chat": "Match-ID chat",
+  "Match-IDs automatisch in den Twitch-Chat der Streamer, mit Protokoll": "Match IDs posted automatically into streamers' Twitch chats, with log",
   "CompHub Cup: Drop Map (sperren, Teams verschieben), Leaderboard und Statistik mit Beispieldaten": "CompHub Cup: drop map (lock, move teams), leaderboard and statistics with example data",
   "Status & Besucher": "Status & visitors",
   "Läufe (auch Sofortspur), Ladezeiten, Offline-Seiten, Besucher und Nutzung": "Jobs (incl. instant track), load times, offline pages, visitors and usage",
