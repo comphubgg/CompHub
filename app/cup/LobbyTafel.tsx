@@ -78,6 +78,8 @@ export default function LobbyTafel({ stand, neu, tu, laeuft }: {
   const a = stand.admin!;
   const l = a.lobby;
   const [schluessel, setSchluessel] = useState('');
+  // Wie Fortnites Dialog (4-16 Zeichen) und lib/lobbyAuftraege.mjs schluesselPruefen: ein falscher Schluessel geht gar nicht erst raus.
+  const keyFalsch = schluessel !== '' && !/^[A-Za-z0-9_-]{4,16}$/.test(schluessel.trim());
   const [modus, setModus] = useState(l.modus);
   const [fristen, setFristen] = useState(l.fristen);
   const [regeln, setRegeln] = useState(l.regeln);
@@ -173,15 +175,16 @@ export default function LobbyTafel({ stand, neu, tu, laeuft }: {
         <input type="password" autoComplete="off" value={schluessel} onChange={(e) => setSchluessel(e.target.value)} maxLength={16}
           placeholder={l.schluesselGesetzt ? 'Key saved ✓ - type a new one to change' : 'Custom matchmaking key (4-16)'}
           className="min-w-0 flex-1 rounded-full border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-slate-200 sm:max-w-xs" />
-        <button type="button" className={`${knopf} border-amber-400/60 text-amber-300`} disabled={!!laeuft || (!schluessel && !l.schluesselGesetzt) || !mitHand.length}
+        <button type="button" className={`${knopf} border-amber-400/60 text-amber-300`} disabled={!!laeuft || keyFalsch || (!schluessel && !l.schluesselGesetzt) || !mitHand.length}
           onClick={() => void tu('lobby', { schluessel, nur: 'haende' }).then(() => setSchluessel(''))}>
           {laeuft === 'lobby' ? 'Sending…' : `Dispatch raised hands (${mitHand.length})`}
         </button>
-        <button type="button" className={knopf} disabled={!!laeuft || (!schluessel && !l.schluesselGesetzt) || !teams.length}
+        <button type="button" className={knopf} disabled={!!laeuft || keyFalsch || (!schluessel && !l.schluesselGesetzt) || !teams.length}
           onClick={() => void tu('lobby', { schluessel, nur: 'alle' }, `Send all ${teams.length} selected teams to the lobby bots? Teams already running are skipped.`).then(() => setSchluessel(''))}>
           Dispatch all selected ({teams.length})
         </button>
       </div>
+      {keyFalsch && <p className="mt-1 text-[11px] text-rose-400">Custom key: 4-16 characters (letters, digits, - or _) - same limit as Fortnite.</p>}
       <p className="mt-1 text-[11px] text-slate-500">The key is only sent to the lobby bots - players never see it. New game, new key: type it and dispatch again.</p>
 
       {!teams.length && <p className="mt-3 text-sm text-slate-500">Close the vote first - then the selected teams show up here.</p>}
@@ -224,7 +227,7 @@ export default function LobbyTafel({ stand, neu, tu, laeuft }: {
                 <button type="button" className="text-[11px] text-slate-500 hover:text-rose-400" disabled={!!laeuft} onClick={() => void tu('lobby-abbrechen', { team: t.schluessel }, 'Cancel this lobby request?')}>cancel</button>
               )}
               {auftrag && !OFFEN.has(auftrag.zustand) && (
-                <button type="button" className="text-[11px] text-slate-500 hover:text-amber-300" disabled={!!laeuft || (!schluessel && !l.schluesselGesetzt)} onClick={() => void tu('lobby', { schluessel, nur: [t.schluessel] })}>send again</button>
+                <button type="button" className="text-[11px] text-slate-500 hover:text-amber-300" disabled={!!laeuft || keyFalsch || (!schluessel && !l.schluesselGesetzt)} onClick={() => void tu('lobby', { schluessel, nur: [t.schluessel] })}>send again</button>
               )}
               {hand && <button type="button" className="text-[11px] text-slate-600 hover:text-slate-300" disabled={!!laeuft} onClick={() => void tu('hand-runter', { id: hand.s.id })}>lower hand</button>}
             </li>

@@ -203,12 +203,15 @@ Alles kommt als Discord-DM vom CompHub-Bot (farbiger Rand), sonst in seinen Chat
 ## Am Cup-Tag
 
 1. Auf /cup als Admin: **Unlock cup-day sections**. In Discord: **Post cup channel texts**.
-2. Den **Custom-Matchmaking-Schluessel** unter "4 · Lobby bots" eintragen.
+2. Den **Custom-Matchmaking-Schluessel** unter "4 · Lobby bots" eintragen: **4-16 Zeichen** (wie Fortnites Dialog "0 / 16", der erst ab
+   4 Zeichen "Accept" erlaubt), Buchstaben, Ziffern, `-` und `_`. Kuerzere/laengere nimmt weder die Seite noch der Lobby-Dienst an.
 3. **Dispatch all selected** (alle Teams) oder **Dispatch raised hands** (nur wer die Hand gehoben hat).
 4. Was der Spieler (Teamchef) tun muss - steht auch in seiner DM und auf /cup:
    1. mit seinem Team in einer Party sitzen, **er als Partyleiter**;
    2. die Benachrichtigung "**CompHub3 moechte deiner Party beitreten**" in Fortnite **annehmen** (das ist NICHT die Freundschaftsanfrage);
-   3. den Bot in der Lobby anwaehlen → **Promote to Party Leader** (Stand heute noetig, siehe unten);
+   3. den Bot in der Lobby anwaehlen → **Promote to Party Leader** (Stand heute noetig, siehe unten). Im Party-Chat schreibt der Bot
+      eine kurze Bitte ohne "promote" und ohne seinen Namen - die machte Fortnites Chatfilter zu Herzen. Text: `LOBBY_CHAT_BITTE` in web.env,
+      sonst "Please make me party leader";
    4. sobald der Bot die Party **verlassen** hat: bereit machen.
 5. Je Team siehst du live: `join requested → in party → leader → key set → done` - oder "Timed out", "Rejected" (wer in der Party sass),
    "Failed". Folgt Epic einer Befoerderung nicht, faellt der Bot von selbst auf seine **eigene Party** zurueck (Team nimmt dann seine Einladung an).
@@ -252,7 +255,24 @@ cd /opt/comphub && docker compose exec -T lobby node scripts/lobby-dienst.mjs --
 Das Programm sagt an, wann du was klickst: Freundschaftsanfrage von CompHub1 annehmen (schickt der Bot selbst, falls ihr noch keine Freunde
 seid), "CompHub1 moechte deiner Party beitreten" annehmen, CompHub1 zum Partyleiter befoerdern. Am Ende: Screenshot der Tabelle schicken.
 Waehrend einer Probe meldet der Lobby-Dienst die benutzten Bots ab (zwei Anmeldungen desselben Kontos stoeren sich) und danach von selbst
-wieder an - spaetestens nach 15 Minuten. Anderer Bot: `--bot 3` anhaengen.
+wieder an - spaetestens nach 15 Minuten. Anderer Bot: `--bot 3` anhaengen. Die Beitrittsanfrage kommt sofort, sobald du die
+Freundschaftsanfrage angenommen hast (frueher wartete die Probe bis zu 15 s auf deine Presence).
+
+**Mitschreiben, was dein Fortnite-Client setzt** (`--probe-lauschen`, seit 02.12.2026): Mit `--probe-spieler` wurde der Bot zwar EOS-Partyleiter,
+durfte den Schluessel aber nicht setzen - der aktuelle Client haelt Key und Modus vermutlich woanders als in der alten Party-Meta. Diese Probe
+raet nicht, sie schaut zu:
+
+```
+cd /opt/comphub && docker compose exec -T lobby node scripts/lobby-dienst.mjs --probe-lauschen <deine Epic-Id> 2>&1 | grep --line-buffered PROBE
+```
+
+Der Bot kommt wie oben in deine Party (als Mitglied), schickt 4 Varianten der Bitte in den Party-Chat (welche sind lesbar?) und sagt dann
+Schritt fuer Schritt an: Custom Key `1573` setzen, Reload: Tournament Settings mit zwei Karten, TEAM FILL umstellen, Battle Royale:
+Tournament Settings Solo, normales Battle Royale, Key leeren. Nach jedem Schritt stehen nur die Felder da, die dein Client geaendert hat
+(Fortnite-Lobby im party-service und EOS-Party, roh). Zum Schluss: Bot zum Partyleiter machen - er schreibt `1573` genau in diese Felder, auf
+mehreren Wegen, und fragt nach jedem angenommenen Weg im Party-Chat "Steht jetzt 1573 in deinem Custom Key?" (mit `ja` / `nein` antworten).
+Dann gibt er dir den Leiter zurueck und geht. Hoechstens ~8 Minuten ab dem Beitritt. Alle Schnappschuesse (ohne Token) liegen danach in
+`/opt/comphub/lobby/probe-lauschen-<zeit>.json`. Anderer Testschluessel: `--schluessel ABCD` (4-16 Zeichen).
 
 ## Konto verbinden in Discord (Kategorie CONNECT ACCOUNT)
 

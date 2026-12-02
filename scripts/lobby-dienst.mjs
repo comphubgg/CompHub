@@ -25,6 +25,10 @@
  *        Befoerderung zu setzen, dann mit Befoerderung (nur EOS / beide), Lesbarkeit fuer ein Mitglied, Rueckgabe, Verlassen. Ergebnistabelle.
  *   node scripts/lobby-dienst.mjs --probe-spieler <Epic-Id> [--schluessel KEY]
  *        Bot 1 gegen einen echten Fortnite-Client (Spieler klickt nach Ansage): was der echte Client beim Beitritt, Befoerdern und Zurueckgeben tut.
+ *   node scripts/lobby-dienst.mjs --probe-lauschen <Epic-Id> [--schluessel KEY] [--bot N]
+ *        Bot 1 sitzt als Mitglied in der Party eines echten Spielers und schreibt mit, welche Felder dessen Fortnite-Client fuer Custom Key, Modus,
+ *        Karte und Team Fill setzt (Lobby-Meta im party-service, EOS-Party roh, Push-Meldungen). Danach, wenn der Spieler den Bot befoerdert:
+ *        Schreibversuch mit genau diesen Feldern. Volle Schnappschuesse in <daten>/probe-lauschen-<zeit>.json.
  *   Ausgabe der Proben: jeder Schritt mit HTTP-Status und Dauer. Nie Schluessel/Token; Konto-Ids gekuerzt.
  */
 import fs from 'node:fs/promises';
@@ -49,6 +53,20 @@ const kurz = (id) => (id ? `${String(id).slice(0, 6)}..` : '-');
 const HEX32 = /^[0-9a-f]{32}$/;
 /** Die fnbr-Version im Image (Dockerfile.lobby) - nur fuers Protokoll. */
 const FNBR_VERSION = '5.0.2';
+/*
+ * Party-Chat: Fortnites Chatfilter machte am 01.12.2026 aus "Probe: please promote CompHub1 to party leader" Herzen (das Wort "promote" oder der
+ * Bot-Name). Darum kurze Zeilen ohne "promote" und ohne Bot-Namen. --probe-lauschen schickt alle Kandidaten (1-4) in den Party-Chat; der Betreiber
+ * meldet, welche lesbar ankommen. Der Dienst nimmt LOBBY_CHAT_BITTE (web.env), sonst den ersten.
+ */
+const CHAT_KANDIDATEN = ['Please make me party leader', 'Click my name > Make Party Leader', 'Give me lead pls', 'Bitte mach mich zum Partyleiter'];
+const CHAT_BITTE = (process.env.LOBBY_CHAT_BITTE || CHAT_KANDIDATEN[0]).trim().slice(0, 60);
+/** Die Fortnite-Lobby-Id haengt am Build ("<eos>-<netCL>-default"): den des Spielers nehmen, wenn seine Presence ihn nennt. -> Build oder null. */
+function buildVonPresence(c, id) {
+  const b = c?.friend?.list?.get(id)?.party?.buildId;
+  if (!b || !/^1:3:\d+$/.test(String(b)) || !c.config) return null;
+  c.config.partyBuildId = String(b);
+  return String(b);
+}
 
 /* ------------------------------------------------------------------ Zugaenge */
 
@@ -385,36 +403,7 @@ async function probeSpieler() {
     zurueck = await dienstPause([z.nr]);
     await schritt('anmelden', async () => { await c.login(); return c.user.self.displayName; });
     const bot = c.user.self.displayName;
-    plog(`PROBE >>> Spieler: sei in Fortnite in der Lobby (Hauptmenue), am besten allein in deiner Party - du bist dann Partyleiter.`);
-    // Noch kein Freund: der Bot schickt selbst die Anfrage (eine Anfrage des Spielers lehnt der laufende Dienst ab, wenn der Spieler nicht zugeteilt ist).
-    if (!c.friend.list.has(ziel)) {
-      const offen = c.friend.pendingList.find((p) => p.id === ziel);
-      if (offen?.direction === 'INCOMING') await schritt('offene Anfrage des Spielers annehmen', async () => { await offen.accept(); return 'angenommen'; });
-      else if (!offen) await schritt('Freundschaftsanfrage an den Spieler', async () => { await c.friend.add(ziel); return 'geschickt'; });
-      const t = Date.now();
-      if (!c.friend.list.has(ziel)) plog(`PROBE >>> Spieler: Nimm in Fortnite die Freundschaftsanfrage von ${bot} an (Freunde-Symbol > Anfragen > annehmen) - ich warte 3 Minuten`);
-      while (!c.friend.list.has(ziel) && Date.now() - t < 180_000) await warte(500);
-      zeile('Spieler ist Freund des Bots', c.friend.list.has(ziel) ? `ja (neu, nach ${Math.round((Date.now() - t) / 1000)} s)` : 'nein (3 Minuten)');
-      if (!c.friend.list.has(ziel)) throw new Error('Freundschaftsanfrage nicht angenommen');
-      // Die Presence (Party des Spielers) kommt kurz nach der Freundschaft.
-      const t2 = Date.now();
-      while (!c.friend.list.get(ziel)?.party && Date.now() - t2 < 15_000) await warte(500);
-    } else zeile('Spieler ist Freund des Bots', 'ja (schon vorher)');
-    if (c.party) await c.party.leave(false).catch(() => {});
-    const pp = c.friend.list.get(ziel)?.party;
-    zeile('Presence des Spielers: Party / privat / Build', pp ? `${pp.id ? 'ja' : 'nein'} / ${pp.isPrivate} / ${pp.buildId ?? '-'}` : 'keine');
-    if (pp?.buildId && /^1:3:\d+$/.test(String(pp.buildId))) c.config.partyBuildId = String(pp.buildId);
-    let inv = null;
-    c.on('party:invite', (i) => { if (i.sender?.id === ziel) inv = i; });
-    plog(`PROBE >>> Spieler: gleich kommt in Fortnite die Benachrichtigung "${bot} moechte deiner Party beitreten" - ANNEHMEN (90 s). Das ist NICHT die Freundschaftsanfrage.`);
-    await c.sendRequestToJoin(ziel);
-    const t0 = Date.now();
-    while (!inv && Date.now() - t0 < 90_000) await warte(250);
-    zeile('Beitrittsanfrage angenommen (Fortnite schickt Einladung)', inv ? `ja, nach ${Math.round((Date.now() - t0) / 1000)} s` : 'nein (90 s)');
-    if (!inv) throw new Error('nicht angenommen');
-    await inv.accept();
-    const lobby = await c.getRawFortniteParty(c.party.id);
-    zeile('Bot in derselben Fortnite-Lobby wie der Spieler', lobby?.members?.some((m) => m.account_id === ziel) ? 'ja' : 'NEIN (Build passt nicht)');
+    await spielerBeitritt(c, ziel, zeile);
     zeile('Lobby-Captain', (await captain()) === ziel ? 'Spieler' : kurz(await captain()));
     // Ohne Befoerderung
     const r1 = await c.party.sendPatch({ 'Default:CustomMatchKey_s': KEY }).then(() => 'erlaubt', (e) => `verboten (${e?.code ?? e?.constructor?.name})`);
@@ -425,7 +414,7 @@ async function probeSpieler() {
     await c.party.me.sendPatch({ 'Default:CustomMatchKey_s': '' }).catch(() => {});
     // Mit Befoerderung
     plog(`PROBE >>> Spieler: ${bot} ist jetzt in deiner Party. In Fortnite ${bot} in der Lobby anwaehlen -> "Zum Partyleiter befoerdern" / "Promote to Party Leader" (90 s)`);
-    try { await c.party.sendMessage(`Probe: please promote ${c.user.self.displayName} to party leader`); } catch { /* egal */ }
+    try { await c.party.sendMessage(CHAT_BITTE); } catch { /* egal */ }
     const t1 = Date.now();
     while (!c.party?.me?.isLeader && Date.now() - t1 < 90_000) await warte(250);
     zeile('Befoerdert (EOS-Leiter)', c.party?.me?.isLeader ? `ja, nach ${Math.round((Date.now() - t1) / 1000)} s` : 'nein (90 s)');
@@ -447,6 +436,440 @@ async function probeSpieler() {
     plog('PROBE TABELLE (Frage | Antwort):');
     for (const [f, r] of tabelle) plog(`PROBE   ${f.padEnd(80)} ${r}`);
     plog('PROBE >>> Spieler: den Custom-Schluessel in Fortnite wieder leeren (Einstellungen > Spiel), falls er geblieben ist. Dann Screenshot dieser Tabelle schicken.');
+    await c.logout().catch(() => {});
+    await zurueck();
+  }
+  await probeEnde(ok);
+}
+
+/*
+ * Proben mit echtem Spieler: Freundschaft (falls noetig) und Beitritt in seine Party. Ereignisgesteuert: die Beitrittsanfrage geht raus, sobald
+ * die Freundschaft steht. Frueher wartete die Probe danach bis zu 15 s auf die Presence des Spielers (Betreiber, 01.12.2026: "dauert zu lange") -
+ * die braucht es nur fuer den Build der Lobby-Id, und den nimmt der Bot erst beim Annehmen der Einladung. Wirft, wenn etwas nicht klappt.
+ */
+async function spielerBeitritt(c, ziel, zeile) {
+  const bot = c.user.self.displayName;
+  plog('PROBE >>> Spieler: sei in Fortnite in der Lobby (Hauptmenue), am besten allein in deiner Party - du bist dann Partyleiter.');
+  let tFreund = Date.now();
+  // Noch kein Freund: der Bot schickt selbst die Anfrage (eine Anfrage des Spielers lehnt der laufende Dienst ab, wenn der Spieler nicht zugeteilt ist).
+  if (!c.friend.list.has(ziel)) {
+    const t = Date.now();
+    const angenommen = warteAuf(c, 'friend:added', (f) => f.id === ziel, 180_000).catch(() => null);
+    const offen = c.friend.pendingList.find((p) => p.id === ziel);
+    if (offen?.direction === 'INCOMING') await schritt('offene Anfrage des Spielers annehmen', async () => { await offen.accept(); return 'angenommen'; });
+    else if (!offen) await schritt('Freundschaftsanfrage an den Spieler', async () => { await c.friend.add(ziel); return 'geschickt'; });
+    if (!c.friend.list.has(ziel)) {
+      plog(`PROBE >>> Spieler: Nimm in Fortnite die Freundschaftsanfrage von ${bot} an (Freunde-Symbol > Anfragen > annehmen) - ich warte 3 Minuten`);
+      await angenommen;
+    }
+    tFreund = Date.now();
+    zeile('Spieler ist Freund des Bots', c.friend.list.has(ziel) ? `ja (neu, nach ${Math.round((tFreund - t) / 1000)} s)` : 'nein (3 Minuten)');
+    if (!c.friend.list.has(ziel)) throw new Error('Freundschaftsanfrage nicht angenommen');
+  } else zeile('Spieler ist Freund des Bots', 'ja (schon vorher)');
+  if (c.party) await c.party.leave(false).catch(() => {});
+  let inv = null;
+  const aufEinladung = (i) => { if (i.sender?.id === ziel) inv = i; };
+  c.on('party:invite', aufEinladung);
+  plog(`PROBE >>> Spieler: gleich kommt in Fortnite die Benachrichtigung "${bot} moechte deiner Party beitreten" - ANNEHMEN (90 s). Das ist NICHT die Freundschaftsanfrage.`);
+  // Direkt nach der Freundschaft kennt Epics Party-Dienst sie evtl. noch nicht: bei Fehler nach 1 s noch einmal (hoechstens 5 Versuche).
+  for (let i = 1; ; i++) {
+    try { await c.sendRequestToJoin(ziel); break; } catch (e) {
+      if (i >= 5) throw e;
+      plog(`PROBE Beitrittsanfrage Versuch ${i}: ${fehlerText(e) || e?.constructor?.name} - nochmal in 1 s`);
+      await warte(1000);
+    }
+  }
+  const t0 = Date.now();
+  zeile('Beitrittsanfrage raus', `${((t0 - tFreund) / 1000).toFixed(1)} s nach der Freundschaft`);
+  while (!inv && Date.now() - t0 < 90_000) await warte(250);
+  c.off('party:invite', aufEinladung);
+  zeile('Beitrittsanfrage angenommen (Fortnite schickt Einladung)', inv ? `ja, nach ${Math.round((Date.now() - t0) / 1000)} s` : 'nein (90 s)');
+  if (!inv) throw new Error('nicht angenommen');
+  const pp = c.friend.list.get(ziel)?.party;
+  zeile('Presence des Spielers: Party / privat / Build', pp ? `${pp.id ? 'ja' : 'nein'} / ${pp.isPrivate} / ${pp.buildId ?? '-'}` : 'keine (Build des Bots)');
+  buildVonPresence(c, ziel);
+  await inv.accept();
+  const lobby = await c.getRawFortniteParty(c.party.id);
+  const drin = lobby?.members?.some((m) => m.account_id === ziel);
+  zeile('Bot in derselben Fortnite-Lobby wie der Spieler', drin ? 'ja' : 'NEIN (Build passt nicht)');
+  if (!drin) throw new Error('nicht in der Fortnite-Lobby des Spielers');
+}
+
+/* ------------------------------------------------------------------ --probe-lauschen */
+/*
+ * Frage (01.12.2026): Wo schreibt der aktuelle Fortnite-Client den Custom Key und den Modus hin? Befund mit --probe-spieler: der Bot wird nach
+ * "Promote to Party Leader" EOS-Leiter, aber nicht Captain der Fortnite-Lobby im party-service, und dort darf er die Party-Meta nicht schreiben.
+ * Vermutung: der Client haelt Key und Modus (auch) in der EOS-Party. Statt zu raten schaut der Bot hier als einfaches Mitglied zu: jede Sekunde
+ * Fortnite-Lobby (party-service, roh: Meta, Mitglieder-Meta, Captain) und EOS-Party (roh, alle Felder), dazu jede Push-Meldung (XMPP party-service,
+ * STOMP party.v2 und die Presence des Spielers). Der Spieler setzt nach Ansage Key, Karten, Modi, Team Fill; nach jedem Schritt stehen nur die
+ * geaenderten Felder da. Zum Schluss (der Spieler befoerdert den Bot) schreibt der Bot den Testschluessel genau in die Felder und im Format, das
+ * der echte Client in Schritt 1 geschrieben hat - je Weg Epics Antwort, Rueckleseprobe und die Antwort des Spielers im Party-Chat (ja/nein).
+ */
+const EOS_PARTY_OEFFENTLICH = 'https://api.epicgames.dev/epic/party/v2';
+/** Felder, die sich von selbst aendern (Zeitstempel, Revisionen) - zaehlen nicht als Schritt des Spielers. */
+const RAUSCHEN = /(^|[.\]])(revision|updated_at|updatedAt|created_at|joined_at|sent_at|expires_at|timestamp|last_?\w*)$/i;
+/** Feldnamen, deren Werte nicht in Ausgabe und Datei gehoeren (Join-Schluessel der Presence, Token). Ausnahme: alles rund um den Match-Key. */
+const GEHEIMES_FELD = /(^|[^a-z])(key|token|secret|password|passwort|ticket|signature|auth)([^a-z]|$)/i;
+const KEIN_GEHEIMNIS = /match|custom|lobby|playlist|island/i;
+
+/** Tiefe Kopie ohne Geheimes; JSON-Texte werden dafuer aufgeklappt und wieder zugeklappt. */
+function ohneGeheimes(x, schutz, tiefe = 0) {
+  if (tiefe > 30) return '[zu tief]';
+  if (typeof x === 'string') {
+    if (/^eg1~|^ey[A-Za-z0-9_-]{20,}\.|bearer\s/i.test(x)) return '***';
+    if (/^[[{]/.test(x.trim())) { try { return JSON.stringify(ohneGeheimes(JSON.parse(x), schutz, tiefe + 1)); } catch { /* bleibt Text */ } }
+    return x;
+  }
+  if (Array.isArray(x)) return x.map((e) => ohneGeheimes(e, schutz, tiefe + 1));
+  if (x && typeof x === 'object') {
+    const r = {};
+    for (const [k, v] of Object.entries(x)) r[k] = GEHEIMES_FELD.test(k) && !KEIN_GEHEIMNIS.test(k) && String(v) !== schutz ? '***' : ohneGeheimes(v, schutz, tiefe + 1);
+    return r;
+  }
+  return x;
+}
+
+/** Objekt -> { pfad: Wert } (Blaetter). JSON-Texte werden aufgeklappt; Listen-Eintraege mit Konto-Id heissen [Spieler] / [Bot] statt [0]. */
+function flach(x, namen, pfad = '', raus = {}, tiefe = 0) {
+  if (tiefe > 30) return raus;
+  if (typeof x === 'string' && /^[[{]/.test(x.trim())) { try { return flach(JSON.parse(x), namen, pfad, raus, tiefe + 1); } catch { /* bleibt Text */ } }
+  if (x === null || typeof x !== 'object') { raus[pfad] = x; return raus; }
+  if (Array.isArray(x)) {
+    if (!x.length) raus[pfad] = '[]';
+    x.forEach((e, i) => {
+      const id = e && typeof e === 'object' ? (e.account_id ?? e.accountId ?? e.key ?? e.name ?? e.id ?? null) : null;
+      const s = id === null ? String(i) : String(id);
+      flach(e, namen, `${pfad}[${namen[s] ?? (HEX32.test(s) ? kurz(s) : s)}]`, raus, tiefe + 1);
+    });
+    return raus;
+  }
+  if (!Object.keys(x).length) raus[pfad] = '{}';
+  for (const [k, v] of Object.entries(x)) flach(v, namen, pfad ? `${pfad}.${k}` : k, raus, tiefe + 1);
+  return raus;
+}
+
+/**
+ * Partyweite und Spieler-Felder auf Attribut-Ebene (fuer den Schreibversuch - genau der Wert, den der Client schrieb):
+ * [{ ort: 'eos' | 'lobby' | 'eosMitglied' | 'lobbyMitglied', feld, name (null = Feld selbst), wert, liste, pfad }]
+ */
+function attributEbene(roh, ziel) {
+  const raus = [];
+  const sammeln = (ort, obj, basis) => {
+    for (const [f, v] of Object.entries(obj ?? {})) {
+      if (f === 'members') continue;
+      if (Array.isArray(v)) {
+        if (v.length && v.every((e) => e && typeof e === 'object' && ('key' in e || 'name' in e) && !('account_id' in e))) {
+          for (const e of v) raus.push({ ort, feld: f, name: String(e.key ?? e.name), wert: e, liste: true, pfad: `${basis}.${f}[${e.key ?? e.name}]` });
+        }
+      } else if (v && typeof v === 'object') for (const [k, w] of Object.entries(v)) raus.push({ ort, feld: f, name: k, wert: w, pfad: `${basis}.${f}.${k}` });
+      else raus.push({ ort, feld: f, name: null, wert: v, pfad: `${basis}.${f}` });
+    }
+  };
+  sammeln('eos', roh?.eos, 'eos');
+  sammeln('lobby', roh?.lobby, 'lobby');
+  const mE = (roh?.eos?.members ?? []).find((m) => (m?.account_id ?? m?.accountId) === ziel);
+  if (mE) sammeln('eosMitglied', mE, 'eos.members[Spieler]');
+  const mL = (roh?.lobby?.members ?? []).find((m) => m?.account_id === ziel);
+  if (mL) sammeln('lobbyMitglied', mL, 'lobby.members[Spieler]');
+  return raus;
+}
+
+/** Wert kurz fuers Protokoll: Ids gekuerzt, hoechstens ~50 Zeichen. */
+function kurzWert(v) {
+  if (v === undefined) return '(fehlt)';
+  const s = typeof v === 'string' ? v.replace(/[0-9a-f]{32}/gi, (x) => kurz(x)) : v;
+  const t = JSON.stringify(s) ?? String(s);
+  return t.length > 52 ? `${t.slice(0, 50)}..` : t;
+}
+
+/** Aufbau eines Objekts in einer Zeile: Felder, Unterfelder (hoechstens 10), Listenlaengen. */
+function aufbau(o) {
+  if (!o || typeof o !== 'object') return String(o);
+  return Object.entries(o).map(([k, v]) => {
+    if (Array.isArray(v)) return `${k}[${v.length}]${v[0] && typeof v[0] === 'object' ? `{${Object.keys(v[0]).slice(0, 10).join(',')}}` : ''}`;
+    if (v && typeof v === 'object') { const ks = Object.keys(v); return `${k}{${ks.slice(0, 10).join(',')}${ks.length > 10 ? `,..+${ks.length - 10}` : ''}}`; }
+    return k;
+  }).join(', ');
+}
+
+async function probeLauschen() {
+  const ziel = String(arg('--probe-lauschen') ?? '').replace(/-/g, '').toLowerCase();
+  const alle = await zugaengeLaden();
+  const z = alle.find((x) => x.nr === Number(arg('--bot'))) ?? alle[0];
+  // Testschluessel: Fortnites Dialog nimmt 4-16 Zeichen (Betreiber, 01.12.2026: Wunsch "1573").
+  const KEY = String(arg('--schluessel') || '1573').trim();
+  if (!z || !HEX32.test(ziel) || !/^[A-Za-z0-9_-]{4,16}$/.test(KEY)) { plog('PROBE lauschen: braucht LOBBY_BOT_1, --probe-lauschen <32-stellige Epic-Id> und einen Schluessel mit 4-16 Zeichen'); await probeEnde(false); }
+  // Hoechstdauer ab dem Beitritt (Freundschaft und Beitritt haben eigene Fristen) - die Probe-Pause des Dienstes endet nach 15 Minuten.
+  let ENDE = Infinity;
+  const zeitUm = () => Date.now() > ENDE;
+  // Nur Fehler protokollieren - die Abrufe jede Sekunde wuerden das Protokoll sonst fluten.
+  const { c } = await botClient(z, { protokoll: (e) => { if (e.s >= 400 || e.s === 0) httpProtokoll('bot')(e); } });
+  const tabelle = [];
+  const zeile = (f, r) => { tabelle.push([f, r]); plog(`PROBE | ${f} | ${r}`); };
+  const datei = path.join(DATEN, `probe-lauschen-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+  const akte = { t: new Date().toISOString(), fnbr: FNBR_VERSION, bot: null, spieler: ziel, schluessel: KEY, basis: {}, schritte: [], verlauf: [], meldungen: [], schreiben: [], tabelle, protokoll: probeProtokoll };
+  const sichern = async () => {
+    try { await fs.mkdir(DATEN, { recursive: true }); await fs.writeFile(datei, JSON.stringify(akte, null, 1)); } catch (e) { plog(`PROBE Datei nicht geschrieben: ${e.message}`); }
+  };
+  let ok = true;
+  let zurueck = async () => {};
+  let lauscht = false;
+  let lauf = null;
+  let lauscherAn = true;
+  try {
+    zurueck = await dienstPause([z.nr]);
+    await schritt('anmelden', async () => { await c.login(); return c.user.self.displayName; });
+    akte.bot = c.user.self.id;
+    const namen = { [ziel]: 'Spieler', [c.user.self.id]: 'Bot' };
+    const istKey = (v) => v !== undefined && v !== null && String(v).trim().toLowerCase() === KEY.toLowerCase();
+
+    // Push-Meldungen mitschreiben (roh, ohne Geheimes): party-service (XMPP), EOS party.v2 (STOMP), Presence des Spielers, Party-Chat.
+    let praesenz = null;
+    let chatWarter = null;
+    c.on('xmpp:message', (b) => { if (lauscht && /party/i.test(String(b?.type))) akte.meldungen.push({ t: Date.now(), quelle: 'xmpp', typ: b.type, inhalt: ohneGeheimes(b, KEY) }); });
+    c.on('stomp:message', (d) => {
+      if (!lauscht) return;
+      const typ = String(d?.type ?? '');
+      if (typ.startsWith('presence.')) {
+        if (d?.payload?.accountId !== ziel) return;
+        const ns = (d.payload.perNs ?? []).find((e) => e?.productId === 'Fortnite' || e?.ns === c.config?.eosDeploymentId);
+        if (ns?.props) praesenz = ns.props;
+        akte.meldungen.push({ t: Date.now(), quelle: 'stomp', typ, inhalt: ohneGeheimes(d.payload, KEY) });
+      } else if (typ.startsWith('party.')) akte.meldungen.push({ t: Date.now(), quelle: 'stomp', typ, inhalt: ohneGeheimes(d.payload, KEY) });
+      else if (typ.startsWith('social.chat')) akte.meldungen.push({ t: Date.now(), quelle: 'stomp', typ });
+    });
+    c.on('party:member:message', (m) => {
+      if (m?.author?.id !== ziel) return;
+      const text = String(m.content ?? '').replace(/\s+/g, ' ').slice(0, 60);
+      plog(`PROBE Chat vom Spieler: "${text}"`);
+      if (chatWarter) chatWarter(text);
+    });
+    /** Auf ja/nein des Spielers im Party-Chat warten. */
+    const chatAntwort = (ms) => new Promise((res) => {
+      const uhr = setTimeout(() => { chatWarter = null; res('keine Antwort'); }, ms);
+      chatWarter = (text) => {
+        const a = /^\s*(j|ja|y|yes)\b/i.test(text) ? 'ja' : /^\s*(n|nein|no)\b/i.test(text) ? 'nein' : null;
+        if (a) { clearTimeout(uhr); chatWarter = null; res(a); }
+      };
+    });
+
+    await spielerBeitritt(c, ziel, zeile);
+    lauscht = true;
+    ENDE = Date.now() + Number(process.env.LOBBY_LAUSCHEN_MIN || 8) * 60_000;
+
+    // Einmalig: Party-Zustand des Bots bei EOS, und ob man die Fortnite-Lobbys des Spielers lesen darf (vermutlich nicht).
+    akte.basis.eosNutzer = await c.eosParty.getUserState().then((r) => ohneGeheimes(r, KEY), (e) => ({ fehler: fehlerText(e) }));
+    akte.basis.spielerLobbys = await roh(c, 'GET', `${BR}/user/${ziel}`).then((r) => ohneGeheimes(r, KEY), (e) => ({ fehler: fehlerText(e) }));
+
+    /** Ein Schnappschuss: { t, roh (nur im Speicher, fuer den Schreibversuch), sauber (ohne Geheimes), flach (Pfad -> Wert) }. */
+    const bild = async () => {
+      const p = c.party;
+      if (!p) return null;
+      const [l, e] = await Promise.allSettled([c.getRawFortniteParty(p.id), c.eosParty.getParty(p.eosId)]);
+      const r = {
+        lobby: l.status === 'fulfilled' ? l.value : { fehler: fehlerText(l.reason) },
+        eos: e.status === 'fulfilled' ? e.value : { fehler: fehlerText(e.reason) },
+        praesenz,
+      };
+      // fnbr auf dem Stand halten, falls eine STOMP-Meldung verloren ging (Leiterwechsel).
+      if (e.status === 'fulfilled' && e.value?.revision > (p.eosRevision ?? 0) && typeof p.updateEOSData === 'function') p.updateEOSData(e.value);
+      const sauber = ohneGeheimes(r, KEY);
+      return { t: Date.now(), roh: r, sauber, flach: flach(sauber, namen) };
+    };
+    let jetzt = await bild();
+    akte.basis.lobby = jetzt.sauber.lobby;
+    akte.basis.eos = jetzt.sauber.eos;
+    plog(`PROBE Basis EOS-Party: ${aufbau(jetzt.sauber.eos)}`);
+    const mE = (jetzt.sauber.eos?.members ?? []).find((m) => (m?.account_id ?? m?.accountId) === ziel);
+    if (mE) plog(`PROBE Basis EOS-Mitglied Spieler: ${aufbau(mE)}`);
+    const capt = (b) => (b?.roh?.lobby?.members ?? []).find((m) => m.role === 'CAPTAIN')?.account_id ?? null;
+    plog(`PROBE Basis Fortnite-Lobby: ${Object.keys(jetzt.sauber.lobby?.meta ?? {}).length} Meta-Felder, Captain ${namen[capt(jetzt)] ?? kurz(capt(jetzt))}, EOS-Leiter ${namen[jetzt.roh.eos?.party_lead] ?? kurz(jetzt.roh.eos?.party_lead)}, Lobbys des Spielers lesbar: ${akte.basis.spielerLobbys?.fehler ? 'nein' : 'ja'}`);
+
+    // Jede Sekunde ein Schnappschuss; gespeichert wird nur, was sich geaendert hat.
+    const rauschen = new Set();
+    let letzteAenderung = 0;
+    lauf = (async () => {
+      while (lauscherAn) {
+        const t0 = Date.now();
+        try {
+          const neu = await bild();
+          if (neu) {
+            const diff = [];
+            for (const k of new Set([...Object.keys(jetzt.flach), ...Object.keys(neu.flach)])) if (jetzt.flach[k] !== neu.flach[k]) diff.push([k, jetzt.flach[k], neu.flach[k]]);
+            if (diff.length) {
+              akte.verlauf.push({ t: neu.t, aenderungen: diff.map(([k, a, b]) => ({ pfad: k, vorher: a, nachher: b })) });
+              if (diff.some(([k]) => !rauschen.has(k) && !RAUSCHEN.test(k))) letzteAenderung = neu.t;
+            }
+            jetzt = neu;
+          }
+        } catch (e) { plog(`PROBE Schnappschuss: ${fehlerText(e)}`); }
+        await warte(Math.max(200, 1000 - (Date.now() - t0)));
+      }
+    })();
+
+    // Einmessen: was sich 6 s lang ohne Zutun aendert, ist Rauschen.
+    const tE = Date.now();
+    await warte(6000);
+    for (const v of akte.verlauf) if (v.t >= tE) for (const a of v.aenderungen) rauschen.add(a.pfad);
+    if (rauschen.size) plog(`PROBE Rauschen (aendert sich von selbst, zaehlt nicht): ${[...rauschen].slice(0, 6).join(', ')}${rauschen.size > 6 ? ` +${rauschen.size - 6}` : ''}`);
+
+    // Party-Chat: welche Formulierung kommt durch Fortnites Chatfilter?
+    for (const [i, t] of CHAT_KANDIDATEN.entries()) { try { await c.party?.sendMessage(`${i + 1}: ${t}`); } catch (e) { plog(`PROBE Chat-Zeile ${i + 1}: ${fehlerText(e)}`); } await warte(1200); }
+    plog('PROBE >>> Spieler: Im Party-Chat stehen jetzt 4 Zeilen (1-4). Welche sind lesbar, welche voller Herzen? Screenshot vom Chat machen.');
+
+    /** Ein Schritt des Spielers: Ansage, warten bis er etwas aendert und dann 7 s Ruhe ist (hoechstens 50 s), Aenderungen ausgeben. */
+    const lauschSchritt = async (nr, text) => {
+      if (zeitUm()) throw new Error('Zeit um');
+      const vorher = jetzt;
+      const m0 = akte.meldungen.length;
+      plog(`PROBE >>> Schritt ${nr}: ${text}`);
+      const t0 = Date.now();
+      while (Date.now() - t0 < 50_000 && !zeitUm()) {
+        if (letzteAenderung > t0 && Date.now() - letzteAenderung >= 7000) break;
+        await warte(250);
+      }
+      const nachher = jetzt;
+      const diff = [];
+      for (const k of new Set([...Object.keys(vorher.flach), ...Object.keys(nachher.flach)])) {
+        if (rauschen.has(k) || RAUSCHEN.test(k)) continue;
+        if (vorher.flach[k] !== nachher.flach[k]) diff.push([k, vorher.flach[k], nachher.flach[k]]);
+      }
+      const meldungen = akte.meldungen.slice(m0);
+      const mitKey = meldungen.filter((m) => JSON.stringify(m.inhalt ?? '').includes(`"${KEY}"`) || JSON.stringify(m.inhalt ?? '').includes(`\\"${KEY}\\"`));
+      const zaehl = {};
+      for (const m of meldungen) { const k = `${m.quelle} ${String(m.typ).split('.').pop()}`; zaehl[k] = (zaehl[k] ?? 0) + 1; }
+      const keyIn = Object.entries(nachher.flach).filter(([, v]) => istKey(v)).map(([k]) => k);
+      plog(`PROBE   Schritt ${nr}: ${diff.length ? `${diff.length} Felder geaendert` : 'KEINE Aenderung gesehen'} (${Math.round((Date.now() - t0) / 1000)} s)${keyIn.length ? ` | "${KEY}" steht in: ${keyIn.join(', ')}` : ''}`);
+      for (const [k, a, b] of diff.slice(0, 30)) plog(`PROBE     ${k}: ${kurzWert(a)} -> ${kurzWert(b)}`);
+      if (diff.length > 30) plog(`PROBE     ... und ${diff.length - 30} weitere (Datei)`);
+      if (meldungen.length) plog(`PROBE     Meldungen: ${Object.entries(zaehl).map(([k, n]) => `${k} x${n}`).join(', ')}${mitKey.length ? ` | mit "${KEY}": ${[...new Set(mitKey.map((m) => `${m.quelle} ${m.typ}`))].join(', ')}` : ''}`);
+      const geaenderteAttribute = attributEbene(nachher.roh, ziel).filter((e) => diff.some(([k]) => k === e.pfad || k.startsWith(`${e.pfad}.`) || k.startsWith(`${e.pfad}[`)));
+      akte.schritte.push({
+        nr, text, von: vorher.t, bis: nachher.t, aenderungen: diff.map(([k, a, b]) => ({ pfad: k, vorher: a, nachher: b })), keyIn, meldungen: meldungen.length,
+        attribute: geaenderteAttribute.map((e) => ({ ...e, wert: ohneGeheimes(e.wert, KEY) })), vorher: vorher.sauber, nachher: nachher.sauber,
+      });
+      await sichern();
+      return { diff, geaenderteAttribute, keyIn };
+    };
+
+    const s1 = await lauschSchritt(1, `Setze jetzt in Fortnite den Custom Key ${KEY} (Einstellungen > Spiel > Custom Matchmaking Key) und bestaetige.`);
+    await lauschSchritt(2, 'Waehle jetzt Reload: Tournament Settings -> Nitemare Island Solo BR.');
+    await lauschSchritt(3, 'Waehle jetzt Reload: Tournament Settings -> Squid Grounds - Duos.');
+    await lauschSchritt(4, 'Stell jetzt TEAM FILL um (No fill <-> Fill).');
+    await lauschSchritt(5, 'Waehle jetzt Battle Royale: Tournament Settings, Solo.');
+    await lauschSchritt(6, 'Waehle jetzt normales Battle Royale (Solo).');
+    await lauschSchritt(7, 'Leere jetzt den Custom Key wieder (Einstellungen > Spiel) und bestaetige.');
+
+    /* ---------- Schreibversuch: der Bot als Partyleiter schreibt den Key so, wie der echte Client es in Schritt 1 tat */
+    // Was der Client in Schritt 1 schrieb (ohne Rauschen), nach Ort und Feld gruppiert.
+    const gruppen = new Map();
+    for (const e of s1.geaenderteAttribute) {
+      const k = `${e.ort}|${e.feld}|${e.liste ? 'liste' : e.name === null ? 'feld' : 'map'}`;
+      if (!gruppen.has(k)) gruppen.set(k, []);
+      gruppen.get(k).push(e);
+    }
+    zeile('Schritt 1: der Client schrieb', s1.geaenderteAttribute.length ? s1.geaenderteAttribute.map((e) => e.pfad).join(', ') : 'nichts Erkennbares');
+    if (!s1.geaenderteAttribute.length) {
+      // Nichts gesehen: der alte Weg und zwei naheliegende EOS-Formen, damit der Schreibversuch trotzdem etwas zeigt.
+      gruppen.set('lobby|meta|map', [{ ort: 'lobby', feld: 'meta', name: 'Default:CustomMatchKey_s', wert: KEY }]);
+      gruppen.set('eos|attributes|map', [{ ort: 'eos', feld: 'attributes', name: 'Default:CustomMatchKey_s', wert: KEY }]);
+      gruppen.set('eos|meta|map', [{ ort: 'eos', feld: 'meta', name: 'Default:CustomMatchKey_s', wert: KEY }]);
+    }
+    const eosId = () => c.party?.eosId;
+    const eosRev = async () => (await c.eosParty.getParty(eosId()))?.revision;
+    /** EOS-PATCH mit frischer Revision; bei stale_revision einmal neu. */
+    const eosPatch = async (url, koerper) => {
+      for (let i = 0; ; i++) {
+        try { return await roh(c, 'PATCH', url, { ...koerper, revision: await eosRev() }, 'eos'); } catch (e) {
+          if (i === 0 && /stale_revision/.test(fehlerText(e))) continue;
+          throw e;
+        }
+      }
+    };
+    const wege = [];
+    for (const [k, es] of gruppen) {
+      const [ort, feld, art] = k.split('|');
+      const map = Object.fromEntries(es.map((e) => [e.name, e.wert]));
+      if (ort === 'eos' && art === 'map') {
+        wege.push({ name: `EOS intern PATCH {${feld}: {update, delete}}`, es, fn: () => eosPatch(`${EOS_PARTY}/parties/${eosId()}`, { [feld]: { update: map, delete: [] } }) });
+        wege.push({ name: `EOS intern PATCH {${feld}: {...}}`, es, fn: () => eosPatch(`${EOS_PARTY}/parties/${eosId()}`, { [feld]: map }) });
+        wege.push({ name: `EOS v2/<deployment> PATCH {${feld}: {update, delete}}`, es, fn: () => eosPatch(`${EOS_PARTY_OEFFENTLICH}/${c.config.eosDeploymentId}/parties/${eosId()}`, { [feld]: { update: map, delete: [] } }) });
+      } else if (ort === 'eos' && art === 'liste') {
+        wege.push({ name: `EOS intern PATCH {${feld}: [Eintraege]}`, es, fn: () => eosPatch(`${EOS_PARTY}/parties/${eosId()}`, { [feld]: es.map((e) => e.wert) }) });
+        wege.push({ name: `EOS intern PATCH {${feld}: {update: [Eintraege]}}`, es, fn: () => eosPatch(`${EOS_PARTY}/parties/${eosId()}`, { [feld]: { update: es.map((e) => e.wert), delete: [] } }) });
+      } else if (ort === 'eos' && art === 'feld') {
+        wege.push({ name: `EOS intern PATCH {${es.map((e) => e.feld).join(', ')}}`, es, fn: () => eosPatch(`${EOS_PARTY}/parties/${eosId()}`, Object.fromEntries(es.map((e) => [e.feld, e.wert]))) });
+      } else if (ort === 'eosMitglied' && art === 'map') {
+        wege.push({ name: `EOS eigenes Mitglied PATCH {${feld}: {update, delete}}`, es, fn: () => roh(c, 'PATCH', `${EOS_PARTY}/parties/${eosId()}/members/${c.user.self.id}`, { [feld]: { update: map, delete: [] } }, 'eos') });
+      } else if (ort === 'lobby' && feld === 'meta') {
+        wege.push({ name: 'party-service Party-Meta als EOS-Leiter', es, fn: () => c.party.sendPatch(map) });
+        wege.push({ name: 'party-service: Bot macht sich zum Lobby-Captain, dann Party-Meta', es, fn: async () => { await roh(c, 'POST', `${BR}/parties/${c.party.id}/members/${c.user.self.id}/promote`); await warte(1500); await c.party.sendPatch(map); } });
+      } else if (ort === 'lobbyMitglied' && feld === 'meta') {
+        wege.push({ name: 'party-service eigene Mitglieds-Meta (wie der Spieler sie hatte)', es, fn: () => c.party.me.sendPatch(map) });
+      } else zeile(`kein Schreibweg fuer ${ort}.${feld}`, 'uebersprungen');
+    }
+
+    plog(`PROBE >>> Schritt 8: Mach den Bot jetzt zum Partyleiter: Bot in der Lobby anwaehlen > "Promote to Party Leader" (60 s). Danach schreibt er den Key ${KEY} auf ${wege.length} Wegen; nach jedem angenommenen Weg fragt er: Steht jetzt ${KEY} in deinem Custom Key? Antworte im Party-Chat mit ja oder nein.`);
+    const istLeiter = () => Boolean(c.party?.me?.isLeader) || jetzt?.roh?.eos?.party_lead === c.user.self.id;
+    const tL = Date.now();
+    const vorBef = jetzt;
+    while (!istLeiter() && Date.now() - tL < 60_000 && !zeitUm() && c.party) await warte(250);
+    zeile('Befoerdert (EOS-Leiter)', istLeiter() ? `ja, nach ${Math.round((Date.now() - tL) / 1000)} s` : 'nein (60 s) - Schreibversuch entfaellt');
+    if (istLeiter()) {
+      await warte(3000);
+      const nachBef = jetzt;
+      const dB = [];
+      for (const k of new Set([...Object.keys(vorBef.flach), ...Object.keys(nachBef.flach)])) if (!rauschen.has(k) && !RAUSCHEN.test(k) && vorBef.flach[k] !== nachBef.flach[k]) dB.push([k, vorBef.flach[k], nachBef.flach[k]]);
+      plog(`PROBE   Befoerderung: ${dB.length} Felder geaendert`);
+      for (const [k, a, b] of dB.slice(0, 15)) plog(`PROBE     ${k}: ${kurzWert(a)} -> ${kurzWert(b)}`);
+      zeile('Lobby-Captain nach der Befoerderung', namen[capt(nachBef)] ?? kurz(capt(nachBef)));
+
+      let bestaetigt = null; let letzterAngenommen = null;
+      for (const [i, w] of wege.entries()) {
+        if (zeitUm() || !c.party) break;
+        const t0 = Date.now();
+        let antwort;
+        try { await w.fn(); antwort = 'angenommen'; } catch (e) { antwort = `abgelehnt (${(fehlerText(e) || e?.constructor?.name || '?').slice(0, 160)})`; }
+        await warte(2000);
+        const b = await bild();
+        const ebene = attributEbene(b?.roh, ziel);
+        const steht = w.es.every((e) => { const x = ebene.find((y) => y.ort === e.ort && y.feld === e.feld && y.name === e.name); return x && JSON.stringify(x.wert) === JSON.stringify(e.wert); });
+        let spieler = '-';
+        if (antwort === 'angenommen') {
+          letzterAngenommen = w;
+          plog(`PROBE >>> Weg ${i + 1} geschrieben. Steht jetzt ${KEY} in deinem Custom Key? Antworte im Party-Chat mit ja oder nein (25 s).`);
+          spieler = await chatAntwort(25_000);
+        }
+        zeile(`Weg ${i + 1}: ${w.name}`, `${antwort}; bei Epic: ${steht ? 'steht' : 'nicht da'}; Spieler: ${spieler} (${Math.round((Date.now() - t0) / 1000)} s)`);
+        akte.schreiben.push({ weg: i + 1, name: w.name, felder: w.es.map((e) => e.pfad ?? `${e.ort}.${e.feld}.${e.name}`), antwort, beiEpic: steht, spieler });
+        if (spieler === 'ja') { bestaetigt = w; break; }
+      }
+      zeile('ERGEBNIS Schreibversuch', bestaetigt ? `Weg "${bestaetigt.name}" - der Spieler sieht ${KEY}` : 'kein Weg vom Spieler bestaetigt');
+
+      // Leiter zurueck an den Spieler: bleibt der Key?
+      plog('PROBE >>> Spieler: nichts tun - der Bot gibt dir den Partyleiter zurueck.');
+      const geprueft = bestaetigt ?? letzterAngenommen;
+      const r = await (capt(jetzt) === c.user.self.id ? c.party.promote(ziel) : c.eosParty.promote(eosId(), ziel)).then(() => 'ok', (e) => `Fehler (${fehlerText(e) || e?.constructor?.name})`);
+      zeile('Leiter zurueck an den Spieler', r);
+      await warte(6000);
+      if (geprueft) {
+        const ebene = attributEbene(jetzt?.roh, ziel);
+        const bleibt = geprueft.es.every((e) => { const x = ebene.find((y) => y.ort === e.ort && y.feld === e.feld && y.name === e.name); return x && JSON.stringify(x.wert) === JSON.stringify(e.wert); });
+        plog(`PROBE >>> Du bist wieder Partyleiter. Steht ${KEY} noch in deinem Custom Key? Antworte im Party-Chat mit ja oder nein (20 s).`);
+        const sp = await chatAntwort(20_000);
+        zeile('Key nach Rueckgabe des Leiters', `bei Epic: ${bleibt ? 'bleibt' : 'WEG'}; Spieler: ${sp}`);
+      }
+    }
+  } catch (e) { ok = false; plog(`PROBE abgebrochen: ${fehlerText(e) || e?.constructor?.name}`); } finally {
+    lauscht = false;
+    lauscherAn = false;
+    await lauf?.catch(() => {});
+    await c.party?.leave(false).catch(() => {});
+    plog('PROBE TABELLE (Frage | Antwort):');
+    for (const [f, r] of tabelle) plog(`PROBE   ${f.padEnd(70)} ${r}`);
+    await sichern();
+    plog(`PROBE Datei mit allen Schnappschuessen: ${datei}${DATEN === '/app/data' ? ` (auf dem Server: /opt/comphub/lobby/${path.basename(datei)})` : ''}`);
+    plog(`PROBE >>> Spieler: Der Bot ist raus. Steht ${KEY} noch im Custom Key? Dem Koordinator sagen (Screenshot), dann den Key in Fortnite leeren.`);
     await c.logout().catch(() => {});
     await zurueck();
   }
@@ -788,8 +1211,8 @@ async function dienst() {
     const imTeam = () => Boolean(c.party && [...c.party.members.keys()].some((id) => ids.has(id)));
     const freund = c.friend.list.get(a.gastgeber);
     const pp = freund?.party;
-    // Die Fortnite-Lobby-Id haengt am Build ("<eos>-<netCL>-default"): den des Gastgebers nehmen, wenn seine Presence ihn nennt.
-    if (pp?.buildId && /^1:3:\d+$/.test(String(pp.buildId)) && c.config) c.config.partyBuildId = String(pp.buildId);
+    // Die Fortnite-Lobby-Id haengt am Build: den des Gastgebers nehmen, wenn seine Presence ihn schon nennt (sonst beim Annehmen der Einladung).
+    buildVonPresence(c, a.gastgeber);
     if (pp?.id && !pp.isPrivate) {
       a.beitrittWeg = 'direkt'; speichern();
       try { await c.joinParty(pp.id); } catch (e) { log(`[auftrag ${a.id}] direkter Beitritt: ${fehlerText(e)} - jetzt Beitrittsanfrage`); }
@@ -801,15 +1224,19 @@ async function dienst() {
       while (Date.now() < ende && !abgebrochen(a) && !imTeam()) {
         if (b.einladung) {
           const inv = b.einladung; b.einladung = null;
+          // Die Presence eines neuen Freundes kommt oft erst nach der Beitrittsanfrage - der Build zaehlt erst hier (Lobby-Id beim Beitritt).
+          if (!buildVonPresence(c, inv.sender?.id)) buildVonPresence(c, a.gastgeber);
           try { await inv.accept(); } catch (e) { log(`[auftrag ${a.id}] Einladung von ${kurz(inv.sender?.id)}: ${fehlerText(e)}`); }
           continue;
         }
-        // Eine Beitrittsanfrage gilt 60 s - kurz davor eine neue.
+        // Eine Beitrittsanfrage gilt 60 s - kurz davor eine neue. Scheitert sie (z. B. direkt nach der Freundschaft, die Epics Party-Dienst noch
+        // nicht kennt), nach 2 s noch einmal statt erst nach 55 s.
         if (Date.now() > naechste && !c.party) {
           naechste = Date.now() + 55_000;
           try { await c.sendRequestToJoin(a.gastgeber); log(`[auftrag ${a.id}] Beitrittsanfrage an ${kurz(a.gastgeber)}`); } catch (e) {
             log(`[auftrag ${a.id}] Beitrittsanfrage: ${fehlerText(e)}`);
             if (L.botKaputt(fehlerText(e))) throw e;
+            naechste = Date.now() + 2000;
           }
         }
         await warte(TAKT_MS);
@@ -870,8 +1297,8 @@ async function dienst() {
 
     // 2b. Auf die Befoerderung warten - nur der Partyleiter kann sie geben ("waiting for leader").
     zustand(a, 'befoerdern');
-    const hallo = `Hi! I'm ${b.name ?? 'the CompHub bot'} from CompHub. Party leader: select me and choose "Promote to Party Leader" - I set the custom key, give leader back and leave.`;
-    try { await c.party.sendMessage?.(hallo); } catch { /* Chat ist nur ein Hinweis */ }
+    // Kurz, ohne "promote" und ohne Bot-Namen - sonst macht Fortnites Chatfilter Herzen daraus (CHAT_BITTE oben).
+    try { await c.party.sendMessage?.(CHAT_BITTE); } catch { /* Chat ist nur ein Hinweis */ }
     const leiterJetzt = () => Boolean(c.party?.me?.isLeader);
     const endeL = Date.now() + frist(a, 'leiter');
     let eosAbfrage = Date.now() + 5000;
@@ -1201,4 +1628,5 @@ async function dienst() {
 if (ARG.includes('--probe')) await probeEins();
 else if (ARG.includes('--probe-zwei')) await probeZwei();
 else if (ARG.includes('--probe-spieler')) await probeSpieler();
+else if (ARG.includes('--probe-lauschen')) await probeLauschen();
 else if (!process.env.LOBBY_NUR_BIBLIOTHEK) await dienst();
