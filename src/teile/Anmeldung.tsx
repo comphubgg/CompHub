@@ -31,6 +31,8 @@ function Fenster({ art, setArt, zu, fertig }: { art: Art; setArt: (a: Art) => vo
   const [a, setA] = useState(''); const [b, setB] = useState(''); const [n, setN] = useState('');
   // Registrieren: die Seite verlangt, dass das Formular mindestens drei Sekunden offen war (Schutz gegen Bots, app/api/konto auf main).
   const [seit] = useState(() => Date.now()); const [fehler, setFehler] = useState(''); const [laeuft, setLaeuft] = useState(false);
+  // Escape schliesst wie bei Suche und Menue (vorher blieb das Fenster offen)
+  useEffect(() => { const t = (e: KeyboardEvent) => { if (e.key === 'Escape') zu(); }; window.addEventListener('keydown', t); return () => window.removeEventListener('keydown', t); }, [zu]);
   async function senden(e: React.FormEvent) {
     e.preventDefault(); setLaeuft(true); setFehler('');
     try {

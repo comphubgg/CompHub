@@ -28,10 +28,10 @@ function MenueFenster({ bereich, aktiv, zuMachen }: { bereich: BereichInfo; akti
       <span aria-hidden className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-akz/15 blur-3xl" />
       <div className="relative flex items-center gap-3 border-b border-white/[0.07] px-5 py-3">
         <p className="titel text-2xl">{bereich.titel}</p>
-        <span className="text-xs text-white/40">{bereich.gruppen.reduce((n, g) => n + g.seiten.length, 0)} pages</span>
+        <span className="hidden text-xs text-white/40 sm:inline">{bereich.gruppen.reduce((n, g) => n + g.seiten.length, 0)} pages</span>
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter pages …" spellCheck={false}
           onKeyDown={(e) => { if (e.key === 'Enter' && alle[0]) { zuMachen(); nav(zu(bereich, alle[0])); } }}
-          className="eingabe ml-auto w-56 !py-1.5" />
+          className="eingabe ml-auto w-full min-w-0 max-w-56 !py-1.5" />
       </div>
       <div className="relative max-h-[70vh] overflow-y-auto p-4">
         <div className="gap-6 [column-fill:balance] sm:columns-2 lg:columns-3 xl:columns-4">

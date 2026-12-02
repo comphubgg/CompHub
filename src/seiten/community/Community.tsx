@@ -4,6 +4,7 @@ import { Route, Routes, useLocation } from 'react-router-dom';
 import Schale from '../../ds/Schale';
 import { Laedt } from '../../ds/Bausteine';
 import Uebersicht from './Uebersicht';
+import Fehlerschutz from '../../teile/Fehlerschutz';
 
 /*
  * Community-Bereich (Betreiber, 26.11.2026: "alles, was fortnite.gg hat, plus genaue Details, die sonst niemand hat"). Rahmen seit dem
@@ -25,6 +26,7 @@ export default function Community() {
   return (
     <Schale bereich="community" ohneRand={vollflaechig}>
       <MotionConfig reducedMotion="user">
+        <Fehlerschutz schluessel={pfad}>
         <Suspense fallback={<Laedt />}>
           {/* Seitenwechsel: kurz einblenden (kein Warten auf ein Ausblenden - fuehlt sich schneller an). Nur Deckkraft, kein Verschieben: ein
               transformierter Rahmen wuerde fest stehende Leisten (Vergleich, Karte) an sich binden. */}
@@ -39,6 +41,7 @@ export default function Community() {
             </Routes>
           </motion.div>
         </Suspense>
+        </Fehlerschutz>
       </MotionConfig>
     </Schale>
   );
