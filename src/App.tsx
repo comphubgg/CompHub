@@ -17,6 +17,11 @@ const teil = (laden: () => Promise<{ default: ComponentType<any> }>): Teil => la
 const benannt = <M,>(laden: () => Promise<M>, name: keyof M) => teil(() => laden().then((m) => ({ default: m[name] as unknown as ComponentType<any> }))); // eslint-disable-line @typescript-eslint/no-explicit-any
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const S = (C: Teil, props: Record<string, any> = {}) => <Suspense fallback={<Laedt />}><C {...props} /></Suspense>;
+/*
+ * Ganzer Bereich (Competitive-Rahmen, Community, Streamer, Admin, Konto): beim ersten Oeffnen steht die Ladeanzeige mittig auf voller Hoehe statt
+ * als kleiner Streifen oben (aus den Vorschlaegen comp-tempo und admin-lazy uebernommen). Die Akzentfarbe kommt vom data-bereich der Huelle unten.
+ */
+const Bereich = (C: Teil, text = 'Loading') => <Suspense fallback={<div className="grid min-h-screen place-items-center"><Laedt text={text} /></div>}><C /></Suspense>;
 
 const Competitive = teil(() => import('./seiten/Competitive'));
 const Rahmen = teil(() => import('./seiten/comp/Rahmen'));
@@ -79,7 +84,7 @@ export default function App() {
         transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}>
         <Routes location={ort}>
           <Route path="/" element={<Start />} />
-          <Route path="/competitive" element={S(Rahmen)}>
+          <Route path="/competitive" element={Bereich(Rahmen)}>
             <Route index element={S(Competitive)} />
             <Route path="rankings" element={S(Rankings)} />
             <Route path="events" element={S(Events)} />
@@ -118,12 +123,12 @@ export default function App() {
             <Route path="tournament-maps" element={<Navigate to="/competitive/maps" replace />} />
             <Route path="*" element={<Baustelle />} />
           </Route>
-          <Route path="/community/*" element={S(Community)} />
-          <Route path="/streamer/*" element={S(Streamer)} />
-          <Route path="/admin/*" element={S(Admin)} />
-          <Route path="/account/*" element={S(KontoSeite)} />
-          <Route path="/messages" element={S(Nachrichten)} />
-          <Route path="/password" element={S(Passwort)} />
+          <Route path="/community/*" element={Bereich(Community)} />
+          <Route path="/streamer/*" element={Bereich(Streamer)} />
+          <Route path="/admin/*" element={Bereich(Admin, 'Loading the admin area')} />
+          <Route path="/account/*" element={Bereich(KontoSeite)} />
+          <Route path="/messages" element={Bereich(Nachrichten)} />
+          <Route path="/password" element={Bereich(Passwort)} />
           <Route path="*" element={<Start />} />
         </Routes>
       </motion.div>
