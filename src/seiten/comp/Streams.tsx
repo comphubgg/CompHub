@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Kennzahl, Laedt, Segment } from '../../ds/Bausteine';
+import { EpicZeile, useOhneFusszeile } from '../../ds/Fusszeile';
 import MvSeite from '../streamer/mv/Seite';
 import type { BuehnenGriff } from '../streamer/mv/Multiview';
 import { Kanalbild, Zeichen, Zuschauer } from '../streamer/Teile';
@@ -297,11 +298,15 @@ function Buehne({ u, g }: { u: Uebersicht; g: BuehnenGriff }) {
       )}
 
       {u.geladen && <Offline liste={offline} aufWand={g.aufWand} umschalten={g.umschalten} />}
+      {/* Statt der Fusszeile nur der Pflichtsatz klein am Ende der Buehne - sie rollt wie eine Seite, die Zeile verdeckt nichts. Die laufende
+          Wand und die Einzelansicht liegen fest ueber dem ganzen Schirm: dort steht nichts. */}
+      <EpicZeile className="pt-4 text-center" />
     </div>
   );
 }
 
 export default function Streams() {
+  useOhneFusszeile();
   const u = useUebersicht();
   return <MvSeite buehne={(g) => <Buehne u={u} g={g} />} />;
 }

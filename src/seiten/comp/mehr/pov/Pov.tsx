@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useSearchParams } from 'react-router-dom';
 import { Flaeche, Marke, Segment } from '../../../../ds/Bausteine';
 import { useWer } from '../../../../teile/Anmeldung';
+import { useOhneFusszeile } from '../../../../ds/Fusszeile';
 import { istVip } from '../../../streamer/zugang';
 import PovVideo from '../../../streamer/mv/PovVideo';
 import { AnmeldeKarte } from '../../tools/Gemeinsam';
@@ -525,6 +526,7 @@ export function PovEinladung() {
 
 /** Das POV als Vollbild fuer OBS - Namensschild (?hud, ?gr, ?bild) und Stats-Banner (?st, ?stgr, ?stbild) aus der Adresse. */
 export function PovAnsicht() {
+  useOhneFusszeile();
   const [p] = useSearchParams();
   const pro = p.get('pro') ?? '';
   const s = p.get('s') ?? undefined;

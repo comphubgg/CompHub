@@ -1,3 +1,4 @@
+import { createContext, useContext, useLayoutEffect } from 'react';
 import { Link } from 'react-router-dom';
 
 /*
@@ -32,6 +33,20 @@ export default function Fusszeile() {
       <p className="mt-6 text-[11px] text-white/30">© {new Date().getFullYear()} CompHub</p>
     </footer>
   );
+}
+
+/*
+ * Ohne Fusszeile (Betreiber, 02.12.2026): auf den Seiten zum Schauen - Live Streams mit Multiview-Wand und Einzelansicht (/streamer/streams)
+ * und die POV-Ansicht - steht keine Fusszeile. Diese Seiten rufen useOhneFusszeile() auf, die Schale laesst die Fusszeile dann weg.
+ * Ueber den Seitenpfad ginge es nicht: unter /streamer/streams sehen Abgemeldete die Landung, und die bekommt die Fusszeile wie jede Seite.
+ * Gezaehlt statt an/aus, damit ein zweiter Aufrufer beim Abbauen die Fusszeile nicht zu frueh zurueckholt.
+ */
+const FussAus = createContext<(d: number) => void>(() => {});
+export const FussAusRahmen = FussAus.Provider;
+export function useOhneFusszeile() {
+  const zaehlen = useContext(FussAus);
+  // Layout-Effekt: die Fusszeile verschwindet vor dem ersten Bild, statt kurz aufzublitzen
+  useLayoutEffect(() => { zaehlen(1); return () => zaehlen(-1); }, [zaehlen]);
 }
 
 /** Kurzform fuer Vollbild-Seiten (Start): derselbe Pflichtsatz, eine Zeile. */

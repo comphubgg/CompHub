@@ -1,8 +1,8 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Kopf from '../teile/Kopf';
-import Fusszeile from './Fusszeile';
+import Fusszeile, { FussAusRahmen } from './Fusszeile';
 import { BEREICHE, aktiveSeite, type BereichInfo, type Seite } from './seiten';
 
 /*
@@ -125,12 +125,17 @@ export function Leiste({ bereich }: { bereich: BereichInfo }) {
 /** Rahmen eines Bereichs: Kopf, Leiste, Inhalt ueber die volle Breite. `ohneRand`: Inhalt ohne Innenabstand (z. B. Karten ueber den ganzen Schirm). */
 export default function Schale({ bereich, children, ohneRand = false }: { bereich: keyof typeof BEREICHE; children: ReactNode; ohneRand?: boolean }) {
   const b = BEREICHE[bereich];
+  // Seiten zum Schauen (Live Streams, Multiview, POV) blenden die Fusszeile aus - ds/Fusszeile.tsx, useOhneFusszeile
+  const [ohneFuss, setOhneFuss] = useState(0);
+  const fussZaehlen = useCallback((d: number) => setOhneFuss((n) => Math.max(0, n + d)), []);
   return (
     <div data-bereich={bereich} className="min-h-screen">
       <Kopf bereich={bereich} />
       <Leiste bereich={b} />
-      <main className={ohneRand ? '' : 'px-4 py-7 lg:px-8'}>{children}</main>
-      <Fusszeile />
+      <FussAusRahmen value={fussZaehlen}>
+        <main className={ohneRand ? '' : 'px-4 py-7 lg:px-8'}>{children}</main>
+      </FussAusRahmen>
+      {ohneFuss === 0 && <Fusszeile />}
     </div>
   );
 }
