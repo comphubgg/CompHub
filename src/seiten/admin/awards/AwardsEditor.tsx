@@ -57,6 +57,7 @@ export default function AwardsEditor() {
   const [geaendert, setGeaendert] = useState(false);
   const [speichert, setSpeichert] = useState(false);
   const [meldung, setMeldung] = useState('');
+  const [konflikt, setKonflikt] = useState(false);
   const [offen, setOffen] = useState<string | null>(null);
   const [orgs, setOrgs] = useState<OrgEintrag[] | null>(null);
 
@@ -76,7 +77,14 @@ export default function AwardsEditor() {
     if (!geaendert) return;
     const w = (e: BeforeUnloadEvent) => { e.preventDefault(); };
     window.addEventListener('beforeunload', w);
-    return () => window.removeEventListener('beforeunload', w);
+    // Im Hub wechselt ein Klick in der Leiste die Seite ohne Neuladen - beforeunload greift dann nicht. Deshalb jeden Link-Klick vorher abfragen.
+    const klick = (e: MouseEvent) => {
+      const a = (e.target as HTMLElement | null)?.closest?.('a[href]');
+      if (!a || a.getAttribute('target') === '_blank') return;
+      if (!window.confirm('You have unsaved changes in the awards. Leave without saving?')) { e.preventDefault(); e.stopPropagation(); }
+    };
+    document.addEventListener('click', klick, true);
+    return () => { window.removeEventListener('beforeunload', w); document.removeEventListener('click', klick, true); };
   }, [geaendert]);
 
   const aendern = (f: (a: Awards) => Awards) => { setAwards((a) => (a ? f(a) : a)); setGeaendert(true); setMeldung(''); };
@@ -86,9 +94,13 @@ export default function AwardsEditor() {
     if (!awards) return;
     setSpeichert(true); setMeldung('');
     try {
-      const r = await fetch('/api/awards', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ awards }) });
+      // basis = Stand beim Laden: hat inzwischen jemand anders gespeichert (anderer Tab, V1-Editor, Datenpflege), lehnt der Server mit 409 ab
+      // statt das Neuere zu ueberschreiben - wie der Editor auf main.
+      const r = await fetch('/api/awards', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ awards, basis: awards.geaendert ?? null }) });
       const j = await r.json().catch(() => null);
-      if (!j?.ok) { setMeldung(`Not saved: ${j?.error || `HTTP ${r.status}`}`); return; }
+      if (r.status === 409) { setKonflikt(true); setMeldung(`Not saved: ${j?.error || 'The awards were changed elsewhere since you opened the editor.'}`); return; }
+      if (!j?.ok || !j.awards) { setMeldung(`Not saved: ${j?.error || `HTTP ${r.status}`}`); return; }
+      setKonflikt(false);
       setAwards(j.awards); setPhase(j.phase); setGeaendert(false); setMeldung('Saved.');
     } catch { setMeldung('Not saved: no connection.'); } finally { setSpeichert(false); }
   };
@@ -162,12 +174,20 @@ export default function AwardsEditor() {
 
       <div className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#070a12]/95 px-4 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
-          <span className={`text-sm ${geaendert ? 'text-amber-300' : meldung.startsWith('Not') ? 'text-rose-300' : 'text-white/55'}`}>
-            {geaendert ? 'Unsaved changes' : meldung || 'Everything saved'}
+          {/* Ein Speicherfehler steht vor "Unsaved changes" - vorher blieb er unsichtbar, weil die Aenderungen ja noch ungespeichert sind. */}
+          <span className={`flex min-w-0 items-center gap-2 text-sm ${meldung.startsWith('Not') ? 'text-rose-300' : geaendert ? 'text-amber-300' : 'text-white/55'}`}>
+            {meldung.startsWith('Not') && <span className="h-2 w-2 shrink-0 rounded-full bg-rose-400 shadow-[0_0_12px_rgba(251,113,133,0.9)]" />}
+            <span className="min-w-0">{meldung.startsWith('Not') ? meldung : geaendert ? 'Unsaved changes' : meldung || 'Everything saved'}</span>
           </span>
-          <button type="button" onClick={() => void speichern()} disabled={!geaendert || speichert} className="rounded-xl bg-akz px-6 py-2.5 text-sm font-bold text-[#04050a] transition hover:brightness-110 disabled:opacity-40">
-            {speichert ? 'Saving…' : 'Save'}
-          </button>
+          <span className="flex shrink-0 items-center gap-2">
+            {konflikt && (
+              <button type="button" onClick={() => { if (!geaendert || window.confirm('Reload the newest version? Your unsaved edits here are lost.')) { setKonflikt(false); setMeldung(''); void laden(); } }}
+                className="rounded-xl border border-rose-400/50 px-4 py-2.5 text-sm font-bold text-rose-200 transition hover:bg-rose-500/10">Load newest version</button>
+            )}
+            <button type="button" onClick={() => void speichern()} disabled={!geaendert || speichert || konflikt} className="rounded-xl bg-akz px-6 py-2.5 text-sm font-bold text-[#04050a] transition hover:brightness-110 disabled:opacity-40">
+              {speichert ? 'Saving…' : 'Save'}
+            </button>
+          </span>
         </div>
       </div>
     </main>
