@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import Fusszeile from '../../ds/Fusszeile';
 import Kopf from '../../teile/Kopf';
 import { useWer } from '../../teile/Anmeldung';
 import { feld } from '../admin/teile';
@@ -69,6 +70,7 @@ export default function Passwort() {
           </div>
         </motion.form>
       </main>
+      <Fusszeile />
     </div>
   );
 }
