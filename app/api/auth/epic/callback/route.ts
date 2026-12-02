@@ -14,6 +14,7 @@ import { vipAus } from '@/lib/vipCookie';
 import { zugangEpicSetzen } from '@/lib/vipZugaenge';
 import { vollstaendigeFreunde } from '@/lib/epicFreundeStatus';
 import { verknuepfeAusEpic, discordSeite, leseMarke } from '@/lib/discordEpicKonto';
+import { holeEigeneFreunde } from '@/lib/epicEigeneFreunde';
 
 // Der Rueckweg von Epic Games - die Verknuepfung wird hier festgemacht.
 //
@@ -40,15 +41,11 @@ function zurueck(ziel: string) {
 
 /** Die Epic-Freunde eines Kontos (Konto-Ids ohne Striche) - oder null, wenn Epic die Liste nicht herausgibt. */
 async function holeFreunde(epicId: string, zugriff: string | undefined): Promise<string[] | null> {
-  const liste = await fetch(`https://api.epicgames.dev/epic/friends/v1/${epicId}/friends`, {
-    headers: { Authorization: `Bearer ${zugriff ?? ''}` },
-  });
+  // Nur Epics offizielle Freigabe - sie geht (allein, ohne die volle Liste unten) auch in den Speicher fuer "My Epic friends" (lib/epicEigeneFreunde).
+  const eigene = await holeEigeneFreunde(epicId, zugriff);
   const voll = await vollstaendigeFreunde(epicId).catch(() => null);
-  if (!liste.ok) return voll;
-  const roh = await liste.json().catch(() => null) as unknown;
-  const eintraege: unknown[] = Array.isArray(roh) ? roh : Array.isArray((roh as { friends?: unknown[] } | null)?.friends) ? (roh as { friends: unknown[] }).friends : [];
-  return [...new Set([...(voll ?? []), ...eintraege.map((f) => String(typeof f === 'string' ? f : ((f as { accountId?: string; id?: string })?.accountId ?? (f as { id?: string })?.id ?? ''))
-    .replace(/-/g, '').toLowerCase())].filter((x) => /^[0-9a-f]{32}$/.test(x)))];
+  if (!eigene) return voll;
+  return [...new Set([...(voll ?? []), ...eigene])];
 }
 
 export async function GET(req: NextRequest) {
@@ -203,6 +200,8 @@ export async function GET(req: NextRequest) {
       const eigenes = await nachEpicId(epicId);
       if (eigenes && !eigenes.gesperrt && eigenes.epicVerifiziert) {
         await merkeAnmeldung(eigenes.id);
+        // Die eigene Freundesliste nur in den Speicher (lib/epicEigeneFreunde, "My Epic friends") - am Konto aendert sich hier nichts.
+        void holeEigeneFreunde(epicId, token.access_token).catch(() => null);
         const eingeloggt = aufraeumen(zurueck(heim));
         altesHostCookieWeg(eingeloggt, req, COOKIE);
         eingeloggt.cookies.set(COOKIE, sitzungFuer(eigenes.id), {

@@ -285,12 +285,18 @@ async function sitzungVon(id: string): Promise<FinderLive | null> {
 const nichtDabei = new Map<string, number>();
 const NICHT_DABEI_MS = 3 * 60_000;
 
-export async function finde(ids: string[], mitRohwert = false, namen: Record<string, string> = {}): Promise<{ cups: FinderCup[]; spieler: Record<string, FinderSpieler>; roh?: unknown[]; verlauf: Record<string, VerlaufEintrag[]> }> {
-  const schluessel = `finder|${[...ids].sort().join(',')}|${mitRohwert ? 'roh' : ''}`;
+/*
+ * leicht (fuer "My Epic friends", app/api/match-finder/epic-freunde - eine ganze Freundesliste statt zwoelf Favoriten): ohne Epics Sitzungssuche je Konto
+ * (fuer Fremde ohnehin leer, s. o.) und ohne Scrims - sonst waeren es je Abruf hunderte Einzelabfragen. Bestenlisten (gecachte Seiten, fuer alle Nutzer
+ * dieselben), Freund-Status des Bot-Kontos und Verlauf bleiben.
+ */
+export async function finde(ids: string[], mitRohwert = false, namen: Record<string, string> = {}, leicht = false): Promise<{ cups: FinderCup[]; spieler: Record<string, FinderSpieler>; roh?: unknown[]; verlauf: Record<string, VerlaufEintrag[]> }> {
+  const schluessel = `finder|${[...ids].sort().join(',')}|${mitRohwert ? 'roh' : ''}${leicht ? '|leicht' : ''}`;
   const [r, scrims] = await Promise.all([
-    gecacht(schluessel, FINDER_CACHE_MS, () => findeFrisch(ids, mitRohwert)),
+    gecacht(schluessel, FINDER_CACHE_MS, () => findeFrisch(ids, mitRohwert, !leicht)),
     // Laufende Scrims (Noble): ueber die Epic-Konto-Id im Session-Leaderboard, vor dem ersten Spiel ueber den Namen auf der Anmeldeliste.
     (async () => {
+      if (leicht) return {} as Record<string, ScrimTreffer>;
       const aktuell = await epicNamen();
       return scrimsVon(ids.map((id) => ({ id, namen: [namen[id] ?? '', aktuell[id] ?? ''].filter(Boolean) }))).catch(() => ({} as Record<string, ScrimTreffer>));
     })(),
@@ -319,7 +325,7 @@ export async function finde(ids: string[], mitRohwert = false, namen: Record<str
   return { ...r, spieler, verlauf };
 }
 
-async function findeFrisch(ids: string[], mitRohwert: boolean): Promise<{ cups: FinderCup[]; spieler: Record<string, FinderSpieler>; roh?: unknown[] }> {
+async function findeFrisch(ids: string[], mitRohwert: boolean, mitSitzung = true): Promise<{ cups: FinderCup[]; spieler: Record<string, FinderSpieler>; roh?: unknown[] }> {
   const cups = await finderCups().catch(() => [] as FinderCup[]);
   const spieler: Record<string, FinderSpieler> = Object.fromEntries(ids.map((id) => [id, { live: null, matches: [], rang: null, punkte: null, windowId: null }]));
   const roh: unknown[] = [];
@@ -366,7 +372,7 @@ async function findeFrisch(ids: string[], mitRohwert: boolean): Promise<{ cups: 
   }));
 
   // Wer in keiner Bestenliste live steht: Epics Sitzungssuche (auch vor dem ersten gewerteten Spiel).
-  await Promise.all(ids.filter((id) => !spieler[id].live).map(async (id) => { spieler[id].live = await sitzungVon(id); }));
+  if (mitSitzung) await Promise.all(ids.filter((id) => !spieler[id].live).map(async (id) => { spieler[id].live = await sitzungVon(id); }));
   for (const s of Object.values(spieler)) {
     s.matches.sort((a, b) => (Date.parse(b.ende ?? '') || 0) - (Date.parse(a.ende ?? '') || 0));
     s.matches = s.matches.slice(0, 12);

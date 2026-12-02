@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import T from '@/app/components/T';
 import LadeSchirm from '@/app/components/LadeSchirm';
-import VipVorhang from '@/app/overlays/VipVorhang';
 import { useZugang } from '@/app/lib/zugang';
 import { useT } from '@/app/components/SprachProvider';
 import { loadUserStorageCloud, loadUserStorageValue, saveUserStorageCloud, saveUserStorageValue } from '@/app/lib/userStorage';
@@ -29,6 +28,7 @@ interface Antwort { ok: boolean; error?: string; cups: FCup[]; spieler: Record<s
 interface FFreund { id: string; name: string; live: FLive | null; verlauf: FVerlauf[]; online?: boolean; zeile?: string | null }
 
 const SPEICHER = 'match-finder-favoriten';
+type Ansicht = 'favoriten' | 'freunde' | 'epic';
 const karte = 'rounded-xl border border-zinc-800 bg-zinc-900/40 p-5';
 
 /*
@@ -470,6 +470,131 @@ function AlleFreunde({ kopiert, kopieren }: { kopiert: string; kopieren: (t: str
   );
 }
 
+/*
+ * "My Epic friends" (Betreiber, 02.12.2026): die eigenen Epic-Freunde jedes Angemeldeten, der sein Epic-Konto ueber Epics offiziellen Login verbunden
+ * hat (/api/match-finder/epic-freunde). Nicht verbunden: "Connect Epic Games" wie auf /cup. Die Liste kommt nur von Epic mit dem Token des Nutzers und
+ * liegt 12 h im Speicher des Servers; Live-Status/Match-ID wie bei den Favoriten (Cup-Bestenlisten, Freunde des Bot-Kontos).
+ */
+interface FEpicFreund { id: string; name: string; live: FLive | null; verlauf: FVerlauf[]; botFreund: boolean }
+interface FEpicAntwort {
+  ok: boolean; error?: string; angemeldet?: boolean; verbunden?: boolean; epicName?: string; geladen?: boolean; abgelehnt?: boolean;
+  stand?: number; gueltigBis?: number; gesamt?: number; freunde?: FEpicFreund[]; cupsLive?: number;
+  pruefung?: { pfad: string; status: number; anzahl: number | null }[];
+}
+const EPIC_VERBINDEN = '/api/auth/epic/authorize?zurueck=/match-finder';
+/** Rueckmeldung des Epic-Rueckwegs (app/api/auth/epic/callback, ?epic=...). */
+const EPIC_MELDUNG: Record<string, string> = {
+  abgebrochen: 'The Epic login was cancelled.',
+  token: 'Epic declined the login - please try again.',
+  state: 'The Epic login expired - please try again.',
+  vergeben: 'This Epic account is already linked to another CompHub account.',
+  zugewiesen: 'A different Epic account is assigned to your CompHub account - ask an admin to change it.',
+  'freunde-fehler': 'Epic did not share your friend list - please reconnect Epic.',
+  'freunde-anderes-konto': 'That Epic account is not the one linked to your CompHub account.',
+  'nicht-eingerichtet': 'The Epic login is not set up on this server.',
+  unerwartet: 'Something went wrong with the Epic login - please try again.',
+  profil: 'Epic did not return an account - please try again.',
+};
+const epicKnopf = 'inline-block rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-400';
+
+function EpicFreunde({ kopiert, kopieren, meldung }: { kopiert: string; kopieren: (t: string) => void; meldung: string }) {
+  const t = useT();
+  const [d, setD] = useState<FEpicAntwort | null>(null);
+  const [fehler, setFehler] = useState('');
+  const [filter, setFilter] = useState('');
+  const live = (d?.freunde ?? []).filter((f) => f.live).length;
+  const schnell = !!d?.cupsLive || live > 0;
+  useEffect(() => {
+    let weg = false;
+    const laden = () => fetch('/api/match-finder/epic-freunde', { cache: 'no-store' }).then((r) => r.json())
+      .then((j: FEpicAntwort) => {
+        if (weg) return;
+        if (j?.ok) { setD(j); setFehler(''); } else setFehler(j?.error ?? 'Not loadable');
+      })
+      .catch(() => { if (!weg) setFehler('Not loadable'); });
+    laden();
+    const id = window.setInterval(laden, schnell ? TAKT_LIVE_MS : TAKT_RUHE_MS);
+    return () => { weg = true; window.clearInterval(id); };
+  }, [schnell]);
+
+  const hinweis = meldung && EPIC_MELDUNG[meldung]
+    ? <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200">{EPIC_MELDUNG[meldung]}</p> : null;
+  if (!d) {
+    return <section className="space-y-3">{hinweis}<p className={`${karte} text-center text-sm text-slate-500`}>{fehler || t('Wird geladen …')}</p></section>;
+  }
+  if (!d.verbunden) {
+    return (
+      <section data-epic-freunde="verbinden" className="space-y-3">
+        {hinweis}
+        <div className={karte}>
+          <h2 className="text-base font-bold text-white">Connected Epic Games account</h2>
+          <p className="mt-1 text-sm text-slate-400">Connect your Epic Games account with Epic&apos;s official login to see which of your Epic friends are in a live cup match right now - with the match ID.</p>
+          <a href={EPIC_VERBINDEN} className={`${epicKnopf} mt-4`}>Connect Epic Games</a>
+        </div>
+      </section>
+    );
+  }
+  const pruefZeile = d.pruefung?.length
+    ? <p className="text-[11px] text-slate-500">Admin · Epic API check: {d.pruefung.map((p) => `${p.pfad} → ${p.status || 'no answer'}${p.anzahl != null ? ` (${p.anzahl} friends)` : ''}`).join(' · ')}</p> : null;
+  if (!d.geladen || d.abgelehnt) {
+    return (
+      <section data-epic-freunde="laden" className="space-y-3">
+        {hinweis}
+        <div className={karte}>
+          <h2 className="text-base font-bold text-white">{d.abgelehnt ? 'Epic did not share your friend list' : 'Load your Epic friends'}</h2>
+          <p className="mt-1 text-sm text-slate-400">
+            {d.epicName ? <>Connected as <span className="font-semibold text-slate-200">{d.epicName}</span>. </> : null}
+            {d.abgelehnt
+              ? 'Reconnect Epic and confirm the friend list permission.'
+              : 'Epic shares your friend list when you confirm with Epic\'s login. CompHub keeps it for 12 hours and shows it only to you.'}
+          </p>
+          <a href={EPIC_VERBINDEN} className={`${epicKnopf} mt-4`}>{d.abgelehnt ? 'Reconnect Epic' : 'Load friends from Epic'}</a>
+        </div>
+        {pruefZeile}
+      </section>
+    );
+  }
+  const q = filter.trim().toLowerCase();
+  const liste = (d.freunde ?? []).filter((f) => !q || f.name.toLowerCase().includes(q) || f.id.includes(q));
+  return (
+    <section data-epic-freunde="liste" className="space-y-3">
+      {hinweis}
+      <div className={`${karte} flex flex-wrap items-center gap-3`}>
+        <p className="text-sm text-slate-300">
+          {d.gesamt ?? 0} {t('Freunde')} · <span className="font-semibold text-red-400">{live} {t('live')}</span>
+          {d.epicName ? <span className="text-slate-500"> · {d.epicName}</span> : null}
+        </p>
+        <a href={EPIC_VERBINDEN} className="text-xs font-semibold text-sky-400 hover:text-sky-300" title="Fetch your friend list from Epic again">Refresh from Epic</a>
+        {(d.gesamt ?? 0) > 0 && (
+          <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('Name filtern')}
+            className="ml-auto w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-sky-500 sm:w-64" />
+        )}
+        <p className="w-full text-[11px] leading-relaxed text-slate-500">
+          Epic only shares friends who have also connected their Epic account on CompHub. Live status comes from cup leaderboards and CompHub&apos;s bot friends.
+        </p>
+      </div>
+      {fehler && <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">{fehler}</p>}
+      {!(d.gesamt ?? 0) && (
+        <p className={`${karte} text-center text-sm text-slate-500`}>Epic returned no friends yet. Friends show up here once they connect their Epic account on CompHub too.</p>
+      )}
+      {(d.gesamt ?? 0) > 0 && !liste.length && <p className={`${karte} text-center text-sm text-slate-500`}>No friends match.</p>}
+      {liste.map((f) => (
+        <article key={f.id} data-epic-freund={f.id} className={karte}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="min-w-0 truncate text-base font-bold text-slate-100">{f.name}</p>
+            {f.live
+              ? <span className="flex items-center gap-1.5 text-xs font-bold text-red-400"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />LIVE</span>
+              : <span className="text-xs text-slate-500" title={f.botFreund ? undefined : 'Not a friend of the CompHub bot account - in a cup the match ID appears after the first scored event (first elimination or placement).'}>No live match known</span>}
+          </div>
+          {f.live && <LiveKasten live={f.live} kopiert={kopiert} kopieren={kopieren} seit={f.verlauf.find((v) => v.matchId === f.live?.matchId)?.von} />}
+          <Verlauf eintraege={f.verlauf} liveId={f.live?.matchId ?? null} kopiert={kopiert} kopieren={kopieren} />
+        </article>
+      ))}
+      {pruefZeile}
+    </section>
+  );
+}
+
 export default function MatchFinder() {
   const t = useT();
   const zugang = useZugang();
@@ -484,15 +609,32 @@ export default function MatchFinder() {
   const [nochmal, setNochmal] = useState(0);
   const geladen = useRef(false);
   const darf = zugang.admin || (zugang.vip && zugang.rechte.includes('matchfinder'));
+  // Jeder Angemeldete hat den Reiter "My Epic friends" (seine eigenen Epic-Freunde) - die Favoriten bleiben VIP.
+  const angemeldet = !zugang.gast;
   // Der Admin hat einen zweiten Reiter: alle Epic-Freunde (/match-finder?ansicht=freunde, aus dem Dashboard verlinkt).
   // Erst nach dem Laden des Zugangs sichtbar (vorher LadeSchirm) - der Server zeichnet die Reiter nie, darum hier direkt aus der Adresse.
-  const [ansicht, setAnsicht] = useState<'favoriten' | 'freunde'>(() => (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ansicht') === 'freunde' ? 'freunde' : 'favoriten'));
-  const wechsleAnsicht = (a: 'favoriten' | 'freunde') => {
+  // Zurueck vom Epic-Login (?epic=...): gleich der Reiter "My Epic friends", mit der Meldung des Rueckwegs.
+  const [epicMeldung] = useState(() => (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('epic') ?? '' : ''));
+  const [ansicht, setAnsicht] = useState<Ansicht>(() => {
+    if (typeof window === 'undefined') return 'favoriten';
+    const p = new URLSearchParams(window.location.search);
+    const a = p.get('ansicht');
+    return p.get('epic') || a === 'epic' ? 'epic' : a === 'freunde' ? 'freunde' : 'favoriten';
+  });
+  const wechsleAnsicht = (a: Ansicht) => {
     setAnsicht(a);
     const u = new URL(window.location.href);
-    if (a === 'freunde') u.searchParams.set('ansicht', 'freunde'); else u.searchParams.delete('ansicht');
+    if (a !== 'favoriten') u.searchParams.set('ansicht', a); else u.searchParams.delete('ansicht');
+    u.searchParams.delete('epic'); u.searchParams.delete('grund');
     window.history.replaceState(null, '', u.toString());
   };
+  // Die Rueckmeldung des Epic-Logins nicht in der Adresse stehen lassen (Neuladen zeigte sie sonst erneut).
+  useEffect(() => {
+    if (!epicMeldung) return;
+    const u = new URL(window.location.href);
+    u.searchParams.delete('epic'); u.searchParams.delete('grund'); u.searchParams.set('ansicht', 'epic');
+    window.history.replaceState(null, '', u.toString());
+  }, [epicMeldung]);
 
   // Favoriten: sofort aus dem Browser, dann vom Konto (dort gilt der Stand, der zuletzt gespeichert wurde).
   useEffect(() => {
@@ -555,13 +697,13 @@ export default function MatchFinder() {
   };
 
   if (zugang.laedt) return <LadeSchirm />;
-  if (!darf && zugang.vip) return <VipVorhang titel="Der Match-ID-Finder ist für dein Konto noch nicht freigeschaltet." text="CompHub schaltet es je VIP frei - schreib uns kurz auf Discord." />;
-  if (!darf) {
+  if (!darf && !angemeldet) {
     return (
       <main className="grid min-h-screen place-items-center bg-zinc-950 px-4 text-center text-slate-100">
         <div className="max-w-md">
           <h1 className="text-xl font-bold"><T>Nur für VIPs</T></h1>
           <p className="mt-3 text-sm leading-relaxed text-slate-500"><T>Der Match-ID-Finder zeigt VIPs, in welchem Match ihre Lieblingsspieler gerade sind - zum Zuschauen im Spiel.</T></p>
+          <p className="mt-2 text-sm leading-relaxed text-slate-500">Signed in with Epic Games connected, you can see which of your own Epic friends are in a live match.</p>
           <Link href="/sign-in" className="mt-6 inline-block rounded-lg bg-sky-500 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-sky-400"><T>Zur Anmeldung</T></Link>
         </div>
       </main>
@@ -569,37 +711,43 @@ export default function MatchFinder() {
   }
 
   const liveCups = daten?.cups.filter((c) => c.live) ?? [];
+  // Ohne Favoriten-Recht nur "My Epic friends"; "Alle Freunde" nur fuer den Admin.
+  const reiter: Ansicht[] = [...(darf ? ['favoriten' as const] : []), ...(zugang.admin ? ['freunde' as const] : []), 'epic'];
+  const aktiv: Ansicht = reiter.includes(ansicht) ? ansicht : reiter[0];
+  const REITER_TEXT: Record<Ansicht, string> = { favoriten: t('Favoriten'), freunde: t('Alle Freunde (Admin)'), epic: 'My Epic friends' };
   return (
     <main className="min-h-screen bg-zinc-950 text-slate-100">
       <div className="mx-auto max-w-[1300px] px-4 py-6">
         <section className="relative mb-5 overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-900 p-6 sm:p-8">
           <span aria-hidden className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full bg-sky-500/25 blur-3xl" />
           <div className="relative">
-            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-sky-500">VIP</p>
+            {darf && <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-sky-500">VIP</p>}
             <h1 className="mt-1 text-3xl font-extrabold text-white sm:text-4xl"><T>Match-ID-Finder</T></h1>
             <p className="mt-2 max-w-2xl text-sm text-slate-400">
-              <T>Speichere Spieler als Favoriten. Läuft ein Cup, siehst du hier, in welchem Match sie gerade sind - Match-ID kopieren und im Spiel zuschauen.</T>
+              {darf
+                ? <T>Speichere Spieler als Favoriten. Läuft ein Cup, siehst du hier, in welchem Match sie gerade sind - Match-ID kopieren und im Spiel zuschauen.</T>
+                : 'See which of your Epic friends are in a live cup match right now - copy the match ID and spectate in-game.'}
             </p>
-            <p className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            {darf && <p className="mt-3 flex flex-wrap items-center gap-2 text-xs">
               {liveCups.length
                 ? <span className="flex items-center gap-1.5 font-semibold text-red-400"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />{liveCups.length} {liveCups.length === 1 ? <T>Cup läuft gerade</T> : <T>Cups laufen gerade</T>}</span>
                 : <span className="text-slate-500"><T>Gerade läuft kein Cup - die Match-IDs erscheinen, sobald einer läuft.</T></span>}
-            </p>
+            </p>}
           </div>
         </section>
 
-        {zugang.admin && (
-          <div className="mb-4 flex gap-2" role="tablist">
-            {(['favoriten', 'freunde'] as const).map((a) => (
-              <button key={a} type="button" role="tab" aria-selected={ansicht === a} data-ansicht={a} onClick={() => wechsleAnsicht(a)}
-                className={`rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${ansicht === a ? 'bg-sky-500 text-white' : 'border border-zinc-700 text-slate-300 hover:border-sky-500 hover:text-sky-300'}`}>
-                {a === 'favoriten' ? t('Favoriten') : t('Alle Freunde (Admin)')}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="mb-4 flex flex-wrap items-center gap-2" role="tablist">
+          {reiter.map((a) => (
+            <button key={a} type="button" role="tab" aria-selected={aktiv === a} data-ansicht={a} onClick={() => wechsleAnsicht(a)}
+              className={`rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${aktiv === a ? 'bg-sky-500 text-white' : 'border border-zinc-700 text-slate-300 hover:border-sky-500 hover:text-sky-300'}`}>
+              {REITER_TEXT[a]}
+            </button>
+          ))}
+          {!darf && <span className="text-[11px] text-slate-500">{zugang.vip ? 'Favorites are not unlocked for your account yet - message us on Discord.' : 'Favorites (any player) are a VIP feature.'}</span>}
+        </div>
 
-        {zugang.admin && ansicht === 'freunde' ? <><VorrangZiele /><Freigaben /><AlleFreunde kopiert={kopiert} kopieren={kopieren} /></> : <>
+        {aktiv === 'epic' ? <EpicFreunde kopiert={kopiert} kopieren={kopieren} meldung={epicMeldung} />
+        : aktiv === 'freunde' ? <><VorrangZiele /><Freigaben /><AlleFreunde kopiert={kopiert} kopieren={kopieren} /></> : <>
         {fehler && <p className="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">{fehler}</p>}
 
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
