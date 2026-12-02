@@ -73,7 +73,7 @@ export default function Sektionen({ klassisch }: { klassisch: () => void }) {
         </div>
         <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-xl bg-white/[0.04] p-1">
           {ZUSTAENDE.map((x) => (
-            <button key={x.wert} type="button" title={x.was} onClick={() => { if (x.wert !== e.zustand) void setzen(s.schluessel, { zustand: x.wert }); }}
+            <button key={x.wert} type="button" title={x.was} onClick={() => { if (x.wert === e.zustand) return; if (x.wert === 'offline' && !window.confirm(`Take ${s.titel} offline? It disappears for everyone except you.`)) return; void setzen(s.schluessel, { zustand: x.wert }); }}
               className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-bold transition ${e.zustand === x.wert ? 'bg-white/[0.12] text-white' : 'text-white/40 hover:text-white/80'}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${x.punkt}`} />{x.titel}
             </button>
