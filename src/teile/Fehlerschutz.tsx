@@ -8,7 +8,8 @@ import { Link } from 'react-router-dom';
  *   - Sonst: Karte mit "Try again" und dem Weg zum Start; Kopf und Leiste der Seite bleiben stehen.
  * `schluessel` (die Adresse) setzt den Schutz bei jedem Seitenwechsel zurueck.
  */
-const DATEI_FEHLT = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError/i;
+// "Unable to preload CSS": Vite laedt zu einer Seite erst ihre CSS-Datei (z. B. Admin) - fehlt die nach einem Deploy, kommt dieser Fehler statt des Import-Fehlers.
+const DATEI_FEHLT = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError|Unable to preload CSS/i;
 const MERKER = 'hub-neu-geladen';
 
 export default class Fehlerschutz extends Component<{ schluessel: string; children: ReactNode }, { fehler: Error | null }> {

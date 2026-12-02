@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { lazy, Suspense, type ComponentType, type LazyExoticComponent } from 'react';
+import { lazy, Suspense, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
 import Baustelle from './teile/Baustelle';
 import Suche from './ds/Suche';
 import Hintergrund from './teile/Hintergrund';
@@ -16,8 +16,13 @@ import Start from './seiten/Start';
 type Teil = LazyExoticComponent<ComponentType<any>>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const teil = (laden: () => Promise<{ default: ComponentType<any> }>): Teil => lazy(laden); // eslint-disable-line @typescript-eslint/no-explicit-any
 const benannt = <M,>(laden: () => Promise<M>, name: keyof M) => teil(() => laden().then((m) => ({ default: m[name] as unknown as ComponentType<any> }))); // eslint-disable-line @typescript-eslint/no-explicit-any
+/** Fehlerschutz je Competitive-Seite: faellt eine Seite aus oder fehlt ihre Datei, bleiben Kopf und Leiste des Rahmens stehen. */
+function SeitenSchutz({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  return <Fehlerschutz schluessel={pathname}>{children}</Fehlerschutz>;
+}
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const S = (C: Teil, props: Record<string, any> = {}) => <Suspense fallback={<Laedt />}><C {...props} /></Suspense>;
+const S = (C: Teil, props: Record<string, any> = {}) => <SeitenSchutz><Suspense fallback={<Laedt />}><C {...props} /></Suspense></SeitenSchutz>;
 /*
  * Ganzer Bereich (Competitive-Rahmen, Community, Streamer, Admin, Konto): beim ersten Oeffnen steht die Ladeanzeige mittig auf voller Hoehe statt
  * als kleiner Streifen oben (aus den Vorschlaegen comp-tempo und admin-lazy uebernommen). Die Akzentfarbe kommt vom data-bereich der Huelle unten.
