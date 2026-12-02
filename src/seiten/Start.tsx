@@ -185,7 +185,8 @@ export default function Start() {
 
   return (
     <main className="relative h-screen min-h-[620px] overflow-hidden bg-grund">
-      <div className="absolute inset-0 flex flex-col gap-[3px] md:-left-[8vw] md:-right-[8vw] md:flex-row" style={breit ? { transform: `skewX(-${NEIGUNG}deg)` } : undefined}>
+      {/* Am Handy enden die Felder 3,5rem ueber dem Rand: dort steht der Epic-Pflichtsatz (drei Zeilen) und verdeckt keinen Text der Felder */}
+      <div className="absolute inset-x-0 bottom-14 top-0 flex flex-col gap-[3px] md:-left-[8vw] md:-right-[8vw] md:bottom-0 md:flex-row" style={breit ? { transform: `skewX(-${NEIGUNG}deg)` } : undefined}>
         {FELDER.map((f, i) => {
           const an = aktiv === i; const weg = ziel !== null && ziel !== i; const voll = ziel === i;
           const gerade = breit ? { transform: `skewX(${NEIGUNG}deg)` } : undefined;
@@ -257,10 +258,11 @@ export default function Start() {
             : <button type="button" onClick={() => oeffnen('konto')} className="h-9 rounded-full bg-white px-5 text-sm font-bold text-black transition hover:bg-sky-300">Sign in</button>}
         </div>
       </motion.div>
-      <motion.p initial={{ opacity: 0 }} animate={{ opacity: ziel !== null ? 0 : 1 }} transition={{ delay: 1 }} className="pointer-events-none absolute inset-x-0 bottom-9 hidden text-center text-[11px] uppercase tracking-[0.3em] text-white/35 md:block">
+      <motion.p initial={{ opacity: 0 }} animate={{ opacity: ziel !== null ? 0 : 1 }} transition={{ delay: 1 }} className="pointer-events-none absolute inset-x-0 bottom-5 hidden text-center text-[11px] uppercase tracking-[0.3em] text-white/35 lg:block">
         ← → choose · Enter open
       </motion.p>
-      <EpicZeile className="pointer-events-none absolute inset-x-0 bottom-2 z-10 mx-auto max-w-3xl px-4 text-center" />
+      {/* Ab lg eine Zeile ganz unten, darueber der Tasten-Hinweis; darunter (zwei/drei Zeilen) ohne Hinweis */}
+      <EpicZeile className="pointer-events-none absolute inset-x-0 bottom-1.5 z-10 mx-auto max-w-4xl px-4 text-center" />
     </main>
   );
 }
