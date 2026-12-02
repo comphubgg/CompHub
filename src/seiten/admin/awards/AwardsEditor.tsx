@@ -205,12 +205,19 @@ function KategorieZeile({ k, andereIds, offen, umschalten, idGeaendert, hoch, ru
   return (
     <li className="rounded-2xl border border-white/10 bg-black/30">
       <div className="flex flex-wrap items-center gap-3 p-4">
-        <button type="button" onClick={umschalten} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-          <span className="text-white/40">{offen ? '▾' : '▸'}</span>
-          <span className="truncate font-semibold text-white">{k.name}</span>
-          <span className="rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-white/55">{ART[k.art]}</span>
-          {k.sonderpreis && <span className="rounded-full border border-amber-400/40 px-2 py-0.5 text-[11px] text-amber-300">Special prize</span>}
-          <span className="text-xs text-white/40">{k.nominierte.length} nominee{k.nominierte.length === 1 ? '' : 's'}{gesamt ? ` · ${gesamt} vote${gesamt === 1 ? '' : 's'}` : ''}</span>
+        {/* Am Handy war der Name 0 px breit: flex-1 (Basis 0) brach nie um, die Knoepfe rechts liessen dem Umschalter 73 px. Jetzt mit Mindestbreite -
+            reicht der Platz nicht, rutschen die Knoepfe in eine eigene Zeile. Unter sm steht der Name allein oben, die Schildchen eingerueckt darunter
+            (ab sm ist ihre Huelle "contents", also Zeile wie bisher). */}
+        <button type="button" onClick={umschalten} className="flex min-w-[min(100%,18rem)] flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 text-left">
+          <span className="flex min-w-0 max-w-full basis-full items-center gap-3 sm:basis-auto">
+            <span className="text-white/40">{offen ? '▾' : '▸'}</span>
+            <span className="truncate font-semibold text-white">{k.name}</span>
+          </span>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-5 sm:contents">
+            <span className="whitespace-nowrap rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-white/55">{ART[k.art]}</span>
+            {k.sonderpreis && <span className="whitespace-nowrap rounded-full border border-amber-400/40 px-2 py-0.5 text-[11px] text-amber-300">Special prize</span>}
+            <span className="whitespace-nowrap text-xs text-white/40">{k.nominierte.length} nominee{k.nominierte.length === 1 ? '' : 's'}{gesamt ? ` · ${gesamt} vote${gesamt === 1 ? '' : 's'}` : ''}</span>
+          </span>
         </button>
         <div className="flex gap-1.5">
           <button type="button" onClick={hoch} disabled={!hoch} className={knopf} aria-label="Move up">↑</button>
