@@ -1,6 +1,6 @@
 import { motion } from 'framer-motion';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Flaeche, Kennzahl, Leer, Segment, SeitenKopf } from '../../ds/Bausteine';
 import {
   ART_NAME, MODI, MODUS_NAME, REGIONEN, REGION_NAME, cupLink, datum, dauer, fensterIn, istRanked, laeuft, lageVon, modiVon, stufeName, tagKurz, useJetzt, vorbei,
@@ -185,11 +185,20 @@ export default function Events() {
   const [cups, setCups] = useState<Cup[] | null>(null);
   const [ganz, setGanz] = useState(false);
   const [fehler, setFehler] = useState(false);
-  const [region, setRegion] = useState('alle');
-  const [modus, setModus] = useState<'alle' | Modus>('alle');
-  const [ranked, setRanked] = useState(false);
-  const [suche, setSuche] = useState('');
-  const [stand, setStand] = useState<Stand>('alle');
+  // Filter stehen in der Adresse (?region=EU&mode=zb&show=finished&q=…&ranked=1): "Zurueck" von einer Cup-Seite, Neu laden und Teilen behalten sie.
+  const [adresse, setAdresse] = useSearchParams();
+  const setze = (k: string, v: string | null) => setAdresse((alt) => { const p = new URLSearchParams(alt); if (v) p.set(k, v); else p.delete(k); return p; }, { replace: true });
+  const region = (REGIONEN as readonly string[]).includes(adresse.get('region') ?? '') ? adresse.get('region')! : 'alle';
+  const setRegion = (r: string) => setze('region', r === 'alle' ? null : r);
+  const modus = ((MODI as readonly string[]).includes(adresse.get('mode') ?? '') ? adresse.get('mode') : 'alle') as 'alle' | Modus;
+  const setModus = (m: 'alle' | Modus) => setze('mode', m === 'alle' ? null : m);
+  const ranked = adresse.get('ranked') === '1';
+  const setRanked = (f: (x: boolean) => boolean) => setze('ranked', f(ranked) ? '1' : null);
+  const suche = adresse.get('q') ?? '';
+  const setSuche = (q: string) => setze('q', q || null);
+  const STAND_ADRESSE: Record<Stand, string | null> = { alle: null, live: 'live', kommt: 'upcoming', vorbei: 'finished' };
+  const stand = (Object.keys(STAND_ADRESSE) as Stand[]).find((s) => STAND_ADRESSE[s] === adresse.get('show')) ?? 'alle';
+  const setStand = (s: Stand) => setze('show', STAND_ADRESSE[s]);
   const [mehr, setMehr] = useState(12);
   const jetzt = useJetzt();
 
@@ -294,7 +303,7 @@ export default function Events() {
                 <span aria-hidden className="mx-1.5 h-5 w-px shrink-0 bg-white/10" />
                 <button type="button" className={`chip ${modus === 'alle' ? 'chip-an' : ''}`} onClick={() => setModus('alle')}>All modes</button>
                 {MODI.filter((m) => m !== 'sonst' || mitSonst).map((m) => <button key={m} type="button" className={`chip ${modus === m ? 'chip-an' : ''}`} onClick={() => setModus(m)}>{MODUS_NAME[m]}</button>)}
-                {gefiltert && <button type="button" className="knopf-leer ml-1 shrink-0 !text-xs" onClick={() => { setRegion('alle'); setModus('alle'); setRanked(false); setSuche(''); }}>Reset</button>}
+                {gefiltert && <button type="button" className="knopf-leer ml-1 shrink-0 !text-xs" onClick={() => setAdresse((alt) => { const p = new URLSearchParams(alt); for (const k of ['region', 'mode', 'ranked', 'q']) p.delete(k); return p; }, { replace: true })}>Reset</button>}
               </div>
             </div>
 
