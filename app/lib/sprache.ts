@@ -3466,6 +3466,7 @@ const AUF_ENGLISCH: Record<string, string> = {
   'Lobbys mit weniger als 80 bekannten Spielern sind ausgeblendet.': 'lobbies with fewer than 80 known players are hidden.',
   'Lobbys sind ausgeblendet, weil Epic zu wenige ihrer Spieler nennt.': 'lobbies are hidden because Epic names too few of their players.',
   'Plätze — zu ihnen hat Epic keinen Eintrag geliefert, obwohl das ganze Feld geladen ist. Die Match-ID oben ist vollständig.': 'places — Epic delivered no record for them, even though the whole field is loaded. The match ID above is complete.',
+  'Diese Lobby hat weniger als 60 bekannte Spieler — an Tagen mit so vielen Lobbys werden ihre Teams nicht mitgeladen. Die Match-ID oben ist vollständig.': 'This lobby has fewer than 60 known players — on days with this many lobbies its teams are not loaded. The match ID above is complete.',
   'Spieltag mit Karte': 'Match day with a map',
   'Jeder Landepunkt mit Spielern aus einem Land trägt dessen Flagge; stehen mehrere Länder darauf, bleibt er dunkel (rot, wo mehrere Teams landen).': 'Every landing spot with players from one country carries its flag; if several countries land there it stays dark (red where several teams land).',
   'Karte wird geladen …': 'Loading the map …',

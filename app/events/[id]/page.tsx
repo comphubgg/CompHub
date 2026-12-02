@@ -241,7 +241,14 @@ interface Spiel {
   nummer: number;
   ende: string | null;
   laengsteLebenszeit: number | null;
-  sieger: string[];
+  /*
+   * Fehlt bei "schlanken" Lobbys: an Tagen mit ueber 300 Lobbys (Opens) schickt /api/cup-matches Lobbys mit weniger als 60 bekannten
+   * Spielern und ohne Replay-Seite ohne Teams und ohne Sieger (schmal: true). Der Admin sieht alle Lobbys - ein ungeprueftes
+   * sp.sieger.length warf dort und die ganze Seite fiel auf "500" (Betreiber, 02.12.2026: Match-IDs der Performance-Cup-Opens).
+   */
+  sieger?: string[];
+  /** Ohne Teams und Sieger geschickt (siehe sieger). Die Match-ID (id) ist trotzdem vollstaendig. */
+  schmal?: boolean;
   teams: SpielZeile[];
   /** Laufen die Platznummern lueckenlos von eins durch? */
   vollstaendig?: boolean;
@@ -476,7 +483,7 @@ const SpielKachel = memo(function SpielKachel({
               <span className="text-slate-600"> / {sp.lobby ?? '—'}</span>
             </span>
           </span>
-        ) : sp.sieger.length > 0 ? (
+        ) : (sp.sieger?.length ?? 0) > 0 ? (
           /* Wie beim Vorbild: ein Pokal, das Wort "Winners"
              und dahinter das Duo. */
           <span className="flex items-baseline gap-1.5
@@ -487,7 +494,7 @@ const SpielKachel = memo(function SpielKachel({
             </span>
             {/* Sieger fett, mit dem Ingame-Namen (Betreiber, 30.10.2026: "so fett wie jetzt"); ohne Flagge (31.10.2026: "Flagge weg"). */}
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-              {sp.sieger.map((n, k) => {
+              {(sp.sieger ?? []).map((n, k) => {
                 const s = { name: n, id: sp.teams.find((x) => x.platz === 1)?.spieler[k]?.id ?? '' };
                 return (
                   <span key={`${n}-${k}`} className="inline-flex min-w-0 items-center gap-1">
@@ -5078,7 +5085,13 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                         * trotzdem gewahrt: ein Ausschnitt darf nur dann
                         * dastehen, wenn danebensteht, dass es einer ist.
                         */}
-                      {sp.fehlend ? (
+                      {sp.schmal ? (
+                        /* Schlanke Lobby (siehe Spiel.sieger): keine Teams geschickt - das sagen statt einer leeren Tabelle. */
+                        <p className="border-b border-zinc-900 px-3 py-2 text-[11px]
+                                      leading-relaxed text-amber-500/80">
+                          <T>Diese Lobby hat weniger als 60 bekannte Spieler — an Tagen mit so vielen Lobbys werden ihre Teams nicht mitgeladen. Die Match-ID oben ist vollständig.</T>
+                        </p>
+                      ) : sp.fehlend ? (
                         /*
                          * Warum ein Platz fehlt, haengt vom Cup ab.
                          *

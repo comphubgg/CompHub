@@ -703,12 +703,13 @@ async function holeRoh(request: Request) {
 
     /*
      * Bei tausenden Lobbys zeigt die Seite nur die mit genug bekannten Spielern; der Rest kam trotzdem mit, ueber 30 MB fuer eine leere Liste. Diese Lobbys gehen nur noch als Zeile
-     * ohne Teams heraus: die Zahlen stimmen, und der Browser hat nichts zu tun.
+     * ohne Teams heraus: die Zahlen stimmen, und der Browser hat nichts zu tun. Sieger als leere Liste statt undefined (02.12.2026): die
+     * Eventseite las sieger.length ungeprueft - der Admin sieht alle Lobbys, die Seite fiel auf "500".
      */
     const ausgedient = (sp: { id?: string; teams?: Array<{ spieler?: unknown[] }> }, seiten: Record<string, unknown>) => !seiten[String(sp.id)]
       && (sp.teams ?? []).reduce((n, z) => n + (z.spieler?.length ?? 0), 0) < 60;
     const seiten = (spiele as unknown[]).length > 300 ? await replayIndex().catch(() => ({})) : null;
-    const schlank = seiten ? (spiele as Array<Record<string, unknown>>).map((sp) => (ausgedient(sp as never, seiten) ? { ...sp, teams: [], sieger: undefined, schmal: true } : sp)) : spiele;
+    const schlank = seiten ? (spiele as Array<Record<string, unknown>>).map((sp) => (ausgedient(sp as never, seiten) ? { ...sp, teams: [], sieger: [], schmal: true } : sp)) : spiele;
 
     const antwort = NextResponse.json({
       spiele: schlank,
