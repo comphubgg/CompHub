@@ -251,6 +251,36 @@ function laeuft(f: Fenster, jetzt: number): boolean {
   return f.status === 'live' && jetzt - f.begin < 4 * 3_600_000;
 }
 
+/** Wo ein einzelnes Fenster gerade steht. */
+type FensterStand = 'live' | 'kommt' | 'vorbei';
+function standVon(f: Fenster, jetzt: number): FensterStand {
+  if (laeuft(f, jetzt)) return 'live';
+  return f.begin > jetzt ? 'kommt' : 'vorbei';
+}
+
+/** Laesst die Status-Auswahl (Alle / Live & demnaechst / Beendet ...) diesen Stand durch? Gilt fuer Katalog und Kalender gleich. */
+function zeigtStatus(status: Status, s: FensterStand): boolean {
+  return status === 'alle' || status === s || (status === 'aktuell' && s !== 'vorbei');
+}
+
+/** Die Filter ausser dem Status - im Katalog, im Kalender und in der Zahl "heute" dieselben. */
+interface Auswahl {
+  worte: string[]; typ: 'alle' | Typ; plattform: Plattform; region: string; ohneRanked: boolean;
+}
+function passtZu(c: Cup, a: Auswahl): boolean {
+  const typen = typenVon(c);
+  if (a.ohneRanked && typen.has('ranked') && a.typ !== 'ranked') return false;
+  if (a.typ !== 'alle' && !typen.has(a.typ)) return false;
+  if (a.plattform === 'mobile' && !istMobile(c)) return false;
+  if ((a.plattform === 'pc' || a.plattform === 'konsole') && istMobile(c)) return false;
+  if (a.region !== 'alle' && !c.global && !c.regionen[a.region]) return false;
+  if (a.worte.length) {
+    const heu = `${c.titel} ${c.untertitel ?? ''} ${c.kapitel ?? ''}`.toLowerCase();
+    if (!a.worte.every((w) => heu.includes(w))) return false;
+  }
+  return true;
+}
+
 /** Die Kennung einer Stufe: das Fenster ohne Region - "S43_..._Qual1Round1Day1_EU" und "..._NAC" sind dieselbe Stufe. */
 const stufeSchluessel = (windowId: string) => windowId.replace(/_(EU|NAC|NAW|BR|ASIA|ME|OCE)(?=_|$)/i, '');
 
@@ -575,22 +605,10 @@ export default function EventsPage() {
   const lageZu = (c: Cup): Lage => lage.get(c.id) ?? lageVon(c, region, jetzt);
 
   /** Alles ausser dem Status - daraus entstehen die Abschnitte. */
-  const gefiltert = useMemo(() => {
-    const worte = suche.toLowerCase().split(/\s+/).filter(Boolean);
-    return cups.filter((c) => {
-      const typen = typenVon(c);
-      if (ohneRanked && typen.has('ranked') && typ !== 'ranked') return false;
-      if (typ !== 'alle' && !typen.has(typ)) return false;
-      if (plattform === 'mobile' && !istMobile(c)) return false;
-      if ((plattform === 'pc' || plattform === 'konsole') && istMobile(c)) return false;
-      if (region !== 'alle' && !c.global && !c.regionen[region]) return false;
-      if (worte.length) {
-        const heu = `${c.titel} ${c.untertitel ?? ''} ${c.kapitel ?? ''}`.toLowerCase();
-        if (!worte.every((w) => heu.includes(w))) return false;
-      }
-      return true;
-    });
-  }, [cups, suche, typ, plattform, region, ohneRanked]);
+  const auswahl = useMemo<Auswahl>(() => ({
+    worte: suche.toLowerCase().split(/\s+/).filter(Boolean), typ, plattform, region, ohneRanked,
+  }), [suche, typ, plattform, region, ohneRanked]);
+  const gefiltert = useMemo(() => cups.filter((c) => passtZu(c, auswahl)), [cups, auswahl]);
 
   const abschnitte = useMemo(() => {
     const von = (c: Cup) => lage.get(c.id) ?? lageVon(c, region, jetzt);
@@ -616,8 +634,7 @@ export default function EventsPage() {
     // Wer sucht, sucht auch in den aelteren Seasons.
     const vorbei = aeltereZeigen || suche.trim() ? vorbeiAlle
       : vorbeiAlle.filter((c) => saisonVon(c) === aktuelleSaison);
-    const zeig = (s: 'live' | 'kommt' | 'vorbei') =>
-      status === 'alle' || status === s || (status === 'aktuell' && s !== 'vorbei');
+    const zeig = (s: FensterStand) => zeigtStatus(status, s);
     return [
       { schluessel: 'live', titel: 'Live', cups: zeig('live') ? live : [] },
       { schluessel: 'kommt', titel: 'Demnächst', cups: zeig('kommt') ? kommt : [] },
@@ -667,11 +684,48 @@ export default function EventsPage() {
   const kopfBild = (hervor.find((c) => c.bild && istGrundausgabe(c))
     ?? hervor.find((c) => c.bild))?.bild ?? null;
 
+  /*
+   * Die Zahl "heute" zaehlt genau, was der Kalender fuer heute zeigt.
+   *
+   * Der Betreiber (2.12.2026): oben stand "2 events today", der Kalender darunter sagte "Nothing scheduled". Die Zahl nahm jeden Cup, der irgendwo auf der Welt
+   * heute ein Fenster hat; der Kalender zeigt nur die Fenster der gewaehlten Region (die bleibt im Browser gemerkt, hier Europa) - die beiden Cups von heute liefen
+   * nur in NA und Brasilien. Jetzt gelten Region, Ranked-Haken und Status fuer beide gleich, und was die Filter heute wegnehmen, steht als eigener Zusatz daneben.
+   */
   const heute = useMemo(() => {
-    const tag = new Date().toDateString();
-    return new Set(gefiltert.filter((c) => Object.values(c.regionen).flat()
-      .some((f) => new Date(f.begin).toDateString() === tag)).map((c) => c.id)).size;
-  }, [gefiltert]);
+    const tag = new Date(jetzt).toDateString();
+    const heuteIn = (c: Cup, nurRegion: boolean, mitStatus: boolean) => Object.entries(c.regionen).some(([r, liste]) =>
+      (!nurRegion || region === 'alle' || c.global || r === region)
+      && liste.some((f) => f.begin && new Date(f.begin).toDateString() === tag && (!mitStatus || zeigtStatus(status, standVon(f, jetzt)))));
+    let gezeigt = 0, ranked = 0, andere = 0, nachStatus = 0;
+    const andereRegionen = new Set<string>();
+    for (const c of cups) {
+      // Suche, Typ und Plattform sind ausdruecklich gewaehlt - was sie wegnehmen, zaehlt nicht als "versteckt".
+      if (!passtZu(c, { ...auswahl, region: 'alle', ohneRanked: false }) || !heuteIn(c, false, false)) continue;
+      if (passtZu(c, auswahl) && heuteIn(c, true, true)) { gezeigt++; continue; }
+      if (!passtZu(c, { ...auswahl, region: 'alle' })) { ranked++; continue; }
+      if (!passtZu(c, auswahl) || !heuteIn(c, true, false)) {
+        andere++;
+        for (const [r, liste] of Object.entries(c.regionen)) {
+          if (liste.some((f) => f.begin && new Date(f.begin).toDateString() === tag)) andereRegionen.add(r);
+        }
+        continue;
+      }
+      nachStatus++;
+    }
+    const statusGrund = status === 'vorbei' ? 'noch nicht vorbei' : status === 'aktuell' ? 'schon vorbei' : 'durch den Status ausgeblendet';
+    const teile = [
+      andere ? `+${andere} ${t('in anderen Regionen')} (${[...andereRegionen].sort().join(', ')})` : '',
+      ranked ? `+${ranked} ${t('Ranked, ausgeblendet')}` : '',
+      nachStatus ? `+${nachStatus} ${t(statusGrund)}` : '',
+    ].filter(Boolean);
+    // Kurz fuer die Marke oben: dieselben Gruende, ohne die Liste der Regionen.
+    const kurz = [
+      andere ? `+${andere} ${t('in anderen Regionen')}` : '',
+      ranked ? `+${ranked} ${t('Ranked, ausgeblendet')}` : '',
+      nachStatus ? `+${nachStatus} ${t(statusGrund)}` : '',
+    ].filter(Boolean).join(' · ');
+    return { gezeigt, kurz, lang: teile.join(' · '), versteckt: andere + ranked + nachStatus };
+  }, [cups, auswahl, region, status, jetzt, t]);
 
   // Beendet, Kalender, Suche - oder zu wenige kommende Cups fuer die Kopfreihe (die fuellt sie mit zuletzt beendeten auf).
   // Auch unter "Alle": dort steht "Beendet" unter "Demnaechst", und ohne den ganzen Katalog hoerte die Liste einfach auf (Betreiber, 4.11.2026).
@@ -873,8 +927,12 @@ export default function EventsPage() {
                 </button>
               ))}
             </div>
-            <span className="mr-3 rounded-md bg-zinc-800 px-3 py-1 text-xs text-slate-300">
-              {heute} {heute === 1 ? <T>Turnier heute</T> : <T>Turniere heute</T>}
+            <span title={heute.lang || undefined}
+              className="mr-3 rounded-md bg-zinc-800 px-3 py-1 text-right text-xs text-slate-300">
+              {heute.gezeigt} {heute.gezeigt === 1 ? <T>Turnier heute</T> : <T>Turniere heute</T>}
+              {/* Schmal nur die Zahl, die Gruende stehen im Kalender unter "Heute" und im Hinweis beim Darueberfahren. */}
+              {heute.kurz && <span className="hidden text-slate-500 sm:inline"> · {heute.kurz}</span>}
+              {heute.versteckt > 0 && <span className="text-slate-500 sm:hidden"> · +{heute.versteckt} {t('ausgeblendet')}</span>}
             </span>
           </div>
 
@@ -905,8 +963,8 @@ export default function EventsPage() {
                 <p className="py-10 text-center text-sm text-slate-500"><T>Keine Cups in dieser Auswahl.</T></p>
               )
             ) : fehler && !cups.length ? null : (
-              <Kalender cups={gefiltert} sprache={sprache} region={region}
-                oeffnen={oeffnen} />
+              <Kalender key={status} cups={gefiltert} sprache={sprache} region={region} status={status} jetzt={jetzt}
+                heuteHinweis={heute.lang} oeffnen={oeffnen} alleZeigen={() => setStatus('alle')} />
             )}
           </div>
         </div>
@@ -1000,73 +1058,258 @@ function Abschnitt({ titel, cups, oeffnen, lageZu, mehr = 0, mehrZeigen }: {
 /* ================================================================ Kalender */
 
 /*
- * Die naechsten vierzehn Tage, Tag fuer Tag: welche Cups beginnen, in welcher
- * Region, um wie viel Uhr (Ortszeit des Betrachters). Dieselben Filter wie
- * im Katalog - ausser dem Status, der ergibt sich hier aus dem Datum.
+ * Ein echter Kalender ueber die Zeit, Woche fuer Woche - nicht mehr nur die naechsten vierzehn Tage.
+ *
+ * Der Betreiber (2.12.2026): "Der Kalender sagt fuer die naechsten Tage nichts. Dann soll er die vergangenen zeigen - im Katalog sieht man die vergangenen, so
+ * soll es im Kalender auch sein." Gezeigt werden drei Kalenderwochen (Montag bis Sonntag), mit "Frueher" / "Spaeter" blaettert man um je drei Wochen, "Heute"
+ * springt zurueck. Unter "Alle" stehen letzte, diese und naechste Woche da (die letzten Tage also oben, heute hervorgehoben), unter "Beendet" die drei Wochen bis
+ * heute, unter "Live & demnaechst" diese und die zwei folgenden. Es gelten alle Filter des Katalogs, auch der Status - je Fenster, nicht je Cup: von einem Cup mit
+ * zwei Tagen steht unter "Beendet" nur der Tag, der schon vorbei ist. Ist der gezeigte Zeitraum leer, stehen die naechsten Cups davor und danach da, mit Sprung
+ * in ihre Woche - statt eines leeren Kastens. Zeiten in der Ortszeit des Betrachters.
  */
-function Kalender({ cups, sprache, region, oeffnen }: {
-  cups: Cup[]; sprache: Sprache; region: string; oeffnen: (c: Cup) => void;
+const SPANNE = 3;
+const WOCHE_MS = 7 * 86_400_000;
+
+function tagesBeginn(ms: number): Date {
+  const d = new Date(ms); d.setHours(0, 0, 0, 0);
+  return d;
+}
+function montagVon(ms: number): Date {
+  const d = tagesBeginn(ms);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d;
+}
+/** Kalendertage weiter - ueber setDate, damit die Zeitumstellung keinen Tag verschiebt. */
+function plusTage(d: Date, n: number): Date {
+  const x = new Date(d); x.setDate(x.getDate() + n);
+  return x;
+}
+
+interface Termin { cup: Cup; region: string; f: Fenster; stand: FensterStand }
+interface TagEintrag { cup: Cup; zeiten: Termin[] }
+
+/** Die Termine nach Tag und je Tag nach Cup, in zeitlicher Folge. */
+function nachTagen(termine: Termin[]): Array<{ tag: number; cups: TagEintrag[] }> {
+  const je = new Map<number, Map<string, TagEintrag>>();
+  for (const x of termine) {
+    const k = tagesBeginn(x.f.begin).getTime();
+    const tagMap = je.get(k) ?? je.set(k, new Map()).get(k)!;
+    const e = tagMap.get(x.cup.id) ?? tagMap.set(x.cup.id, { cup: x.cup, zeiten: [] }).get(x.cup.id)!;
+    e.zeiten.push(x);
+  }
+  return [...je.entries()].sort((a, b) => a[0] - b[0])
+    .map(([tag, m]) => ({
+      tag,
+      cups: [...m.values()]
+        .map((e) => ({ ...e, zeiten: e.zeiten.sort((x, y) => x.f.begin - y.f.begin) }))
+        .sort((x, y) => x.zeiten[0].f.begin - y.zeiten[0].f.begin),
+    }));
+}
+
+function Kalender({ cups, sprache, region, status, jetzt, heuteHinweis, oeffnen, alleZeigen }: {
+  cups: Cup[]; sprache: Sprache; region: string; status: Status; jetzt: number;
+  /** Was die Filter heute wegnehmen ("+2 in anderen Regionen ...") - steht unter dem heutigen Tag. */
+  heuteHinweis: string;
+  oeffnen: (c: Cup) => void;
+  /** Status auf "Alle" stellen - wenn unter "Live & demnaechst" nichts mehr kommt, fuehrt das zu den vergangenen. */
+  alleZeigen: () => void;
 }) {
-  const tage = useMemo(() => {
-    const start = new Date(); start.setHours(0, 0, 0, 0);
-    const bis = start.getTime() + 14 * 86_400_000;
-    const je = new Map<string, Map<string, { cup: Cup; zeiten: Array<{ region: string; begin: number }> }>>();
+  const { t } = useSprache();
+  const ort = sprache === 'en' ? 'en-GB' : 'de-DE';
+  // Die erste der drei Wochen, von dieser Woche aus gezaehlt.
+  const basis = status === 'vorbei' ? -(SPANNE - 1) : status === 'alle' ? -1 : 0;
+  const [versatz, setVersatz] = useState(0);
+  const [sprung, setSprung] = useState(0);
+  const heuteRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (sprung) heuteRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [sprung]);
+
+  /** Jedes Fenster, das Region und Status durchlassen - zeitlich geordnet. */
+  const termine = useMemo(() => {
+    const liste: Termin[] = [];
     for (const c of cups) {
-      for (const [r, liste] of Object.entries(c.regionen)) {
+      for (const [r, fenster] of Object.entries(c.regionen)) {
         if (region !== 'alle' && !c.global && r !== region) continue;
-        for (const f of liste) {
-          if (f.begin < start.getTime() || f.begin >= bis) continue;
-          const tag = new Date(f.begin); tag.setHours(0, 0, 0, 0);
-          const k = String(tag.getTime());
-          const tagMap = je.get(k) ?? je.set(k, new Map()).get(k)!;
-          const e = tagMap.get(c.id) ?? tagMap.set(c.id, { cup: c, zeiten: [] }).get(c.id)!;
-          e.zeiten.push({ region: r, begin: f.begin });
+        for (const f of fenster) {
+          if (!f.begin) continue;
+          const stand = standVon(f, jetzt);
+          if (zeigtStatus(status, stand)) liste.push({ cup: c, region: r, f, stand });
         }
       }
     }
-    return [...je.entries()].sort((a, b) => Number(a[0]) - Number(b[0]))
-      .map(([k, m]) => ({
-        tag: Number(k),
-        cups: [...m.values()]
-          .map((e) => ({ ...e, zeiten: e.zeiten.sort((x, y) => x.begin - y.begin) }))
-          .sort((x, y) => x.zeiten[0].begin - y.zeiten[0].begin),
-      }));
-  }, [cups, region]);
+    return liste.sort((a, b) => a.f.begin - b.f.begin);
+  }, [cups, region, status, jetzt]);
 
-  const ort = sprache === 'en' ? 'en-GB' : 'de-DE';
-  if (!tage.length) {
-    return <p className="py-10 text-center text-sm text-slate-500"><T>In den nächsten vierzehn Tagen steht nichts an.</T></p>;
-  }
+  const diese = montagVon(jetzt);
+  const erste = plusTage(diese, (basis + versatz * SPANNE) * 7);
+  const ende = plusTage(erste, SPANNE * 7);
+  const heuteMs = tagesBeginn(jetzt).getTime();
+  const imBereich = termine.filter((x) => x.f.begin >= erste.getTime() && x.f.begin < ende.getTime());
+  const davor = [...termine].reverse().find((x) => x.f.begin < erste.getTime());
+  const danach = termine.find((x) => x.f.begin >= ende.getTime());
+  const tage = nachTagen(imBereich);
+  const heuteDrin = heuteMs >= erste.getTime() && heuteMs < ende.getTime();
+
+  /** Zur Woche eines Termins blaettern. */
+  const hin = (ms: number) => {
+    const w = Math.round((montagVon(ms).getTime() - diese.getTime()) / WOCHE_MS);
+    setVersatz(Math.floor((w - basis) / SPANNE));
+  };
+  /** Ein einzelner Tag eines naechstgelegenen Cups - fuer den leeren Zeitraum. */
+  const tagVon = (x: Termin) => nachTagen(termine.filter((y) => tagesBeginn(y.f.begin).getTime() === tagesBeginn(x.f.begin).getTime()))[0];
+  const datum = (d: Date | number, mitJahr = false) => new Date(d)
+    .toLocaleDateString(ort, { day: 'numeric', month: 'short', ...(mitJahr ? { year: 'numeric' } : {}) });
+
+  const knopf = 'rounded-lg border border-zinc-700 bg-zinc-900/80 px-3 py-1.5 text-sm font-semibold text-slate-200 transition '
+    + 'hover:border-sky-500 hover:text-sky-300 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-zinc-700 disabled:hover:text-slate-200';
+
   return (
     <div className="space-y-6">
-      {tage.map((d) => (
-        <section key={d.tag}>
-          <h3 className="mb-2 text-sm font-black uppercase tracking-wide text-sky-300">
-            {new Date(d.tag).toLocaleDateString(ort, { weekday: 'long', day: '2-digit', month: 'long' })}
-          </h3>
-          <div className="divide-y divide-zinc-800/80 overflow-hidden rounded-xl border border-zinc-800">
-            {d.cups.map(({ cup, zeiten }) => (
-              <button key={cup.id} type="button" onClick={() => oeffnen(cup)}
-                className="flex w-full items-center gap-3 bg-zinc-950/60 px-3 py-2 text-left transition hover:bg-zinc-900">
-                <Bild c={cup} klasse="h-10 w-16 shrink-0 rounded-md" />
-                <span className="min-w-0 flex-1">
-                  <span className="block line-clamp-2 text-sm font-bold leading-snug text-slate-100">{cup.titel}</span>
-                  <span className="block truncate text-xs text-slate-500">{cup.untertitel}</span>
-                </span>
-                <span className="flex max-w-[55%] flex-wrap justify-end gap-1.5">
-                  {zeiten.map((z) => (
-                    <span key={`${z.region}-${z.begin}`}
-                      className="rounded-md border border-zinc-700 px-2 py-0.5 text-[11px] tabular-nums text-slate-300">
-                      <span className={`font-semibold ${regionFarbe(z.region).schrift}`}>{z.region}</span>{' '}
-                      {new Date(z.begin).toLocaleTimeString(ort, { hour: '2-digit', minute: '2-digit' })}
-                    </span>
+      {/* ------------------------------------------- Blaettern */}
+      <div className="flex items-center justify-between gap-2">
+        <button type="button" className={`${knopf} shrink-0`} disabled={!davor} onClick={() => setVersatz((v) => v - 1)}>
+          ← <T>Früher</T>
+        </button>
+        <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-1">
+          <span className="text-center text-xs font-bold tabular-nums text-slate-300 sm:text-sm">
+            {datum(erste)} – {datum(plusTage(ende, -1), true)}
+          </span>
+          <button type="button" className={knopf}
+            onClick={() => { setVersatz(0); setSprung((n) => n + 1); }}>
+            <T>Heute</T>
+          </button>
+        </div>
+        <button type="button" className={`${knopf} shrink-0`} disabled={!danach} onClick={() => setVersatz((v) => v + 1)}>
+          <T>Später</T> →
+        </button>
+      </div>
+
+      {!imBereich.length ? (
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-4">
+          <p className="text-center text-sm text-slate-400"><T>In diesem Zeitraum steht nichts an.</T></p>
+          {heuteDrin && heuteHinweis && (
+            <p className="mt-1 text-center text-xs text-slate-500"><T>Heute</T>: {heuteHinweis}</p>
+          )}
+          {!davor && !danach ? (
+            <div className="mt-1 text-center text-xs text-slate-500">
+              <p><T>Nichts Passendes, weder davor noch danach.</T></p>
+              {status !== 'alle' && (
+                <button type="button" onClick={alleZeigen}
+                  className="mt-3 rounded-lg border border-zinc-700 bg-zinc-900/80 px-3 py-1.5 text-sm font-semibold text-slate-200 transition hover:border-sky-500 hover:text-sky-300">
+                  <T>Auch vergangene zeigen</T>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="mt-4 space-y-5">
+              {([[davor, 'Zuletzt'], [danach, 'Als Nächstes']] as const).map(([x, titel]) => x && (
+                <div key={titel}>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"><T>{titel}</T></span>
+                    <button type="button" onClick={() => hin(x.f.begin)}
+                      className="text-xs font-semibold text-sky-400 transition hover:text-sky-300">
+                      {titel === 'Zuletzt' && '← '}<T>Zur Woche</T> {datum(montagVon(x.f.begin))}{titel === 'Als Nächstes' && ' →'}
+                    </button>
+                  </div>
+                  <TagKasten d={tagVon(x)} heuteMs={heuteMs} ort={ort} region={region} oeffnen={oeffnen} t={t} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        Array.from({ length: SPANNE }, (_, w) => {
+          const montag = plusTage(erste, w * 7);
+          const sonntag = plusTage(montag, 6);
+          const naechster = plusTage(montag, 7).getTime();
+          const wocheTage = tage.filter((d) => d.tag >= montag.getTime() && d.tag < naechster);
+          const mitHeute = heuteMs >= montag.getTime() && heuteMs < naechster;
+          // Heute steht immer da, auch ohne Cup - damit man sieht, wo man ist.
+          if (mitHeute && !wocheTage.some((d) => d.tag === heuteMs)) {
+            wocheTage.push({ tag: heuteMs, cups: [] });
+            wocheTage.sort((a, b) => a.tag - b.tag);
+          }
+          return (
+            <section key={montag.getTime()}>
+              <h3 className="mb-3 flex items-center gap-3 border-b border-zinc-800 pb-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">
+                <span className="tabular-nums">{datum(montag)} – {datum(sonntag)}</span>
+                {mitHeute && <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-300"><T>Diese Woche</T></span>}
+              </h3>
+              {wocheTage.length ? (
+                <div className="space-y-5">
+                  {wocheTage.map((d) => (
+                    <TagKasten key={d.tag} d={d} heuteMs={heuteMs} ort={ort} region={region} oeffnen={oeffnen} t={t}
+                      hinweis={d.tag === heuteMs ? heuteHinweis : ''}
+                      anker={d.tag === heuteMs ? heuteRef : undefined} />
                   ))}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-600"><T>In dieser Woche nichts.</T></p>
+              )}
+            </section>
+          );
+        })
+      )}
     </div>
+  );
+}
+
+/** Ein Tag im Kalender: Kopf mit Datum, darunter je Cup eine Zeile mit den Startzeiten je Region. */
+function TagKasten({ d, heuteMs, ort, region, oeffnen, t, hinweis = '', anker }: {
+  d: { tag: number; cups: TagEintrag[] }; heuteMs: number; ort: string; region: string;
+  oeffnen: (c: Cup) => void; t: (s: string) => string;
+  hinweis?: string; anker?: React.RefObject<HTMLElement | null>;
+}) {
+  const istHeute = d.tag === heuteMs;
+  const vorbei = d.tag < heuteMs;
+  /*
+   * Ein Tag, der ganz vorbei ist, oeffnet genau diesen Spieltag (wie die einzelnen Stufen unter "Beendet") - sonst fuehrte der Klick auf einen Cup
+   * von vor zwei Wochen zu seinem naechsten Termin. Laeuft oder kommt noch etwas, wie im Katalog.
+   */
+  const klick = ({ cup, zeiten }: TagEintrag) => {
+    if (cup.global || zeiten.some((z) => z.stand !== 'vorbei')) { oeffnen(cup); return; }
+    const z = zeiten.find((x) => x.region === region) ?? zeiten.find((x) => x.region === 'EU') ?? zeiten[0];
+    oeffnen({ ...cup, stufe: true, regionen: { [z.region]: [z.f] } });
+  };
+  return (
+    <section ref={anker} className={istHeute ? '-mx-2 rounded-xl bg-sky-500/[0.06] p-2 ring-1 ring-sky-500/40' : ''}>
+      <h4 className={`mb-2 flex items-center gap-2 text-sm font-black uppercase tracking-wide ${
+        istHeute ? 'text-sky-300' : vorbei ? 'text-slate-400' : 'text-sky-300'}`}>
+        {istHeute && <span className="rounded bg-sky-500 px-1.5 py-0.5 text-[10px] text-white">{t('Heute')}</span>}
+        {new Date(d.tag).toLocaleDateString(ort, { weekday: 'long', day: '2-digit', month: 'long' })}
+      </h4>
+      {d.cups.length ? (
+        <div className="divide-y divide-zinc-800/80 overflow-hidden rounded-xl border border-zinc-800">
+          {d.cups.map((e) => (
+            <button key={e.cup.id} type="button" onClick={() => klick(e)}
+              className="flex w-full items-center gap-3 bg-zinc-950/60 px-3 py-2 text-left transition hover:bg-zinc-900">
+              {/* Schmal ohne Bild - sonst blieb fuer den Namen kaum Platz. */}
+              <span className="hidden shrink-0 sm:block">
+                <Bild c={e.cup} klasse={`h-10 w-16 rounded-md ${vorbei ? 'opacity-70' : ''}`} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block line-clamp-2 text-sm font-bold leading-snug text-slate-100">{e.cup.titel}</span>
+                <span className="block truncate text-xs text-slate-500">{e.cup.untertitel}</span>
+              </span>
+              <span className="flex max-w-[55%] flex-wrap justify-end gap-1.5">
+                {e.zeiten.map((z) => (
+                  <span key={`${z.region}-${z.f.windowId}-${z.f.begin}`}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] tabular-nums ${
+                      z.stand === 'live' ? 'border-sky-500/60 text-white' : z.stand === 'vorbei' ? 'border-zinc-800 text-slate-500' : 'border-zinc-700 text-slate-300'}`}>
+                    {z.stand === 'live' && <span className="h-1.5 w-1.5 rounded-full bg-sky-400" aria-label="Live" />}
+                    <span className={`font-semibold ${regionFarbe(z.region).schrift}`}>{z.region}</span>
+                    {new Date(z.f.begin).toLocaleTimeString(ort, { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                ))}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="rounded-xl border border-dashed border-zinc-800 px-3 py-3 text-sm text-slate-500">{t('Heute steht nichts an.')}</p>
+      )}
+      {hinweis && <p className="mt-1.5 text-xs text-slate-500">{t('Außerdem heute:')} {hinweis}</p>}
+    </section>
   );
 }

@@ -2436,8 +2436,23 @@ const AUF_ENGLISCH: Record<string, string> = {
     'events today',
   'Turnier heute':
     'event today',
-  'In den nächsten vierzehn Tagen steht nichts an.':
-    'Nothing scheduled for the next fourteen days.',
+  'Früher': 'Earlier',
+  'Später': 'Later',
+  'Diese Woche': 'This week',
+  'In dieser Woche nichts.': 'Nothing this week.',
+  'Heute steht nichts an.': 'Nothing scheduled today.',
+  'In diesem Zeitraum steht nichts an.': 'Nothing scheduled in this period.',
+  'Nichts Passendes, weder davor noch danach.': 'No matching events before or after it either.',
+  'Zuletzt': 'Most recent',
+  'Als Nächstes': 'Next up',
+  'Zur Woche': 'Go to week of',
+  'Auch vergangene zeigen': 'Show past events too',
+  'Außerdem heute:': 'Also today:',
+  'in anderen Regionen': 'in other regions',
+  'Ranked, ausgeblendet': 'ranked, hidden',
+  'durch den Status ausgeblendet': 'filtered by status',
+  'noch nicht vorbei': 'still to come',
+  'schon vorbei': 'already finished',
   'Andere':
     'Other',
   'Cash Cup':
