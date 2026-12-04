@@ -81,3 +81,18 @@ export async function sperreFuerAufruf(): Promise<SperrAngaben | null> {
       .map((s) => ({ schluessel: s.schluessel, pfad: s.pfad, titel: s.titel })),
   };
 }
+
+/**
+ * Darf dieser Aufrufer an die Schnittstelle eines Bereichs?
+ *
+ * Die Sperre oben greift nur fuer Seiten - eine Schnittstelle unter /api liegt in keinem Bereich (die Middleware
+ * reicht dort keinen Pfad durch). Fuer den CompHub Cup (4.12.2026) reicht das nicht: /api/comphub-cup verriet sonst
+ * weiter Stand, Zaehler und Abstimmung und nahm Anmeldungen an, waehrend die Seite offline ist. Offen heisst: der
+ * Bereich steht auf "online", oder der Aufrufer ist Admin. Antwortet die Ablage nicht, gilt der Anfangszustand
+ * (lib/sektionen-ablage liesStaende).
+ */
+export async function bereichOffenFuer(schluessel: string): Promise<boolean> {
+  const staende = await liesStaende();
+  if ((staende[schluessel]?.zustand ?? 'online') === 'online') return true;
+  return istAdminAnfrage().catch(() => false);
+}

@@ -1,10 +1,20 @@
+'use client';
+
 import Link from 'next/link';
+import { useSektionen, zustandFuer } from '@/app/lib/sektionen-stand';
 
 /*
  * Die Ankuendigung des ersten offiziellen CompHub-Cups auf der Startseite (Betreiber, 30.11.2026: "prominent").
- * Bewusst ohne Abruf: die Startseite ist die meistbesuchte Seite, die Zahlen stehen auf /cup.
+ * Bewusst ohne eigenen Abruf: die Startseite ist die meistbesuchte Seite, die Zahlen stehen auf /cup.
+ *
+ * Nur, solange der Bereich "cup" (lib/sektionen) fuer diesen Besucher offen ist - der Betreiber (4.12.2026) hat den Cup
+ * vorerst offline genommen. Den Stand teilt sich das Banner mit der Kopfzeile (eine Abfrage fuer die ganze Seite);
+ * solange er noch nicht da ist, steht hier nichts, damit kein Link auf eine gesperrte Seite aufblitzt. Der Admin sieht
+ * es immer.
  */
 export default function CupBanner() {
+  const stand = useSektionen();
+  if (stand.laedt || zustandFuer(stand, 'cup') !== 'online') return null;
   return (
     <Link href="/cup" prefetch={false}
       className="group relative mx-auto mt-10 block max-w-3xl overflow-hidden rounded-2xl border border-amber-400/50 bg-zinc-900/90 px-5 py-5 text-left shadow-[0_10px_40px_rgba(251,191,36,.12)] backdrop-blur transition hover:-translate-y-0.5 hover:border-amber-400 sm:px-7">

@@ -59,6 +59,15 @@ export const SEKTIONEN: Sektion[] = [
   { schluessel: 'globals-solos', pfad: '/globals-solos', titel: 'FNCS Solos' },
   // Die Org-Konten (Kader pflegen). Der Betreiber (29.10.2026): "das ist so nebenbei ... kannst du deaktivieren, bis ich es mal wieder aktiviere".
   { schluessel: 'org', pfad: '/org', titel: 'Org-Konten', anfang: 'offline' },
+  /*
+   * Der CompHub Cup (/cup, samt ?tab=... und allem darunter). Der Betreiber (4.12.2026): "Bitte nimm den Cup auf der Seite
+   * offline ... wir machen das jetzt doch nicht, ich warte damit noch." Darum von Haus aus offline: weg aus der Leiste (der
+   * goldene Eintrag in app/components/MainHeader.tsx traegt denselben Schluessel), kein Banner auf der Startseite
+   * (app/components/CupBanner.tsx), und /api/comphub-cup antwortet Nicht-Admins nicht mehr.
+   * Geloescht wird nichts: Anmeldungen, Stimmen und comphub-cup.json bleiben; der Admin sieht und bedient alles weiter
+   * (auch /admin/juanito/cup). Wieder an: Admin -> Sections -> CompHub Cup -> Online.
+   */
+  { schluessel: 'cup', pfad: '/cup', titel: 'CompHub Cup', anfang: 'offline' },
 ];
 
 /**

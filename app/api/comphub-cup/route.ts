@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { kontoAus, nachId } from '@/lib/konten';
 import { istAdminAnfrage } from '@/lib/adminPruefung';
 import { cupAuskunft, cupAnmelden, cupAbstimmen, cupZurueckziehen, cupHand, cupFreundErneut, cupDropSetzen } from '@/lib/comphubCup';
+import { bereichOffenFuer } from '@/lib/sektionen-server';
 
 /*
  * COMPHUB CUP #1 (/cup) - lib/comphubCup.ts.
@@ -19,6 +20,13 @@ import { cupAuskunft, cupAnmelden, cupAbstimmen, cupZurueckziehen, cupHand, cupF
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
+/*
+ * Steht der Bereich "cup" unter Admin -> Sections nicht auf Online (Betreiber, 4.12.2026: Cup vorerst offline), antwortet
+ * die Schnittstelle nur dem Admin - wie die Seite /cup selbst. Gespeichertes bleibt unberuehrt.
+ */
+const ZU = () => NextResponse.json({ ok: false, offline: true, fehler: 'The CompHub Cup is not available right now.' },
+  { status: 404, headers: { 'Cache-Control': 'no-store' } });
+
 async function ich() {
   const id = kontoAus((await cookies()).get('streamer_dashboard_konto')?.value);
   const k = id ? await nachId(id) : null;
@@ -26,11 +34,13 @@ async function ich() {
 }
 
 export async function GET() {
+  if (!await bereichOffenFuer('cup')) return ZU();
   const [k, admin] = await Promise.all([ich(), istAdminAnfrage()]);
   return NextResponse.json(await cupAuskunft(k, admin), { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(request: Request) {
+  if (!await bereichOffenFuer('cup')) return ZU();
   const k = await ich();
   if (!k) return NextResponse.json({ ok: false, fehler: 'Please sign in to your CompHub account first.' }, { status: 401 });
   const koerper = await request.json().catch(() => ({})) as Record<string, unknown>;
