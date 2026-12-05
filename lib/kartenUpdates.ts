@@ -85,7 +85,8 @@ const nummer = (patch: string): [number, number] | null => {
 
 async function gibtEs(url: string): Promise<boolean> {
   try {
-    const r = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(15_000) });
+    // Mit Browser-Kennung: ohne sie weist fortnite.gg ab (2.11.2026, lib/saisonKarte) - dann fand die Suche "44.00" nie.
+    const r = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(15_000), headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CompHub' } });
     return r.ok && /^image\//.test(r.headers.get('content-type') ?? '');
   } catch { return false; }
 }

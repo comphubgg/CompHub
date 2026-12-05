@@ -25,9 +25,13 @@ export interface Insel {
 
 const REGEL = /^Playlist_ShowdownTournament_(?:RE_)?([A-Z][a-z]+[A-Z][a-z]+)(?:NoBuild)?(?:Solo|Duo|Trio|Squad|Octet)/;
 
-/** Epics Saison aus der Kennung eines Spieltags oder Events ("S42_PerformanceEvaluation_..." -> 42), sonst null. */
+/**
+ * Epics Saison aus der Kennung eines Spieltags oder Events ("S42_PerformanceEvaluation_..." -> 42), sonst null. Nur zwei- bis dreistellig
+ * und ohne fuehrende Null: Epic zaehlt die Saisons in den Kennungen nach der Spielversion (v44 -> "S44_"), auch ueber Kapitelwechsel hinweg -
+ * hiesse eine neue Zaehlung "S01_" oder "S1_", gaelte sie als "ohne Saison" (laufende Insel) statt als uralte Season 1.
+ */
 export function saisonVon(kennung?: string | null): number | null {
-  const m = /(?:^|_)S(\d{2,3})_/i.exec(kennung ?? '');
+  const m = /(?:^|_)S([1-9]\d{1,2})_/i.exec(kennung ?? '');
   return m ? Number(m[1]) : null;
 }
 

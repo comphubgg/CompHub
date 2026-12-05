@@ -27,7 +27,7 @@ import { istGlobalsEvent, GLOBALS_CUP_ALIAS, GLOBALS_CUP_ID } from '@/lib/global
 import { sichtbarerTakt } from '@/app/lib/takt';
 import { rundenMischen } from '@/app/lib/rundenStand';
 import { useLiveFenster, type LiveTeil } from '@/app/lib/useLiveFenster';
-import { fortniteKarte, naheFortniteKarte, eigeneKarte } from '@/lib/bildAdressen';
+import { fortniteKarte, naheSaisonKarte, eigeneKarte } from '@/lib/bildAdressen';
 import SpielerStatsUebersicht from '@/app/components/SpielerStatsUebersicht';
 import AktualisierungsStand from '@/app/components/AktualisierungsStand';
 import { useZugang } from '@/app/lib/zugang';
@@ -4247,7 +4247,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
           // nimmt ihre enge Fassung "<id>-nah", wenn es sie gibt (sonst faellt das Bild unten auf das Original zurueck).
           const kartenBild = st.reload
             ? (insel ? `${eigeneKarte(`${insel.bildId}-nah`)}?v=2` : null)
-            : st.insel.art === 'br' ? naheFortniteKarte() : null;
+            : st.insel.art === 'br' ? naheSaisonKarte(fenster.windowId) : null;
           const kartenErsatz = st.reload && insel ? eigeneKarte(insel.bildId) : null;
           const zeile = (titel: string, wert: React.ReactNode) => (
             <p className="text-sm leading-relaxed text-slate-300">

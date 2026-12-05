@@ -372,18 +372,21 @@ export default function ReplayAnsicht({ match: roh, kartenBild: grosseKarte, kar
     };
   }), [feedEintraege, nachId, landVon]); // eslint-disable-line react-hooks/exhaustive-deps
   const feedDauer = 6 * Math.max(1, tempo / 4);
-  // Ortsnamen: nur fuer die grosse Insel (aktuelle Karte, /api/fortnite-map) - die Reload-Inseln haben keine.
+  // Ortsnamen: nur fuer die grosse Insel (/api/fortnite-map) - die Reload-Inseln haben keine.
   // Epics Ortspunkte in Weltkoordinaten (x, y) - sie werden wie Kills und Zonen gezeichnet und liegen damit im selben Rahmen wie das Bild.
+  // Die Orte der Insel DIESER Saison (aus dem Bild /bilder/karte-s43.png -> ?saison=43, eingefroren von lib/saisonKarte), nicht die von heute:
+  // nach dem Season-Wechsel standen sonst die Namen der neuen Insel auf der alten.
   const [ortsnamen, setOrtsnamen] = useState<Array<{ name: string; x: number; y: number }>>([]);
   const ortsnamenDa = Boolean(kartenBild && !insel);
+  const ortsSaison = /\/karte-s(\d{2,3})\.png/.exec(kartenBild ?? '')?.[1] ?? null;
   useEffect(() => {
     if (!ortsnamenDa) return undefined;
     let weg = false;
-    fetch('/api/fortnite-map').then((r) => r.json()).then((j) => {
+    fetch(ortsSaison ? `/api/fortnite-map?saison=${ortsSaison}` : '/api/fortnite-map').then((r) => r.json()).then((j) => {
       if (!weg && Array.isArray(j?.orte)) setOrtsnamen(j.orte.filter((o: { x?: unknown; y?: unknown }) => typeof o.x === 'number' && typeof o.y === 'number'));
     }).catch(() => {});
     return () => { weg = true; };
-  }, [ortsnamenDa]);
+  }, [ortsnamenDa, ortsSaison]);
   // Fokus: nur der gewaehlte Spieler kraeftig. Folgen: die Karte haelt ihn in der Mitte.
   const fokusAn = ein.fokus && gewaehlt !== null;
   const sichtbarSpieler = (id?: number) => (fokusAn ? id === gewaehlt : sichtbarTeam(id));

@@ -6,7 +6,7 @@ import T from '@/app/components/T';
 import { useT } from '@/app/components/SprachProvider';
 import { Karte } from '@/app/globals-solos/Bausteine';
 import { sichtbarerTakt } from '@/app/lib/takt';
-import { eigeneKarte, fortniteKarte } from '@/lib/bildAdressen';
+import { eigeneKarte, fortniteKarte, saisonKarte } from '@/lib/bildAdressen';
 import { kartenName } from '@/app/lib/kartenStil';
 import type { SolosFenster } from '@/lib/globalsSolos';
 import { hatNobleFormen } from '@/lib/kartenQuelle';
@@ -81,7 +81,8 @@ export default function KarteImEvent({ karten, leer, alsReiter }: { karten: Eint
   if (!geladen[aktuell.id] && !s) return <>{leer}</>;
   if (!fenster || !fenster.formen.length) return <>{leer}</>;
 
-  const bild = s?.bildId ? eigeneKarte(s.bildId) : fortniteKarte(false);
+  // Ohne eigenes Bild die Insel der Saison dieses Spieltags (nicht die von heute - sonst zeigte ein altes Event nach dem Season-Wechsel die neue).
+  const bild = s?.bildId ? eigeneKarte(s.bildId) : saisonKarte(aktuell.id);
   const name = aktuell.titel.split('·')[0].trim() || aktuell.bildTitel || t('Karte');
   return (
     <section className="mb-5 max-w-[1180px]">

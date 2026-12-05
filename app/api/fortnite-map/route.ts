@@ -16,6 +16,8 @@ import { brRahmen } from '@/lib/zonenKarte';
 //   /api/fortnite-map?bild=poi    -> das Bild selbst, mit Ortsnamen
 //   /api/fortnite-map?bild=leer   -> das Bild ohne Ortsnamen
 //   /api/fortnite-map?frisch=1    -> Zwischenspeicher uebergehen
+//   /api/fortnite-map?saison=43   -> nur die Orte der Insel von Season 43 (eingefroren von lib/saisonKarte, kartenbilder/orte-s43.json) -
+//                                    damit ein altes Replay nach dem Season-Wechsel nicht die Ortsnamen der neuen Insel zeigt
 
 interface MapAntwort {
   status: number;
@@ -72,10 +74,35 @@ async function holeKarte(frisch: boolean): Promise<Karte> {
   return cache;
 }
 
+/*
+ * Die Orte der Insel einer Saison. Eingefroren: genau die. Nicht eingefroren und die Saison ist aelter als die neueste abgelegte Insel: keine
+ * (lieber ohne Namen als mit denen einer anderen Insel). Sonst - die laufende Saison, noch nicht eingefroren - die Orte von heute.
+ */
+async function saisonOrte(saison: number): Promise<NextResponse | null> {
+  const { liesJson } = await import('@/lib/ablage');
+  const fest = await liesJson<{ orte?: Array<{ id: string; name: string; x: number; y: number }>; stand?: string | null } | null>(`kartenbilder/orte-s${saison}.json`, null).catch(() => null);
+  const rahmen = brRahmen(`S${saison}_`);
+  const mitProzent = (orte: Array<{ id: string; name: string; x: number; y: number }>) => orte
+    .map((o) => ({ ...o, links: ((o.x - rahmen.x0) / rahmen.spanne) * 100, oben: ((o.y - rahmen.y0) / rahmen.spanne) * 100 }))
+    .filter((o, i, alle) => alle.findIndex((x) => x.name === o.name) === i)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const kopf = { 'Cache-Control': 'public, max-age=600', 'CDN-Cache-Control': 'public, max-age=3600' };
+  if (fest?.orte?.length) return NextResponse.json({ saison, stand: fest.stand ?? null, eingefroren: true, orte: mitProzent(fest.orte), anzahlOrte: fest.orte.length }, { headers: kopf });
+  const inseln = await liesJson<Record<string, string>>('insel-bilder.json', {}).catch(() => ({} as Record<string, string>));
+  const neueste = Math.max(0, ...Object.keys(inseln).map((k) => Number(/^BR:S(\d+)$/.exec(k)?.[1] ?? 0)));
+  if (saison < neueste) return NextResponse.json({ saison, eingefroren: false, orte: [], anzahlOrte: 0 }, { headers: kopf });
+  return null;
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const bild = searchParams.get('bild');
   const frisch = searchParams.get('frisch') === '1';
+  const saison = Number(searchParams.get('saison'));
+  if (!bild && Number.isInteger(saison) && saison > 0) {
+    const antwort = await saisonOrte(saison).catch(() => null);
+    if (antwort) return antwort;
+  }
 
   try {
     const karte = await holeKarte(frisch);

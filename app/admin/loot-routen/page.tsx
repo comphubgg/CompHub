@@ -11,6 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { saisonKarte } from '@/lib/bildAdressen';
+import { brRahmen, type Rahmen } from '@/lib/zonenKarte';
 
 interface MatchKurz { id: string; nr: number; spieler?: number }
 interface Tag { windowId: string; eventId?: string; titel: string; region: string; season: string; matches: MatchKurz[] }
@@ -23,8 +24,12 @@ interface MatchDaten {
 interface Punkt { t: number; x: number; y: number; z: number | null; art: 'ort' | 'item' | 'truhe' | 'munition'; text?: string; nr?: number }
 interface Route { matchId: string; nr: number; spieler: Spieler; start: number; punkte: Punkt[]; farbe: string }
 
-const SPANNE = 135_000;
-const zuKarte = (v: number) => ((v + SPANNE) / (2 * SPANNE)) * 1000;
+/*
+ * Weltkoordinate -> Bild (0..1000): der je Saison gemessene Ausschnitt des Kartenbilds (lib/zonenKarte brRahmen), wie Replay- und Zonen-Ansicht.
+ * Vorher fest -135.000..+135.000 - seit der Messung vom 16.11.2026 bekannt rund 10 % zu eng, und mit einer neuen Insel erst recht falsch.
+ */
+const zuKarteX = (r: Rahmen, v: number) => ((v - r.x0) / r.spanne) * 1000;
+const zuKarteY = (r: Rahmen, v: number) => ((v - r.y0) / r.spanne) * 1000;
 const FARBEN = ['#38bdf8', '#f59e0b', '#a78bfa', '#34d399', '#f472b6', '#fb7185', '#facc15', '#60a5fa', '#4ade80', '#e879f9', '#fca5a5', '#93c5fd'];
 const uhr = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const ohneVorsatz = (n?: string) => String(n ?? '?').replace(/^\s*\[[^\]]*\]\s*/, '');
@@ -78,10 +83,11 @@ function kennzahlen(r: Route) {
 }
 
 /** Die Karte mit allen Routen, auf die Routen gezoomt. */
-function Karte2D({ routen, bild, zeit }: { routen: Route[]; bild: string; zeit: number }) {
+function Karte2D({ routen, bild, rahmen, zeit }: { routen: Route[]; bild: string; rahmen: Rahmen; zeit: number }) {
+  const zuX = (v: number) => zuKarteX(rahmen, v), zuY = (v: number) => zuKarteY(rahmen, v);
   const alle = routen.flatMap((r) => r.punkte);
   if (!alle.length) return <div className="flex aspect-square items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950 text-sm text-zinc-500">Keine Punkte in diesem Zeitraum.</div>;
-  const xs = alle.map((p) => zuKarte(p.x)), ys = alle.map((p) => zuKarte(p.y));
+  const xs = alle.map((p) => zuX(p.x)), ys = alle.map((p) => zuY(p.y));
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const seite = Math.max(x1 - x0, y1 - y0, 12) * 1.25, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
   const vb = `${cx - seite / 2} ${cy - seite / 2} ${seite} ${seite}`;
@@ -95,22 +101,22 @@ function Karte2D({ routen, bild, zeit }: { routen: Route[]; bild: string; zeit: 
           const sicht = r.punkte.filter((p) => p.t - r.start <= zeit);
           return (
             <g key={r.matchId + r.spieler.id}>
-              <polyline points={sicht.map((p) => `${zuKarte(p.x)},${zuKarte(p.y)}`).join(' ')} fill="none" stroke="#000" strokeOpacity={0.6} strokeWidth={s * 1.1} strokeLinejoin="round" strokeLinecap="round" />
-              <polyline points={sicht.map((p) => `${zuKarte(p.x)},${zuKarte(p.y)}`).join(' ')} fill="none" stroke={r.farbe} strokeWidth={s * 0.55} strokeLinejoin="round" strokeLinecap="round" />
+              <polyline points={sicht.map((p) => `${zuX(p.x)},${zuY(p.y)}`).join(' ')} fill="none" stroke="#000" strokeOpacity={0.6} strokeWidth={s * 1.1} strokeLinejoin="round" strokeLinecap="round" />
+              <polyline points={sicht.map((p) => `${zuX(p.x)},${zuY(p.y)}`).join(' ')} fill="none" stroke={r.farbe} strokeWidth={s * 0.55} strokeLinejoin="round" strokeLinecap="round" />
               {sicht.filter((p) => p.art === 'item').map((p, i) => (
-                <circle key={'i' + i} cx={zuKarte(p.x)} cy={zuKarte(p.y)} r={s * 0.55} fill={seltenheit(p.text ?? '')} stroke="#000" strokeWidth={s * 0.18}><title>{`${uhr(p.t - r.start)} ${itemName(p.text ?? '')}`}</title></circle>
+                <circle key={'i' + i} cx={zuX(p.x)} cy={zuY(p.y)} r={s * 0.55} fill={seltenheit(p.text ?? '')} stroke="#000" strokeWidth={s * 0.18}><title>{`${uhr(p.t - r.start)} ${itemName(p.text ?? '')}`}</title></circle>
               ))}
               {sicht.filter((p) => p.art === 'munition').map((p, i) => (
-                <rect key={'m' + i} x={zuKarte(p.x) - s * 0.8} y={zuKarte(p.y) - s * 0.55} width={s * 1.6} height={s * 1.1} rx={s * 0.2} fill="#475569" stroke="#000" strokeWidth={s * 0.18}><title>{`${uhr(p.t - r.start)} Munitionskiste`}</title></rect>
+                <rect key={'m' + i} x={zuX(p.x) - s * 0.8} y={zuY(p.y) - s * 0.55} width={s * 1.6} height={s * 1.1} rx={s * 0.2} fill="#475569" stroke="#000" strokeWidth={s * 0.18}><title>{`${uhr(p.t - r.start)} Munitionskiste`}</title></rect>
               ))}
               {sicht.filter((p) => p.art === 'truhe').map((p) => (
                 <g key={'t' + p.nr}>
-                  <circle cx={zuKarte(p.x)} cy={zuKarte(p.y)} r={s * 1.5} fill="#facc15" stroke="#000" strokeWidth={s * 0.25} />
-                  <text x={zuKarte(p.x)} y={zuKarte(p.y)} textAnchor="middle" dominantBaseline="central" fontSize={s * 1.7} fontWeight={800} fill="#000">{p.nr}</text>
+                  <circle cx={zuX(p.x)} cy={zuY(p.y)} r={s * 1.5} fill="#facc15" stroke="#000" strokeWidth={s * 0.25} />
+                  <text x={zuX(p.x)} y={zuY(p.y)} textAnchor="middle" dominantBaseline="central" fontSize={s * 1.7} fontWeight={800} fill="#000">{p.nr}</text>
                   <title>{`${uhr(p.t - r.start)} Truhe ${p.nr}`}</title>
                 </g>
               ))}
-              {sicht[0] && <circle cx={zuKarte(sicht[0].x)} cy={zuKarte(sicht[0].y)} r={s * 1.1} fill="#fff" stroke={r.farbe} strokeWidth={s * 0.5}><title>Landung</title></circle>}
+              {sicht[0] && <circle cx={zuX(sicht[0].x)} cy={zuY(sicht[0].y)} r={s * 1.1} fill="#fff" stroke={r.farbe} strokeWidth={s * 0.5}><title>Landung</title></circle>}
             </g>
           );
         })}
@@ -120,7 +126,7 @@ function Karte2D({ routen, bild, zeit }: { routen: Route[]; bild: string; zeit: 
 }
 
 /** Dieselben Routen in 3D: Kartenausschnitt als Boden, Route mit echter Hoehe, Truhen als goldene Kisten; mit der Maus drehbar. */
-function Karte3D({ routen, bild, zeit }: { routen: Route[]; bild: string; zeit: number }) {
+function Karte3D({ routen, bild, rahmen, zeit }: { routen: Route[]; bild: string; rahmen: Rahmen; zeit: number }) {
   const ort = useRef<HTMLDivElement>(null);
   const zeitRef = useRef(zeit); zeitRef.current = zeit;
   useEffect(() => {
@@ -150,7 +156,7 @@ function Karte3D({ routen, bild, zeit }: { routen: Route[]; bild: string; zeit: 
       const img = new Image(); img.crossOrigin = 'anonymous'; img.src = bild;
       await new Promise((ok) => { img.onload = ok; img.onerror = ok; });
       const c = document.createElement('canvas'); c.width = 1024; c.height = 1024; const g = c.getContext('2d');
-      if (g && img.width) { const f = img.width / 1000; g.drawImage(img, (zuKarte(cx - seite / 2)) * f, (zuKarte(cy - seite / 2)) * f, (seite / (2 * SPANNE)) * 1000 * f, (seite / (2 * SPANNE)) * 1000 * f, 0, 0, 1024, 1024); }
+      if (g && img.width) { const f = img.width / 1000; g.drawImage(img, zuKarteX(rahmen, cx - seite / 2) * f, zuKarteY(rahmen, cy - seite / 2) * f, (seite / rahmen.spanne) * 1000 * f, (seite / rahmen.spanne) * 1000 * f, 0, 0, 1024, 1024); }
       const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace;
       const boden = new THREE.Mesh(new THREE.PlaneGeometry(seite / M, seite / M), new THREE.MeshStandardMaterial({ map: tx, roughness: 1 }));
       boden.rotation.x = -Math.PI / 2; scene.add(boden);
@@ -191,7 +197,7 @@ function Karte3D({ routen, bild, zeit }: { routen: Route[]; bild: string; zeit: 
       aufraeumen = () => { cancelAnimationFrame(lauf); window.removeEventListener('resize', groesse); ctl.dispose(); renderer.dispose(); renderer.domElement.remove(); };
     })();
     return () => { aus = true; aufraeumen(); };
-  }, [routen, bild]);
+  }, [routen, bild, rahmen]);
   return <div ref={ort} className="relative aspect-square w-full overflow-hidden rounded-2xl border border-zinc-800 bg-black" />;
 }
 
@@ -254,6 +260,7 @@ export default function LootRouten() {
   }, [tag, gewaehlt, alleGames, matchId, daten, dauer]);
 
   const bild = saisonKarte(tag?.windowId);
+  const rahmen = brRahmen(tag?.windowId);
   const gefiltert = (tage ?? []).filter((t) => !suche || `${t.titel} ${t.windowId} ${t.region}`.toLowerCase().includes(suche.toLowerCase())).slice(0, 40);
   const ohneTruhenDaten = routen.length > 0 && routen.every((r) => !(daten[r.matchId]?.truhen));
 
@@ -316,7 +323,7 @@ export default function LootRouten() {
             {lade && <span className="text-xs text-sky-300">{lade}</span>}
           </div>
           {!gewaehlt && <div className="flex aspect-square items-center justify-center rounded-2xl border border-dashed border-zinc-800 text-sm text-zinc-500">Cup, Game und Spieler waehlen.</div>}
-          {gewaehlt && (ansicht === '2d' ? <Karte2D routen={routen} bild={bild} zeit={zeit} /> : <Karte3D routen={routen} bild={bild} zeit={zeit} />)}
+          {gewaehlt && (ansicht === '2d' ? <Karte2D routen={routen} bild={bild} rahmen={rahmen} zeit={zeit} /> : <Karte3D routen={routen} bild={bild} rahmen={rahmen} zeit={zeit} />)}
           {ohneTruhenDaten && <p className="mt-2 text-xs text-amber-300">Dieses Game wurde vor dem 10.11.2026 gelesen - Truhen und Hoehen kommen, sobald es neu gelesen ist. Laufweg und Items sind schon da.</p>}
           {routen.length > 0 && (
             <div className="mt-4 overflow-x-auto rounded-2xl border border-zinc-800">

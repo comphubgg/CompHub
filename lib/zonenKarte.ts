@@ -66,21 +66,30 @@ export const BR_RAHMEN: Record<number, Rahmen> = {
   42: { x0: -142_300, y0: -150_000, spanne: 300_500 },
 };
 
+/** Die zuletzt gemessene Saison - ihr Rahmen gilt auch fuer neuere, noch nicht gemessene (siehe brRahmen). */
+const JUENGSTE_GEMESSEN = Math.max(...Object.keys(BR_RAHMEN).map(Number));
+
 /*
  * Epics Karte von heute (/bilder/karte-leer.png, karte-orte.png von fortnite-api.com) - fuer Fenster-Kennungen ohne Saison. Gemessen in
  * Season 43: sie deckt denselben Ausschnitt ab wie karte-s43.png (dieselben Truhen-Treffer auf Land), und Epics Ortspunkte aus
  * /api/fortnite-map fallen damit auf die Ortsnamen von karte-orte.png. Beim naechsten Saisonwechsel neu messen.
  */
-const HEUTE: Rahmen = BR_RAHMEN[43];
+const HEUTE: Rahmen = BR_RAHMEN[JUENGSTE_GEMESSEN];
 
 /**
  * Welchen Weltausschnitt das Battle-Royale-Kartenbild eines Spieltags abdeckt (das Bild selbst: saisonKarte(windowId)). Gemessen je Saison,
- * ohne Saison in der Kennung die Karte von heute, fuer eine noch nicht gemessene Saison die alte Annahme.
+ * ohne Saison in der Kennung die Karte von heute.
+ *
+ * Eine NEUE Saison, die noch nicht gemessen ist (Season-/Kapitelwechsel 5./6.12.2026: v44, neue Insel), bekommt den Rahmen der zuletzt gemessenen,
+ * nicht die alte Annahme -135.000..+135.000: ihr Bild kommt von derselben Quelle (fortnite-api.com, lib/saisonKarte), und deren Ausschnitt war
+ * bei zwei ganz verschiedenen Inseln (S42 Hera_V2_Terrain, S43 Delilah_Terrain) bis auf 0,2 % derselbe - die alte Annahme lag bei beiden
+ * rund 10 % daneben. Sobald es Replays der neuen Saison gibt, nachmessen (scripts/karte-eichen.mjs) und hier eintragen. Alte, nie gemessene
+ * Saisons (vor 42) behalten die alte Annahme.
  */
 export function brRahmen(windowId?: string | null): Rahmen {
   const s = saisonVon(windowId);
   if (s === null) return HEUTE;
-  return BR_RAHMEN[s] ?? BR_STANDARD;
+  return BR_RAHMEN[s] ?? (s > JUENGSTE_GEMESSEN ? HEUTE : BR_STANDARD);
 }
 
 /** Die Karte fuer ein Zonen-Bild aus Playlist und Fenster-Kennung. */
