@@ -10,6 +10,7 @@
 
 import DiscordKnopf from '@/app/components/DiscordKnopf';
 import T from '@/app/components/T';
+import MailText from '@/app/components/MailText';
 
 const MAIL = 'contact@thecomphub.com';
 
@@ -36,7 +37,7 @@ export default function KontaktSeite() {
             <p className="mt-2 text-sm text-slate-300"><T>Für alles, was länger wird.</T></p>
             <a href={`mailto:${MAIL}`}
               className="mt-4 inline-block rounded-full border border-sky-500/50 bg-sky-500/10 px-5 py-2.5 text-sm font-bold text-sky-300 transition hover:-translate-y-0.5 hover:bg-sky-500/20">
-              {MAIL}
+              <MailText adresse={MAIL} />
             </a>
           </div>
         </div>

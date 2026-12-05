@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import T from '@/app/components/T';
+import MailText from '@/app/components/MailText';
 import { useDiscordEinladung } from '@/app/components/DiscordKnopf';
 import FotoHinweis from '@/app/components/FotoHinweis';
 
@@ -128,7 +129,7 @@ export default function Fusszeile() {
             <li>
               <a href="mailto:contact@thecomphub.com"
                 className="text-slate-500 transition hover:text-sky-400">
-                contact@thecomphub.com
+                <MailText adresse="contact@thecomphub.com" />
               </a>
             </li>
             {/* Eine Adresse und die schlichte Kontaktseite (Idee 32, 30.10.2026) - kein "Formular": Kontakt laeuft ueber Discord oder Mail. */}

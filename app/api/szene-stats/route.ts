@@ -470,8 +470,18 @@ function datenSignal(wert: unknown): { tage: number; neuster: number } | null {
  * Teilausfall: die neue Antwort wird einmal ausgeliefert, aber nicht abgelegt,
  * der volle Stand bleibt stehen. Fehlt ein Signal oder war der alte Stand leer,
  * wird wie bisher abgelegt.
+ *
+ * Ausnahme: eine neuere RECHEN_FASSUNG gewinnt immer (5.12.2026). Die Preisgeld-Korrektur vom 30.11. warf kopierte
+ * Bestenlisten bewusst hinaus - die richtige Antwort hatte also WENIGER Spieltage und galt hier als Teilausfall. Fuer
+ * 2026 kam sie erst live, als genug neue Cup-Tage dazukamen; die Listen fuer 2025 und "alle Zeit" (Startseite "Most
+ * earnings all time") zeigten fuenf Tage spaeter noch die alten Summen und haetten sie fuer immer gezeigt - fuer ein
+ * vergangenes Jahr kommt kein neuer Tag mehr. Wer eine Rechnung so aendert, dass Spieltage wegfallen, erhoeht die Zahl.
  */
+const RECHEN_FASSUNG = 2;
+
 function statistikVerschlechtert(neu: unknown, alt: unknown): boolean {
+  const fassung = (x: unknown) => Number((x as { rechenFassung?: unknown } | null)?.rechenFassung) || 1;
+  if (fassung(neu) > fassung(alt)) return false;
   const a = datenSignal(alt);
   const n = datenSignal(neu);
   if (!a || !n) return false;
@@ -599,7 +609,9 @@ async function holeRoh(request: Request) {
     const wert = await fertigeAntwort(schluessel, async () => {
       const antwort = await berechne(request);
       if (!antwort.ok) throw new Error(`Antwort ${antwort.status}`);
-      return await antwort.json() as unknown;
+      const roh = await antwort.json() as unknown;
+      // Mit der Fassung der Rechnung (statistikVerschlechtert): eine bewusste Korrektur verdraengt den alten Stand.
+      return archivWeit && roh && typeof roh === 'object' && !Array.isArray(roh) ? { ...roh, rechenFassung: RECHEN_FASSUNG } : roh;
     }, url.searchParams.has('spieler') ? 15 * 60_000 : undefined, !archivWeit,
       // Das Profil eines Spielers: nach 15 Minuten im Hintergrund erneuert, nach drei Stunden nie mehr alt ausgeliefert.
       url.searchParams.has('spieler') ? 3 * 3_600_000 : undefined,

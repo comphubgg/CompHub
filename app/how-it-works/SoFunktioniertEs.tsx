@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useSprache } from '@/app/components/SprachProvider';
 import { useDiscordEinladung } from '@/app/components/DiscordKnopf';
 import Fusszeile from '@/app/components/Fusszeile';
+import MailText from '@/app/components/MailText';
 import { ZAEHLEN_DE, ZAEHLEN_EN, ZaehlInhalt, MAIL } from './Zaehlen';
 
 /*
@@ -425,7 +426,7 @@ export default function SoFunktioniertEs({ videos }: { videos: string[] }) {
             <p className="mt-2 text-sm leading-relaxed">
               {zaehlen.fehlerText}{' '}
               {zaehlen.mailVor}{' '}
-              <a href={`mailto:${MAIL}`} className="text-sky-400 hover:text-sky-300">{MAIL}</a>{' '}
+              <a href={`mailto:${MAIL}`} className="text-sky-400 hover:text-sky-300"><MailText adresse={MAIL} /></a>{' '}
               {zaehlen.discordVor}{' '}
               <a href={discord} target="_blank" rel="noreferrer" className="text-sky-400 hover:text-sky-300">{zaehlen.discordKanal}</a>{' '}
               {zaehlen.fehlerSchluss}

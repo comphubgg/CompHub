@@ -116,6 +116,24 @@ jobs:
             rm -f .env.local
           fi
 
+      # Der Datenlauf haelt sich selbst am Laufen (jeder Lauf stoesst den naechsten an); riss die Kette doch, kam bisher erst
+      # mit GitHubs Stundenplan wieder einer - und der fiel am 2./3.12.2026 17 Stunden lang aus. Hier, alle zehn Minuten: laeuft
+      # und wartet keiner, wird einer angestossen.
+      - name: Datenlauf am Leben halten
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          OFFEN=$(gh run list -R "${{ github.repository }}" -w daten-erneuern.yml -L 10 --json status \
+            --jq '[.[] | select(.status != "completed")] | length' || echo 1)
+          if [ "${OFFEN:-1}" -eq 0 ]; then
+            gh workflow run daten-erneuern.yml -R "${{ github.repository }}" --ref main && echo "Datenlauf stand still - neu angestossen"
+          else
+            echo "Datenlauf laeuft oder wartet ($OFFEN)"
+          fi
+
       # Die Schnellspur der Replays (replays-schnell.yml): solange ein Cup laeuft oder eben zu Ende ging, alle zehn Minuten ein
       # Anstoss - ihr eigener Zeitplan wuerde von GitHub ebenso uebergangen wie der von "Replays live" (29.10.2026).
       - name: Replays schnell anstossen

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { ordneEin } from '@/lib/fehlerHerkunft';
 
 /*
  * Meldet dem Betreiber, wenn bei einem Besucher eine Seite abstuerzt.
@@ -14,7 +15,10 @@ import { useEffect } from 'react';
  * Browser-Erweiterungen, keine Netzfehler (wer kein Netz hat, hat keinen
  * Fehler der Seite), kein "Script error." ohne Angaben. Je Seitenaufruf
  * hoechstens drei Meldungen; der Server fasst gleiche Fehler zusaetzlich
- * zusammen (hoechstens einer je Stunde).
+ * zusammen (eine Meldung je Fehler und Seite in sechs Stunden, mit Zaehler).
+ *
+ * Seit 5.12.2026 nur noch, was einen Rahmen in unserem Code hat (lib/fehlerHerkunft): Wallets, Erweiterungen und die
+ * Skripte der In-App-Browser (X, Instagram, Chrome fuer iOS) loesten sonst Alarme aus, an denen wir nichts aendern koennen.
  */
 
 const RAUSCHEN = [
@@ -36,6 +40,8 @@ export default function Fehlerfaenger() {
       const nachricht = String(text || '').slice(0, 300);
       if (!nachricht || gesendet >= 3) return;
       if (RAUSCHEN.some((r) => r.test(nachricht) || r.test(quelle))) return;
+      const einordnung = ordneEin({ nachricht, quelle, spur }, { eigenerUrsprung: window.location.origin });
+      if (einordnung.herkunft !== 'unser') return;
       const schluessel = `${nachricht}|${quelle}`;
       if (gesehen.has(schluessel)) return;
       gesehen.add(schluessel);
@@ -45,7 +51,8 @@ export default function Fehlerfaenger() {
           method: 'POST', keepalive: true,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            nachricht, quelle: String(quelle || '').slice(0, 200), spur: String(spur || '').slice(0, 600),
+            nachricht, quelle: String(quelle || '').slice(0, 200), spur: String(spur || '').slice(0, 1200),
+            herkunft: einordnung.herkunft, rahmen: einordnung.rahmen,
             seite: window.location.pathname + window.location.search.slice(0, 80),
             fenster: `${window.innerWidth}x${window.innerHeight}`,
             browser: navigator.userAgent.slice(0, 160),

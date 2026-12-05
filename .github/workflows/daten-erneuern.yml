@@ -87,9 +87,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # Nur, wenn nicht schon einer wartet (16.11.2026): GitHub haelt je Gruppe hoechstens einen wartenden Lauf und bricht den
         # aelteren ab, sobald ein neuer kommt - jeder Anstoss neben dem stuendlichen Plan erzeugte so einen "cancelled"-Lauf.
+        # Ohne diesen Lauf selbst (5.12.2026): am 2.12. um 10:23 stand er in der Liste noch als "queued", obwohl er schon lief -
+        # er zaehlte sich als "wartenden" Lauf, stiess keinen an, und weil GitHub den Stundenplan fuer diesen Ablauf kaum noch
+        # ausfuehrt, kam der naechste erst am 3.12. um 04:53 (17,5 Stunden ohne neue Statistiken, Alarm "Datenlauf steht").
         run: |
-          WARTEND=$(gh run list -R "${{ github.repository }}" -w daten-erneuern.yml -L 20 --json status \
-            --jq '[.[] | select(.status=="queued" or .status=="pending" or .status=="waiting" or .status=="requested")] | length' || echo 0)
+          WARTEND=$(gh run list -R "${{ github.repository }}" -w daten-erneuern.yml -L 20 --json status,databaseId \
+            --jq '[.[] | select(.databaseId != ${{ github.run_id }}) | select(.status=="queued" or .status=="pending" or .status=="waiting" or .status=="requested")] | length' || echo 0)
           if [ "${WARTEND:-0}" -gt 0 ]; then echo "es wartet schon ein Lauf ($WARTEND) - kein weiterer"; exit 0; fi
           gh workflow run daten-erneuern.yml -R "${{ github.repository }}" --ref main && echo "naechster Lauf angestossen"
           # Die beiden Replay-Ablaeufe (replays-voll.yml, eigene-auswerten.yml) sind Schleifen und halten sich selbst am Laufen.

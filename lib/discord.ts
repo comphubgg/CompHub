@@ -2062,19 +2062,30 @@ export async function richteAdminEin(
  */
 export async function schickeAlarm(
   { titel, text }: { titel: string; text: string },
-): Promise<{ ok: boolean; grund?: string }> {
+): Promise<{ ok: boolean; grund?: string; kanal?: string; nachricht?: string }> {
   if (!discordDa()) return { ok: false, grund: 'kein-token' };
   const kanal = (await alleKanaele()).find((k) => k.type === 0 && gleich(k.name, ADMIN_KANAELE.alarm));
   if (!kanal) return { ok: false, grund: 'kein-kanal' };
-  const gesendet = await ruf(`/channels/${kanal.id}/messages`, 'POST', {
-    embeds: [{
-      title: `ALARM · ${titel}`.slice(0, 256),
-      description: text.slice(0, 4000),
-      color: 0xef4444,
-      footer: { text: new Date().toLocaleString('de-CH', { timeZone: 'Europe/Zurich' }) + ' Uhr' },
-    }],
-  });
-  return idAus(gesendet) ? { ok: true } : { ok: false, grund: 'abgelehnt' };
+  const gesendet = await ruf(`/channels/${kanal.id}/messages`, 'POST', { embeds: [alarmEinbettung(titel, text)] });
+  const id = idAus(gesendet);
+  return id ? { ok: true, kanal: kanal.id, nachricht: id } : { ok: false, grund: 'abgelehnt' };
+}
+
+function alarmEinbettung(titel: string, text: string) {
+  return {
+    title: `ALARM · ${titel}`.slice(0, 256),
+    description: text.slice(0, 4000),
+    color: 0xef4444,
+    footer: { text: new Date().toLocaleString('de-CH', { timeZone: 'Europe/Zurich' }) + ' Uhr' },
+  };
+}
+
+/** Einen schon gesendeten Alarm neu fassen (z. B. Zaehler "schon 7-mal" bei Besucherfehlern, app/api/fehlermeldung) - statt einer neuen Nachricht. */
+export async function aendereAlarm(
+  { kanal, nachricht, titel, text }: { kanal: string; nachricht: string; titel: string; text: string },
+): Promise<boolean> {
+  if (!discordDa()) return false;
+  return Boolean(await ruf(`/channels/${kanal}/messages/${nachricht}`, 'PATCH', { embeds: [alarmEinbettung(titel, text)] }));
 }
 
 /**

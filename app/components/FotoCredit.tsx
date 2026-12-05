@@ -29,6 +29,18 @@ const holen = () => (geladen ??= fetch('/api/foto-credits').then((r) => (r.ok ? 
 
 const MARKE = 'data-foto-credit';
 
+/*
+ * Erst anfassen, wenn React den Rahmen schon hydriert hat (Alarm "Fehler bei einem Besucher", 5.12.2026: React-Fehler #418 auf
+ * /, /awards und /awards/upcoming-player-of-the-year). Dieses Bauteil steht im Rahmen der Seite und wird frueh lebendig; der
+ * Inhalt der Seite kommt gestreamt hinter einer Suspense-Grenze und wird oft erst danach hydriert. Haengte das Schild sein
+ * <span> vorher in den Fotorahmen, fand React dort ein Element, das der Server nie geschickt hatte, und brach ab. Ein Knoten,
+ * den React schon kennt, traegt eine "__reactFiber$..."-Eigenschaft - vorher bleibt das Foto ohne Schild und wird spaeter
+ * noch einmal versucht.
+ */
+function hydriert(el: Element): boolean {
+  return Object.keys(el).some((k) => k.startsWith('__reactFiber$'));
+}
+
 function stammVon(src: string): string {
   const datei = src.split('?')[0].split('/').pop() ?? '';
   let d = datei;
@@ -60,6 +72,7 @@ export default function FotoCredit() {
       const rahmen = op && op !== document.body && getComputedStyle(op).position !== 'static' ? op : null;
       const seite = Math.min(img.offsetWidth, img.offsetHeight);
       if (!c || !rahmen || seite < KLEIN || img.getAttribute('aria-hidden') === 'true' || img.closest('[data-ohne-foto-credit]')) { entfernen(img); return; }
+      if (!hydriert(rahmen) || !hydriert(img)) { spaeter = true; return; }
       const immer = seite >= GROSS;
       let m = marken.get(img);
       const text = c.handle ? `@${c.handle}` : (c.fotograf || c.text);
@@ -115,14 +128,21 @@ export default function FotoCredit() {
         });
       }
     };
+    // Fotos, deren Rahmen React noch nicht hydriert hat: in einer halben Sekunde noch einmal (hoechstens eine Minute lang).
+    let spaeter = false;
+    let versuche = 0;
+    let wieder: ReturnType<typeof setTimeout> | undefined;
     const alle = () => {
+      spaeter = false;
       const jetzt = new Set(document.querySelectorAll<HTMLImageElement>('img[src*="/spielerbilder"]'));
       for (const img of [...marken.keys()]) if (!jetzt.has(img) || !img.isConnected) entfernen(img);
       jetzt.forEach(setze);
+      clearTimeout(wieder);
+      if (spaeter && versuche < 120) { versuche += 1; wieder = setTimeout(neu, 500); }
     };
-    alle();
     let r = 0;
     const neu = () => { cancelAnimationFrame(r); r = requestAnimationFrame(alle); };
+    alle();
     const beobachter = new MutationObserver((liste) => {
       // Die eigenen Marken loesen nichts aus - sonst liefe das im Kreis.
       if (liste.every((m) => (m.target as Element).hasAttribute?.(MARKE) || [...m.addedNodes, ...m.removedNodes].every((n) => (n as Element).hasAttribute?.(MARKE)) && m.type === 'childList')) return;
@@ -133,7 +153,7 @@ export default function FotoCredit() {
     // Bilder, die erst spaeter ihre Groesse bekommen (Laden), und Wechsel ohne DOM-Aenderung.
     document.addEventListener('load', neu, true);
     return () => {
-      beobachter.disconnect(); cancelAnimationFrame(r);
+      beobachter.disconnect(); cancelAnimationFrame(r); clearTimeout(wieder);
       window.removeEventListener('resize', neu); document.removeEventListener('load', neu, true);
       for (const m of marken.values()) m.remove();
       for (const weg of schweben.values()) weg();
