@@ -8,7 +8,7 @@ import {
   pruefeAnmeldung, auszaehlen, alleStimmen, teamsBilden, gruppenBilden, ersteAuswahl, stellung, drinText, nichtDrinText, startText,
   MODI, CUP_NAME, CUP_ZIEL, CUP_X, SEITE,
 } from '@/lib/cupAnmeldung.mjs';
-import { handSetzen, teamVon, auftraegeBauen, vorfreundeMeldungen, freundHinweiseFaellig, lobbyNachrichtenFaellig } from '@/lib/cupLobby.mjs';
+import { handSetzen, teamVon, auftraegeBauen, vorfreundeMeldungen, freundHinweiseFaellig, lobbyNachrichtenFaellig, cupEnde } from '@/lib/cupLobby.mjs';
 import { spielerSicht, OFFEN, vorfreundText, freundHinweisText, beitrittSchritte, fristenPruefen, MODI as LOBBY_MODI } from '@/lib/lobbyAuftraege.mjs';
 import { auswahlNachricht, schluesselNachricht, problemNachricht, ergebnisNachricht, endeNachricht, freundNachricht, regelnPruefen } from '@/lib/lobbyNachrichten.mjs';
 import { sperrlisteLesen, sperrlisteSetzen, sperrlisteEntfernen } from '@/lib/sperrlisten';
@@ -141,8 +141,9 @@ export async function cupAuskunft(konto: Konto | null, admin: boolean) {
     admin ? lobbyStatus() : Promise.resolve(null),
     vorIds.length ? lobbyVorfreunde(vorIds) : Promise.resolve({} as Record<string, LobbyVorfreund>),
   ]);
-  // Wer noch fehlt (Dienst war beim Auswaehlen nicht erreichbar, Team spaeter hinzugenommen), wird hier nachgemeldet - ohne zu warten.
-  if (admin && vor) {
+  // Wer noch fehlt (Dienst war beim Auswaehlen nicht erreichbar, Team spaeter hinzugenommen), wird hier nachgemeldet - ohne zu warten. Nach "Event
+  // finished" nicht mehr: dann loesen die Bots die Freundschaften (lib/lobbyFreunde.mjs) und duerfen sie nicht neu anfragen.
+  if (admin && vor && cupEnde(s) === null) {
     const fehlt = meldungen.filter((m) => !vor[m.epicId]);
     if (fehlt.length) void lobbyVorfreundeMelden(fehlt);
   }
@@ -543,7 +544,7 @@ export async function cupEpicSuche(q: string): Promise<{ ok: boolean; text: stri
 export async function cupBotFreundeAufraeumen(): Promise<{ ok: boolean; text: string }> {
   const r = await lobbyVorfreundeEntfernen('cup');
   if (!r) return { ok: false, text: 'The lobby service is not reachable.' };
-  return { ok: r.ok, text: `The bots remove ${r.zahl ?? 0} cup friendships in the background (about ${Math.ceil(((r.zahl ?? 0) * 0.6) / 60)} min).` };
+  return { ok: r.ok, text: `The bots remove ${r.zahl ?? 0} cup friendships in the background, spread out (about ${Math.max(1, Math.ceil((r.sekunden ?? 0) / 60))} min).` };
 }
 
 /** Spieler auf /cup: "Send again" - der Bot schickt die Freundschaftsanfrage neu (nach dem Einschalten der Anfragen in Epic). */

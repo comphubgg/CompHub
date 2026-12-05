@@ -30,6 +30,8 @@
  *        Karte und Team Fill setzt (Lobby-Meta im party-service, EOS-Party roh, Push-Meldungen). Danach, wenn der Spieler den Bot befoerdert:
  *        Schreibversuch mit genau diesen Feldern. Volle Schnappschuesse in <daten>/probe-lauschen-<zeit>.json.
  *   Ausgabe der Proben: jeder Schritt mit HTTP-Status und Dauer. Nie Schluessel/Token; Konto-Ids gekuerzt.
+ *   Schliesst eine Probe mit Spieler eine Freundschaft, meldet sie dem Dienst (POST /botfreunde/merken) - der Bot loest sie 2 h nach der Probe
+ *   von selbst wieder (lib/lobbyFreunde.mjs). Ist der Dienst nicht erreichbar: <daten>/lobby-botfreunde-eingang.json, der Dienst liest sie spaeter.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -60,6 +62,14 @@ const FNBR_VERSION = '5.0.2';
  */
 const CHAT_KANDIDATEN = ['Please make me party leader', 'Click my name > Make Party Leader', 'Give me lead pls', 'Bitte mach mich zum Partyleiter'];
 const CHAT_BITTE = (process.env.LOBBY_CHAT_BITTE || CHAT_KANDIDATEN[0]).trim().slice(0, 60);
+/** Die zweite Zeile im Party-Chat: was danach passiert (ebenfalls ohne "promote" und ohne Bot-Namen). Leer = aus. */
+const CHAT_DANACH = (process.env.LOBBY_CHAT_DANACH ?? 'Then I set the key, give lead back and leave').trim().slice(0, 80);
+async function chatBitte(party) {
+  try { await party?.sendMessage?.(CHAT_BITTE); } catch { /* Chat ist nur ein Hinweis */ }
+  if (!CHAT_DANACH) return;
+  await warte(1200);
+  try { await party?.sendMessage?.(CHAT_DANACH); } catch { /* egal */ }
+}
 /** Die Fortnite-Lobby-Id haengt am Build ("<eos>-<netCL>-default"): den des Spielers nehmen, wenn seine Presence ihn nennt. -> Build oder null. */
 function buildVonPresence(c, id) {
   const b = c?.friend?.list?.get(id)?.party?.buildId;
@@ -173,6 +183,31 @@ async function dienstPause(nrs) {
   return async () => {
     try { await rufen(false); plog(`PROBE Dienst: Bot ${liste} wieder im Dienst`); } catch { plog('PROBE Dienst: Rueckgabe nicht erreicht - der Dienst meldet die Bots nach 15 Minuten von selbst wieder an'); }
   };
+}
+
+/*
+ * Freundschaften aus Proben mit Spielern (Betreiber, 05.12.2026: CompHub1 blieb nach einer Probe in seiner Freundesliste): dem Dienst melden, damit
+ * der Bot sie 2 h nach der Probe wieder loest. neu: die Probe hat die Freundschaft geschlossen (sonst frischt der Dienst nur einen bekannten Eintrag
+ * auf). Ohne Dienst: in die Eingangsdatei, die der Dienst beim Start und jede Minute liest.
+ */
+let probeFreund = null;
+async function probeFreundMelden(z, ziel) {
+  if (!z?.accountId || !HEX32.test(String(ziel ?? ''))) return;
+  const meldung = { konto: z.accountId, epicId: ziel, name: probeFreund?.name ?? '', grund: 'probe', ende: Date.now(), neu: Boolean(probeFreund) };
+  try {
+    const r = await fetch(`http://127.0.0.1:${PORT}/botfreunde/merken`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(GEHEIM ? { Authorization: `Bearer ${GEHEIM}` } : {}) },
+      body: JSON.stringify(meldung), signal: AbortSignal.timeout(10_000),
+    });
+    if (r.ok) { if (meldung.neu) plog('PROBE Freundschaft dem Dienst gemeldet - der Bot entfernt dich 2 Stunden nach der Probe von selbst wieder'); return; }
+  } catch { /* Dienst nicht erreichbar */ }
+  try {
+    const datei = path.join(DATEN, 'lobby-botfreunde-eingang.json');
+    let liste = [];
+    try { liste = JSON.parse(await fs.readFile(datei, 'utf8')); } catch { /* neu */ }
+    await fs.writeFile(datei, JSON.stringify([...(Array.isArray(liste) ? liste : []), meldung].slice(-500)));
+    plog('PROBE Freundschaft vorgemerkt (Dienst nicht erreichbar) - der Dienst entfernt sie spaeter von selbst');
+  } catch (e) { plog(`PROBE Freundschaft nicht vorgemerkt: ${e.message}`); }
 }
 
 async function lobbyMeta(c, party) {
@@ -414,7 +449,7 @@ async function probeSpieler() {
     await c.party.me.sendPatch({ 'Default:CustomMatchKey_s': '' }).catch(() => {});
     // Mit Befoerderung
     plog(`PROBE >>> Spieler: ${bot} ist jetzt in deiner Party. In Fortnite ${bot} in der Lobby anwaehlen -> "Zum Partyleiter befoerdern" / "Promote to Party Leader" (90 s)`);
-    try { await c.party.sendMessage(CHAT_BITTE); } catch { /* egal */ }
+    await chatBitte(c.party);
     const t1 = Date.now();
     while (!c.party?.me?.isLeader && Date.now() - t1 < 90_000) await warte(250);
     zeile('Befoerdert (EOS-Leiter)', c.party?.me?.isLeader ? `ja, nach ${Math.round((Date.now() - t1) / 1000)} s` : 'nein (90 s)');
@@ -438,6 +473,7 @@ async function probeSpieler() {
     plog('PROBE >>> Spieler: den Custom-Schluessel in Fortnite wieder leeren (Einstellungen > Spiel), falls er geblieben ist. Dann Screenshot dieser Tabelle schicken.');
     await c.logout().catch(() => {});
     await zurueck();
+    await probeFreundMelden(z, ziel);
   }
   await probeEnde(ok);
 }
@@ -463,8 +499,13 @@ async function spielerBeitritt(c, ziel, zeile) {
       await angenommen;
     }
     tFreund = Date.now();
+    if (c.friend.list.has(ziel)) probeFreund = { name: c.friend.list.get(ziel)?.displayName ?? '' };
     zeile('Spieler ist Freund des Bots', c.friend.list.has(ziel) ? `ja (neu, nach ${Math.round((tFreund - t) / 1000)} s)` : 'nein (3 Minuten)');
-    if (!c.friend.list.has(ziel)) throw new Error('Freundschaftsanfrage nicht angenommen');
+    if (!c.friend.list.has(ziel)) {
+      // Die offene Anfrage zurueckziehen - sonst bleibt sie beim Spieler liegen.
+      await c.friend.remove(ziel).then(() => plog('PROBE offene Freundschaftsanfrage zurueckgezogen'), () => {});
+      throw new Error('Freundschaftsanfrage nicht angenommen');
+    }
   } else zeile('Spieler ist Freund des Bots', 'ja (schon vorher)');
   if (c.party) await c.party.leave(false).catch(() => {});
   let inv = null;
@@ -872,6 +913,7 @@ async function probeLauschen() {
     plog(`PROBE >>> Spieler: Der Bot ist raus. Steht ${KEY} noch im Custom Key? Dem Koordinator sagen (Screenshot), dann den Key in Fortnite leeren.`);
     await c.logout().catch(() => {});
     await zurueck();
+    await probeFreundMelden(z, ziel);
   }
   await probeEnde(ok);
 }
@@ -896,6 +938,13 @@ async function probeLauschen() {
  *   POST /vorfreunde/abfrage { ids: [epicId] }  -> { spieler: { epicId: { bot, botName, zustand, grund, geaendert } } }
  *   POST /vorfreunde/entfernen { quelle }  -> { ok, zahl }  "Clean up bot friends" nach dem Event (Freundschaften loesen, Eintraege loeschen)
  *   POST /vorfreunde/erneut { epicId }  -> { ok, fehler?, zustand }  "Send again" des Spielers (lib/lobbyAuftraege.mjs vorfreundErneut)
+ *   Freundschaften wieder loesen (lib/lobbyFreunde.mjs, Stand in <daten>/lobby-botfreunde.json):
+ *   GET  /botfreunde             -> { termineStand, bots: [{ nr, name, zustand, freunde, liste: [{ epicId, name, grund, quelle, seit, ab, faellig, warum }] }] }
+ *   POST /botfreunde/termine { termine: [{ epicId, id, quelle, beginn, ende }] }  die Termine aller Spieler (Seite, alle 10 min; ersetzt die alten)
+ *   POST /botfreunde/aktion { bot, epicId, was: 'jetzt' | 'behalten' }  Admin: "Remove now" / "Keep" (nicht mehr verfolgen, nie entfernen)
+ *   POST /botfreunde/merken { konto, epicId, name, grund, ende, neu }  Proben melden ihre Freundschaft
+ *   Verteilt: ein Bot loest hoechstens alle LOBBY_ENTFERNEN_ABSTAND_S (60) s eine Freundschaft, alle zusammen hoechstens alle
+ *   LOBBY_ENTFERNEN_LUECKE_S (15) s, nur freie Bots; drosselt Epic, pausiert der Bot (wie bei den Anfragen).
  * Fristen (Standard je 30 s wie Yunite; ein Auftrag kann eigene mitbringen, fristen { freund, beitritt, leiter } aus dem Admin): LOBBY_FREUND_S auf die
  * Annahme der Freundschaftsanfrage, LOBBY_BEITRITT_S auf den Beitritt (Beitrittsanfrage annehmen bzw. Einladung in die Bot-Party annehmen),
  * LOBBY_LEITER_S auf die Befoerderung zum Partyleiter (Weg 'beitritt'). Abgelaufen -> Zustand 'zeit' ("timed out"), neu ueber Hand/Admin.
@@ -931,6 +980,11 @@ const OHNE_BEFOERDERN_VERSUCHEN = process.env.LOBBY_OHNE_BEFOERDERN !== '0';
 const RUECKFALL = process.env.LOBBY_RUECKFALL !== '0';
 const AUFTRAEGE_DATEI = path.join(DATEN, 'lobby-auftraege.json');
 const VORFREUNDE_DATEI = path.join(DATEN, 'lobby-vorfreunde.json');
+const BOTFREUNDE_DATEI = path.join(DATEN, 'lobby-botfreunde.json');
+const EINGANG_DATEI = path.join(DATEN, 'lobby-botfreunde-eingang.json');
+const ENTF_ABSTAND_MS = Number(process.env.LOBBY_ENTFERNEN_ABSTAND_S || 60) * 1000;
+const ENTF_LUECKE_MS = Number(process.env.LOBBY_ENTFERNEN_LUECKE_S || 15) * 1000;
+const ENTF_TAKT_MS = Number(process.env.LOBBY_ENTFERNEN_TAKT_MS || 5000);
 const VOR_ABSTAND_MS = Number(process.env.LOBBY_VORFREUND_ABSTAND_S || 30) * 1000;
 const VOR_LUECKE_MS = Number(process.env.LOBBY_VORFREUND_LUECKE_MS || 2000);
 /** Drosselt Epic die Anfragen eines Bots: so lange (verdoppelt sich bei jeder weiteren Drosselung, hoechstens 1 h) schickt er keine. */
@@ -943,6 +997,7 @@ const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function dienst() {
   const L = await import('../lib/lobbyAuftraege.mjs');
+  const F = await import('../lib/lobbyFreunde.mjs');
   const zugaenge = await zugaengeLaden();
   /** @type {Map<number, any>} */
   const bots = new Map();
@@ -951,6 +1006,9 @@ async function dienst() {
   /** Vorab-Freundschaften: epicId -> Eintrag (lib/lobbyAuftraege.mjs). */
   let vorfreunde = {};
   try { vorfreunde = JSON.parse(await fs.readFile(VORFREUNDE_DATEI, 'utf8')) ?? {}; } catch { /* noch keine */ }
+  /** Die Freundschaften, die die Bots fuer Events geschlossen haben (lib/lobbyFreunde.mjs) - je Bot-Konto. */
+  let botfreunde = F.leererStand();
+  try { botfreunde = F.standPruefen(JSON.parse(await fs.readFile(BOTFREUNDE_DATEI, 'utf8'))); } catch { /* noch keine */ }
   // Nach einem Neustart: was mitten im Lauf war, faengt von vorn an (die Party des alten Laufs ist mit dem Prozess weg).
   for (const a of Object.values(auftraege)) if (L.OFFEN.has(a.zustand) && a.zustand !== 'wartet') { L.setzeZustand(a, 'wartet', 'service restarted'); a.bot = null; }
   /*
@@ -977,6 +1035,7 @@ async function dienst() {
       auftraege = L.aufraeumen(auftraege);
       try { await fs.mkdir(DATEN, { recursive: true }); await fs.writeFile(AUFTRAEGE_DATEI + '.neu', JSON.stringify(auftraege)); await fs.rename(AUFTRAEGE_DATEI + '.neu', AUFTRAEGE_DATEI); } catch (e) { log(`Auftraege nicht gespeichert: ${e.message}`); }
       try { await fs.writeFile(VORFREUNDE_DATEI + '.neu', JSON.stringify(vorfreunde)); await fs.rename(VORFREUNDE_DATEI + '.neu', VORFREUNDE_DATEI); } catch (e) { log(`Vorab-Freundschaften nicht gespeichert: ${e.message}`); }
+      try { await fs.writeFile(BOTFREUNDE_DATEI + '.neu', JSON.stringify(botfreunde)); await fs.rename(BOTFREUNDE_DATEI + '.neu', BOTFREUNDE_DATEI); } catch (e) { log(`Bot-Freunde nicht gespeichert: ${e.message}`); }
     }, 1000);
   };
   const zustand = (a, z, grund = null) => { L.setzeZustand(a, z, grund); log(`[auftrag ${a.id}] ${z}${grund ? `: ${grund}` : ''}${a.bot ? ` (Bot ${a.bot})` : ''}`); speichern(); };
@@ -993,7 +1052,7 @@ async function dienst() {
     for (const e of Object.values(vorfreunde)) {
       if (e.bot !== b.nr) continue;
       if (b.name) e.botName = b.name;
-      if (b.freunde.has(e.epicId)) { vorSetzen(e, 'ja'); continue; }
+      if (b.freunde.has(e.epicId)) { vorSetzen(e, 'ja'); freundMerken(b, e.epicId); continue; }
       if (e.zustand === 'ja') { vorSetzen(e, 'wartet', 'not friends any more'); continue; }
       const p = b.c?.friend?.pendingList?.get?.(e.epicId);
       if (p?.direction === 'OUTGOING' && e.zustand === 'wartet') vorSetzen(e, 'anfrage');
@@ -1007,9 +1066,9 @@ async function dienst() {
     b.vorLaeuft = true;
     const c = b.c;
     try {
-      if (b.freunde.has(e.epicId)) { vorSetzen(e, 'ja'); return; }
+      if (b.freunde.has(e.epicId)) { vorSetzen(e, 'ja'); freundMerken(b, e.epicId); return; }
       const offen = c.friend.pendingList.get(e.epicId);
-      if (offen?.direction === 'INCOMING') { await offen.accept(); b.freunde.add(e.epicId); vorSetzen(e, 'ja'); return; }
+      if (offen?.direction === 'INCOMING') { await offen.accept(); b.freunde.add(e.epicId); vorSetzen(e, 'ja'); freundMerken(b, e.epicId); return; }
       if (offen?.direction === 'OUTGOING') { vorSetzen(e, 'anfrage'); return; }
       await c.friend.add(e.epicId);
       b.vorPausen = 0;
@@ -1027,7 +1086,7 @@ async function dienst() {
       const r = L.vorfreundFehler(e, name, text);
       if (r.versuche !== undefined) e.versuche = r.versuche;
       if (r.naechster) e.naechster = r.naechster;
-      if (r.zustand === 'ja') b.freunde.add(e.epicId);
+      if (r.zustand === 'ja') { b.freunde.add(e.epicId); freundMerken(b, e.epicId); }
       vorSetzen(e, r.zustand, r.grund);
       if (r.botPause) {
         b.vorPausen = (b.vorPausen ?? 0) + 1;
@@ -1045,7 +1104,7 @@ async function dienst() {
   setInterval(() => {
     const jetzt = Date.now();
     if (jetzt < vorLuecke) return;
-    const reihe = [...bots.values()].filter((b) => b.zustand === 'bereit' && b.frei && !b.vorLaeuft && !b.vorVoll && jetzt >= (b.vorNaechste ?? 0))
+    const reihe = [...bots.values()].filter((b) => b.zustand === 'bereit' && b.frei && !b.vorLaeuft && !b.entfLaeuft && !b.vorVoll && jetzt >= (b.vorNaechste ?? 0))
       .sort((x, y) => (x.vorNaechste ?? 0) - (y.vorNaechste ?? 0) || x.nr - y.nr);
     for (const b of reihe) {
       if (b.freunde.size + offeneAnfragen(b.nr) >= L.FREUNDE_GRENZE) continue;
@@ -1058,6 +1117,139 @@ async function dienst() {
     }
   }, Math.min(1000, Math.max(20, VOR_LUECKE_MS)));
 
+  /* ---------------------------------------------- Freundschaften wieder loesen (lib/lobbyFreunde.mjs) */
+
+  const istBotKonto = (id) => zugaenge.some((z) => z.accountId === id);
+  const kontoVon = (b) => b.konto ?? b.zugang.accountId;
+  const iso = (ms) => (ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') : '-');
+  /** Wofuer ist dieser Spieler Freund dieses Bots? Vorab-Freundschaft (zugeteilt) oder ein offener Auftrag des Bots - sonst null (nicht merken). */
+  function anlassVon(b, id) {
+    const v = vorfreunde[id];
+    if (v?.bot === b.nr) return { grund: 'vorfreund', quelle: v.quelle || null, session: v.gruppe, name: v.name };
+    const a = Object.values(auftraege).find((x) => x.bot === b.nr && L.OFFEN.has(x.zustand) && x.mitglieder.some((m) => m.epicId === id));
+    if (a) return { grund: 'auftrag', quelle: a.titel || 'dispatch', session: a.id, name: a.mitglieder.find((m) => m.epicId === id)?.name };
+    return null;
+  }
+  /** Eine Freundschaft fuer ein Event merken - der Bot loest sie spaeter von selbst (nie andere Bot-Konten, nie ohne Anlass). */
+  function freundMerken(b, id, anlass = anlassVon(b, id)) {
+    if (!anlass || istBotKonto(id)) return;
+    const f = b.c?.friend?.list?.get?.(id);
+    const neu = !botfreunde.bots[kontoVon(b)]?.freunde?.[id];
+    const seit = f?.createdAt && Number.isFinite(+f.createdAt) ? +f.createdAt : undefined;
+    const e = F.botFreundMerken(botfreunde, kontoVon(b), { ...anlass, epicId: id, name: f?.displayName || anlass.name, ...(seit ? { seit } : {}) });
+    if (e && neu) log(`[bot ${b.nr}] Freund ${kurz(id)} gemerkt (${e.grund}${e.quelle ? `, ${e.quelle}` : ''}) - wird von selbst wieder entfernt`);
+    speichern();
+  }
+  const termineFrisch = () => Date.now() - (botfreunde.termineStand ?? 0) < F.TERMINE_FRISCH_MS;
+  /** Der Plan fuer eine gemerkte Freundschaft dieses Bots (lib/lobbyFreunde.mjs entfernenPlan). */
+  function planVon(b, e, jetzt = Date.now()) {
+    const zugeteilt = vorfreunde[e.epicId]?.bot === b.nr;
+    return F.entfernenPlan(e, F.termineFuer(e, botfreunde.termine[e.epicId], zugeteilt), { jetzt, vorfreund: zugeteilt, termineFrisch: termineFrisch() });
+  }
+  /**
+   * Vorab-Freundschaften ohne Freundschaft (Anfrage offen/noch nicht raus/gescheitert), deren Event vorbei ist: verfallen lassen, damit der Bot
+   * niemandem nach seinem Event noch eine Anfrage schickt. Nur mit frischen Terminen der Seite. -> Plan oder null.
+   */
+  function vorVerfallen(e, jetzt = Date.now()) {
+    if (e.zustand === 'ja' || !termineFrisch()) return null;
+    const p = F.entfernenPlan({ epicId: e.epicId, seit: e.erstellt, ende: null, session: e.gruppe, naechster: e.entfNaechster ?? 0 }, botfreunde.termine[e.epicId] ?? [], { jetzt });
+    return p.faellig ? p : null;
+  }
+  /** Was dieser Bot als Naechstes loest: { e, plan } (gemerkte Freundschaft) | { v, plan } (offene Anfrage zurueckziehen) | null. */
+  function naechsteEntfernung(b, jetzt) {
+    let best = null;
+    // Wer gerade in einem offenen Auftrag steht (Dispatch laeuft), bleibt - egal was der Plan sagt.
+    const imAuftrag = new Set(Object.values(auftraege).filter((a) => L.OFFEN.has(a.zustand)).flatMap((a) => a.mitglieder.map((m) => m.epicId)));
+    for (const e of Object.values(botfreunde.bots[kontoVon(b)]?.freunde ?? {})) {
+      if (imAuftrag.has(e.epicId)) continue;
+      const plan = planVon(b, e, jetzt);
+      if (plan.faellig && (!best || plan.ab < best.plan.ab)) best = { e, plan };
+    }
+    if (best) return best;
+    for (const v of Object.values(vorfreunde)) {
+      if (v.bot !== b.nr || v.zustand !== 'anfrage') continue;
+      const plan = vorVerfallen(v, jetzt);
+      if (plan) return { v, plan };
+    }
+    return null;
+  }
+  async function entfernen(b, k) {
+    b.entfLaeuft = true;
+    const c = b.c;
+    const id = k.e ? k.e.epicId : k.v.epicId;
+    const fertig = (wie) => {
+      if (k.e) { F.botFreundVergessen(botfreunde, kontoVon(b), id); log(`[bot ${b.nr}] Freund ${kurz(id)}${k.e.name ? ` (${k.e.name})` : ''} ${wie}: ${k.plan.warum}`); }
+      else log(`[bot ${b.nr}] offene Anfrage an ${kurz(id)} ${wie} (Event vorbei): ${k.plan.warum}`);
+      if (vorfreunde[id]?.bot === b.nr) delete vorfreunde[id];
+      b.freunde.delete(id);
+    };
+    try {
+      if (b.freunde.has(id) || c?.friend?.pendingList?.get?.(id)) {
+        b.entfernt.add(id);
+        setTimeout(() => b.entfernt.delete(id), 120_000);
+        await c.friend.remove(id);
+        fertig(k.e ? 'entfernt' : 'zurueckgezogen');
+      } else fertig('war schon kein Freund mehr - vergessen');
+      b.entfPausen = 0;
+    } catch (err) {
+      const text = fehlerText(err);
+      const ziel = k.e ?? { versuche: k.v.entfVersuche ?? 0 };
+      const r = F.entfernenFehler(ziel, err?.constructor?.name ?? '', text);
+      if (k.v) { k.v.entfVersuche = ziel.versuche; k.v.entfNaechster = ziel.naechster; }
+      if (r.weg) fertig('war schon kein Freund mehr - vergessen');
+      else {
+        log(`[bot ${b.nr}] Freund ${kurz(id)} entfernen: ${text} - neuer Versuch ab ${iso(r.naechster)}`);
+        if (r.pause) {
+          b.entfPausen = (b.entfPausen ?? 0) + 1;
+          const ms = Math.min(3_600_000, VOR_PAUSE_MS * 2 ** (b.entfPausen - 1));
+          b.entfNaechste = Date.now() + ms;
+          log(`[bot ${b.nr}] Epic drosselt das Entfernen - ${ms / 1000} s Pause`);
+        }
+      }
+    } finally { b.entfLaeuft = false; speichern(); }
+  }
+  // Der Takt: hoechstens eine Freundschaft je ENTF_LUECKE_MS ueber alle Bots, je Bot hoechstens alle ~ENTF_ABSTAND_MS (+-25 %), nur freie Bots.
+  let entfLuecke = 0;
+  setInterval(() => {
+    const jetzt = Date.now();
+    // Vorab-Freundschaften, deren Anfrage nie rausging (oder scheiterte), verfallen ohne Abruf bei Epic.
+    for (const v of Object.values(vorfreunde)) {
+      if (v.zustand === 'ja' || v.zustand === 'anfrage') continue;
+      const plan = vorVerfallen(v, jetzt);
+      if (plan) { log(`[vorfreund ${kurz(v.epicId)}] verfallen (${v.zustand}, Event vorbei): ${plan.warum}`); delete vorfreunde[v.epicId]; speichern(); }
+    }
+    if (jetzt < entfLuecke) return;
+    for (const b of bots.values()) {
+      if (b.zustand !== 'bereit' || !b.frei || !b.c || b.vorLaeuft || b.entfLaeuft || jetzt < (b.entfNaechste ?? 0)) continue;
+      const k = naechsteEntfernung(b, jetzt);
+      if (!k) continue;
+      entfLuecke = jetzt + ENTF_LUECKE_MS;
+      b.entfNaechste = jetzt + ENTF_ABSTAND_MS * (0.75 + Math.random() * 0.5);
+      void entfernen(b, k);
+      return;
+    }
+  }, ENTF_TAKT_MS);
+
+  /** Gemeldete Probe-Freundschaft (HTTP oder Eingangsdatei) uebernehmen. */
+  function probeMeldung(m) {
+    const konto = String(m?.konto ?? '').toLowerCase();
+    const id = String(m?.epicId ?? '').replace(/-/g, '').toLowerCase();
+    if (!zugaenge.some((z) => z.accountId === konto) || !HEX32.test(id) || istBotKonto(id)) return false;
+    if (!m.neu && !botfreunde.bots[konto]?.freunde?.[id]) return false;
+    const e = F.botFreundMerken(botfreunde, konto, { epicId: id, name: m.name, grund: 'probe', quelle: 'probe', session: 'probe', ende: Number(m.ende) || Date.now() });
+    if (e) log(`[bot ${zugaenge.find((z) => z.accountId === konto)?.nr}] Probe-Freund ${kurz(id)} gemerkt - wird ${iso((Number(m.ende) || Date.now()) + F.NACH_ENDE_MS)} entfernt`);
+    speichern();
+    return Boolean(e);
+  }
+  async function eingangLesen() {
+    const tmp = `${EINGANG_DATEI}.lesen`;
+    try { await fs.rename(EINGANG_DATEI, tmp); } catch { return; }
+    try { const l = JSON.parse(await fs.readFile(tmp, 'utf8')); for (const m of Array.isArray(l) ? l : []) probeMeldung(m); } catch (e) { log(`Eingang Bot-Freunde: ${e.message}`); }
+    await fs.rm(tmp, { force: true }).catch(() => {});
+  }
+  void eingangLesen();
+  setInterval(() => { void eingangLesen(); }, 60_000);
+
   /* ---------------------------------------------- Bots */
 
   const BACKOFF = [30_000, 120_000, 300_000, 900_000];
@@ -1069,8 +1261,14 @@ async function dienst() {
       if (b.c) { try { b.c.removeAllListeners(); await b.c.logout(); } catch { /* egal */ } }
       const { c } = await botClient(b.zugang, { protokoll: (e) => { if (e.s >= 400 || e.s === 0) log(`[bot ${b.nr}] HTTP ${e.m} ${e.p} -> ${e.s}${e.code ? ` ${e.code}` : ''}${e.fehler ? ` ${e.fehler}` : ''}`); } });
       b.c = c;
-      c.on('friend:added', (f) => { b.freunde.add(f.id); const e = vorfreunde[f.id]; if (e?.bot === b.nr) vorSetzen(e, 'ja'); weiter(); });
-      c.on('friend:removed', (f) => { b.freunde.delete(f.id); const e = vorfreunde[f.id]; if (e?.bot === b.nr && e.zustand === 'ja') vorSetzen(e, 'nein', 'removed the bot as friend'); });
+      c.on('friend:added', (f) => { b.freunde.add(f.id); const e = vorfreunde[f.id]; if (e?.bot === b.nr) vorSetzen(e, 'ja'); freundMerken(b, f.id); weiter(); });
+      c.on('friend:removed', (f) => {
+        b.freunde.delete(f.id);
+        if (F.botFreundVergessen(botfreunde, kontoVon(b), f.id)) speichern();
+        // Hat der Bot selbst geloest (Event vorbei), ist das kein "Spieler hat den Bot entfernt".
+        if (b.entfernt.has(f.id)) return;
+        const e = vorfreunde[f.id]; if (e?.bot === b.nr && e.zustand === 'ja') vorSetzen(e, 'nein', 'removed the bot as friend');
+      });
       c.on('friend:request:declined', (p) => { const e = vorfreunde[p?.id]; if (e?.bot === b.nr && e.zustand === 'anfrage') vorSetzen(e, 'nein', 'declined the friend request'); });
       // Freundesliste nur fuer die Zugeteilten (Betreiber, 30.11.2026): wer diesem Bot vorab zugeteilt ist (ausgewaehlt im Cup / angenommen bei einer
       // Creator-Session) oder in einem offenen Auftrag dieses Bots steht, wird angenommen; die anderen Bot-Konten auch (Proben). Alle anderen
@@ -1097,6 +1295,16 @@ async function dienst() {
       if (c.party) await c.party.leave(false).catch(() => {});
       log(`[bot ${b.nr}] bereit: ${b.name} (${kurz(b.konto)}), ${b.freunde.size} Freunde`);
       b.vorVoll = b.freunde.size >= L.FREUNDE_GRENZE;
+      // Einmalig je Bot-Konto: die Freunde von vor dieser Liste uebernehmen (Trockenlauf im Protokoll: wer wann entfernt wuerde). Der Admin sieht
+      // sie unter "Bot friends" und kann einzelne behalten ("Keep") - fruehestens eine Stunde nach der Uebernahme loest der Bot sie.
+      const alt = F.altbestandAufnehmen(botfreunde, b.konto, [...c.friend.list.values()].map((f) => ({ id: f.id, name: f.displayName ?? '', seit: f.createdAt ? +f.createdAt : null })), {
+        botKonten: zugaenge.map((z) => z.accountId), zugeteilt: new Map(Object.values(vorfreunde).filter((e) => e.bot === b.nr).map((e) => [e.epicId, e])),
+      });
+      if (alt.length) {
+        log(`[bot ${b.nr}] TROCKENLAUF: ${alt.length} vorhandene Freunde uebernommen - so wuerde der Bot sie entfernen (fruehestens in 60 min; "Keep" auf /cup behaelt einen):`);
+        for (const e of alt) { const p = planVon(b, e); log(`[bot ${b.nr}]   ${kurz(e.epicId)} ${e.name || '?'} (${e.grund}) Freund seit ${iso(e.seit)} -> ${p.ab ? `ab ${iso(p.ab)}` : 'bleibt'}: ${p.warum}`); }
+        speichern();
+      }
       zuteilen();
       vorAbgleich(b);
       weiter();
@@ -1164,13 +1372,13 @@ async function dienst() {
     for (const m of fehlend) {
       const offen = c.friend.pendingList.get(m.epicId);
       try {
-        if (offen?.direction === 'INCOMING') { await offen.accept(); m.freund = 'ja'; b.freunde.add(m.epicId); continue; }
+        if (offen?.direction === 'INCOMING') { await offen.accept(); m.freund = 'ja'; b.freunde.add(m.epicId); freundMerken(b, m.epicId); continue; }
         if (offen?.direction === 'OUTGOING') { m.freund = 'anfrage'; continue; }
         await c.friend.add(m.epicId);
         m.freund = 'anfrage';
       } catch (e) {
         const n = e?.constructor?.name ?? '';
-        if (n === 'DuplicateFriendshipError') { m.freund = 'ja'; b.freunde.add(m.epicId); } else if (n === 'FriendshipRequestAlreadySentError') m.freund = 'anfrage';
+        if (n === 'DuplicateFriendshipError') { m.freund = 'ja'; b.freunde.add(m.epicId); freundMerken(b, m.epicId); } else if (n === 'FriendshipRequestAlreadySentError') m.freund = 'anfrage';
         else { m.freund = 'nein'; m.grund = n === 'InviteeFriendshipSettingsError' ? 'does not accept friend requests' : n === 'InviteeFriendshipRequestLimitExceededError' ? 'too many pending friend requests' : fehlerText(e); log(`[auftrag ${a.id}] Anfrage an ${kurz(m.epicId)}: ${m.grund}`); if (L.botKaputt(fehlerText(e))) throw e; }
       }
       await warte(400);
@@ -1297,8 +1505,8 @@ async function dienst() {
 
     // 2b. Auf die Befoerderung warten - nur der Partyleiter kann sie geben ("waiting for leader").
     zustand(a, 'befoerdern');
-    // Kurz, ohne "promote" und ohne Bot-Namen - sonst macht Fortnites Chatfilter Herzen daraus (CHAT_BITTE oben).
-    try { await c.party.sendMessage?.(CHAT_BITTE); } catch { /* Chat ist nur ein Hinweis */ }
+    // Kurz, ohne "promote" und ohne Bot-Namen - sonst macht Fortnites Chatfilter Herzen daraus (CHAT_BITTE/CHAT_DANACH oben).
+    void chatBitte(c.party);
     const leiterJetzt = () => Boolean(c.party?.me?.isLeader);
     const endeL = Date.now() + frist(a, 'leiter');
     let eosAbfrage = Date.now() + 5000;
@@ -1455,6 +1663,7 @@ async function dienst() {
     bots: [...bots.values()].map((b) => ({
       nr: b.nr, name: b.name ?? null, konto: kurz(b.konto ?? b.zugang.accountId), zustand: b.zustand, frei: b.frei, auftrag: b.auftrag, freunde: b.freunde.size, fehler: b.fehler, seit: b.seit ?? null,
       zugeteilt: Object.values(vorfreunde).filter((e) => e.bot === b.nr).length,
+      verfolgt: Object.keys(botfreunde.bots[kontoVon(b)]?.freunde ?? {}).length,
     })),
     vorfreunde: L.vorfreundeZaehlen(vorfreunde),
     warteschlange: Object.values(auftraege).filter((a) => a.zustand === 'wartet').length,
@@ -1554,25 +1763,25 @@ async function dienst() {
       return json(res, 200, { spieler: raus });
     }
     if (u.pathname === '/vorfreunde/entfernen' && req.method === 'POST') {
-      // "Clean up bot friends": nach dem Event die Freundschaften dieser Quelle (z. B. 'cup') loesen und die Eintraege loeschen - verteilt
-      // (ein Abruf je 600 ms), im Hintergrund. Spieler, die noch in einer anderen Quelle stehen, bleiben (ein Eintrag je Epic-Id).
+      // "Clean up bot friends": nach dem Event die Freundschaften dieser Quelle (z. B. 'cup') loesen und die Eintraege loeschen. Seit 05.12.2026
+      // ueber den verteilten Takt des automatischen Entfernens ("Remove now" je Freundschaft) statt eines Abrufs je 600 ms. Spieler, die noch in einer
+      // anderen Quelle stehen, bleiben (ein Eintrag je Epic-Id).
       const k = await koerper(req);
       const quelle = String(k?.quelle ?? '').trim();
       if (!quelle) return json(res, 400, { ok: false, fehler: 'quelle fehlt' });
       const weg = Object.values(vorfreunde).filter((e) => e.quelle === quelle);
-      void (async () => {
-        for (const e of weg) {
-          const bot = e.bot !== null ? bots.get(e.bot) : null;
-          if (bot?.c && bot.freunde.has(e.epicId)) {
-            try { await bot.c.friend.remove(e.epicId); bot.freunde.delete(e.epicId); } catch (err) { log(`[bot ${bot.nr}] Freund ${kurz(e.epicId)} entfernen: ${fehlerText(err)}`); }
-            await warte(600);
-          }
-          delete vorfreunde[e.epicId];
+      let zahl = 0;
+      for (const e of weg) {
+        const bot = e.bot !== null ? bots.get(e.bot) : null;
+        if (bot && (bot.freunde.has(e.epicId) || bot.c?.friend?.pendingList?.get?.(e.epicId))) {
+          const r = F.botFreundMerken(botfreunde, kontoVon(bot), { epicId: e.epicId, name: e.name, grund: 'vorfreund', quelle: e.quelle, session: e.gruppe });
+          if (r) { r.jetzt = Date.now(); r.naechster = 0; zahl += 1; }
         }
-        log(`Bot-Freunde aufgeraeumt (${quelle}): ${weg.length}`);
-        speichern();
-      })();
-      return json(res, 200, { ok: true, zahl: weg.length });
+        delete vorfreunde[e.epicId];
+      }
+      log(`Bot-Freunde aufraeumen (${quelle}): ${weg.length} Eintraege, ${zahl} Freundschaften werden verteilt geloest`);
+      speichern();
+      return json(res, 200, { ok: true, zahl, sekunden: Math.round((zahl * Math.max(ENTF_LUECKE_MS, ENTF_ABSTAND_MS / Math.max(1, bots.size))) / 1000) });
     }
     if (u.pathname === '/vorfreunde/erneut' && req.method === 'POST') {
       const k = await koerper(req);
@@ -1580,6 +1789,40 @@ async function dienst() {
       const r = L.vorfreundErneut(e);
       if (r.ok) { log(`[vorfreund ${kurz(e.epicId)}] Send again (Bot ${e.bot})`); speichern(); }
       return json(res, r.ok ? 200 : 400, { ...r, zustand: e?.zustand ?? null });
+    }
+    if (u.pathname === '/botfreunde' && req.method === 'GET') {
+      const jetzt = Date.now();
+      return json(res, 200, {
+        termineStand: botfreunde.termineStand || null, termineFrisch: termineFrisch(),
+        bots: [...bots.values()].map((b) => ({
+          nr: b.nr, name: b.name ?? null, zustand: b.zustand, freunde: b.freunde.size,
+          liste: F.botFreundeListe(botfreunde, kontoVon(b), (e) => planVon(b, e, jetzt)),
+        })),
+      });
+    }
+    if (u.pathname === '/botfreunde/termine' && req.method === 'POST') {
+      const k = await koerper(req);
+      if (!k || !Array.isArray(k.termine)) return json(res, 400, { ok: false, fehler: 'termine fehlt' });
+      const n = F.termineAufnehmen(botfreunde, k.termine.slice(0, 20_000));
+      speichern();
+      return json(res, 200, { ok: true, spieler: n });
+    }
+    if (u.pathname === '/botfreunde/aktion' && req.method === 'POST') {
+      const k = await koerper(req);
+      const b = bots.get(Number(k?.bot));
+      const id = String(k?.epicId ?? '').replace(/-/g, '').toLowerCase();
+      const e = b ? botfreunde.bots[kontoVon(b)]?.freunde?.[id] : null;
+      if (!e) return json(res, 404, { ok: false, fehler: 'not tracked (already removed?)' });
+      if (k.was === 'jetzt') { e.jetzt = Date.now(); e.naechster = 0; log(`[bot ${b.nr}] Freund ${kurz(id)}: "Remove now" (Admin)`); } else if (k.was === 'behalten') {
+        F.botFreundVergessen(botfreunde, kontoVon(b), id);
+        log(`[bot ${b.nr}] Freund ${kurz(id)}: "Keep" (Admin) - nicht mehr verfolgt, wird nie automatisch entfernt`);
+      } else return json(res, 400, { ok: false, fehler: 'was: jetzt | behalten' });
+      speichern();
+      return json(res, 200, { ok: true });
+    }
+    if (u.pathname === '/botfreunde/merken' && req.method === 'POST') {
+      const k = await koerper(req);
+      return json(res, 200, { ok: probeMeldung(k) });
     }
     if (u.pathname === '/abbrechen' && req.method === 'POST') {
       const k = await koerper(req);
@@ -1599,7 +1842,7 @@ async function dienst() {
     log('kein Bot-Konto eingerichtet (LOBBY_BOT_1 ... in web.env, Anleitung tools/lobby-bots-einrichten.md) - der Dienst wartet leer und nimmt keine Auftraege an');
   }
   for (const z of zugaenge) {
-    const b = { nr: z.nr, zugang: z, c: null, zustand: 'aus', frei: false, auftrag: null, freunde: new Set(), fehler: null, versuche: 0 };
+    const b = { nr: z.nr, zugang: z, c: null, zustand: 'aus', frei: false, auftrag: null, freunde: new Set(), entfernt: new Set(), fehler: null, versuche: 0 };
     bots.set(z.nr, b);
   }
   zuteilen();
@@ -1618,6 +1861,7 @@ async function dienst() {
     if (speichernUhr) { clearTimeout(speichernUhr); speichernUhr = null; }
     await fs.writeFile(AUFTRAEGE_DATEI, JSON.stringify(auftraege)).catch(() => {});
     await fs.writeFile(VORFREUNDE_DATEI, JSON.stringify(vorfreunde)).catch(() => {});
+    await fs.writeFile(BOTFREUNDE_DATEI, JSON.stringify(botfreunde)).catch(() => {});
     await Promise.all([...bots.values()].map(async (b) => { try { await b.c?.party?.leave(false); } catch { /* egal */ } try { await b.c?.logout(); } catch { /* egal */ } }));
     process.exit(0);
   };

@@ -8,6 +8,7 @@ on:
     paths:
       - 'scripts/lobby-dienst.mjs'
       - 'lib/lobbyAuftraege.mjs'
+      - 'lib/lobbyFreunde.mjs'
       - 'Dockerfile.lobby'
       - '.github/workflows/lobby-image.yml'
   workflow_dispatch:

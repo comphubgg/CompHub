@@ -137,8 +137,10 @@ test('Weg "beitritt": Anfrage/direkt, Befoerderung, Schluessel, Rueckgabe, Rueck
   // "Send again": nur fuer bekannte, nicht schon befreundete Spieler.
   assert.equal((await ruf('/vorfreunde/erneut', { epicId: blockiert })).ok, false);
   assert.equal((await ruf('/vorfreunde/erneut', { epicId: fremderSpieler })).ok, false);
-  // "Clean up bot friends" nach dem Event: Freundschaft geloest, Eintrag weg.
-  assert.deepEqual(await ruf('/vorfreunde/entfernen', { quelle: 'cup' }), { ok: true, zahl: 1 });
+  // "Clean up bot friends" nach dem Event: Eintrag weg, die Freundschaft loest der verteilte Takt (lib/lobbyFreunde.mjs, "remove now").
+  const weg = await ruf('/vorfreunde/entfernen', { quelle: 'cup' });
+  assert.equal(weg.ok, true);
+  assert.equal(weg.zahl, 1);
   await bis(async () => !(await ruf('/vorfreunde/abfrage', { ids: [blockiert] })).spieler[blockiert], 5000, 'Eintrag entfernt');
-  await bis(async () => /Bot-Freunde aufgeraeumt \(cup\): 1/.test(protokoll), 5000, 'aufgeraeumt');
+  await bis(async () => /Freund b10c00\.\.( \(Blockiert\))? entfernt: remove now/.test(protokoll), 15_000, 'Freundschaft verteilt geloest');
 });

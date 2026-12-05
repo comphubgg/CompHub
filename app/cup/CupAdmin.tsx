@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { teamsBilden, MODI } from '@/lib/cupAnmeldung.mjs';
 import type { Auskunft } from './CupSeite';
 import LobbyTafel from './LobbyTafel';
+import BotFreundeTafel from './BotFreundeTafel';
 import DropKarte from '@/app/components/drop/DropKarte';
 import SperrlisteTafel from '@/app/components/SperrlisteTafel';
 
@@ -110,6 +111,8 @@ export default function CupAdmin({ stand, neu }: { stand: Auskunft; neu: () => P
       {meldung && <pre className="mt-4 whitespace-pre-wrap rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-3 text-xs text-slate-200">{meldung}</pre>}
 
       {geschlossen && <LobbyTafel stand={stand} neu={neu} tu={tu} laeuft={laeuft} />}
+      {/* Freunde der Lobby-Bots und wann sie wieder entfernt werden - immer (auch ohne Cup: Creator-Sessions, Proben). */}
+      <BotFreundeTafel />
       {/* Drop Map des Cups einrichten (auch vor dem Cup-Tag): Formen, Teams setzen, Schloss - derselbe Baustein wie Vorschau und Creator-Sessions. */}
       {stand.drop && (
         <div className="mt-6 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">

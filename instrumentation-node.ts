@@ -134,6 +134,16 @@ export async function registerNode() {
     }
 
     /*
+     * Lobby-Bots: die Termine der Spieler (Cup, Creator-Sessions) an den Lobby-Dienst, damit die Bots ihre Freunde 2 h nach dem Event bzw. nach 24 h
+     * wieder entfernen (lib/lobbyTermine.ts, lib/lobbyFreunde.mjs; Betreiber, 05.12.2026). Nur im Dienst "web" auf dem Server, alle 10 Minuten.
+     */
+    if (process.env.COMPHUB_VORRECHNEN !== '1' && process.env.XMPP_DIENST_URL && process.env.COMPHUB_KEIN_HINTERGRUND) {
+      const termine = () => { void import('./lib/lobbyTermine').then((m) => m.lobbyTermineTakt()).catch(() => {}); };
+      setTimeout(termine, 45_000).unref?.();
+      setInterval(termine, 10 * 60_000).unref?.();
+    }
+
+    /*
      * Sofort-Analyse der Creator-Sessions (lib/creatorSofort, 30.11.2026): alle 10 s die Match-IDs laufender Sessions aus dem Status der Spieler bei den
      * Bot-Konten, danach Epics Server-Replay laden und auswerten. Nur im Dienst "web" auf dem Server (wie oben); ohne laufende Session tut es nichts.
      * Abschalten: CREATOR_SOFORT=aus (alles) oder CREATOR_SOFORT_IMPORT=aus (nur erkennen).

@@ -98,6 +98,8 @@ export interface CreatorSession {
   anmeldungen: Record<string, Anmeldung>;
   spiele: Spiel[];
   beendet?: boolean;
+  /** Wann der Creator die Session beendet hat (ms) - die Lobby-Bots entfernen ihre Freunde 2 h danach (lib/creatorWertung.mjs sessionEnde). */
+  beendetAm?: number;
   /** Ausstehende Replay-Uploads: Name im Eingang -> Spielnummer. */
   uploads?: Record<string, { nr: number; zeit: number; datei: string; groesse: number; hash?: string }>;
   /** Eigener Satz Formen der Drop Map - fehlt: der Standard der Insel (lib/dropStandard). Beim ersten Beanspruchen wird der Standard hier festgehalten. */
@@ -346,7 +348,11 @@ export async function sessionAendern(slug: string, id: string, e: Record<string,
     if (!x) return { ok: false, fehler: 'Unknown session.' };
     Object.assign(x, s.felder);
     if (e.anmeldungOffen !== undefined) x.anmeldungOffen = Boolean(e.anmeldungOffen);
-    if (e.beendet !== undefined) x.beendet = Boolean(e.beendet);
+    if (e.beendet !== undefined) {
+      if (Boolean(e.beendet) && !x.beendet) x.beendetAm = Date.now();
+      if (!e.beendet) delete x.beendetAm;
+      x.beendet = Boolean(e.beendet);
+    }
     return { ok: true };
   });
 }

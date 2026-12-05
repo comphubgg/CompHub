@@ -256,7 +256,8 @@ Das Programm sagt an, wann du was klickst: Freundschaftsanfrage von CompHub1 ann
 seid), "CompHub1 moechte deiner Party beitreten" annehmen, CompHub1 zum Partyleiter befoerdern. Am Ende: Screenshot der Tabelle schicken.
 Waehrend einer Probe meldet der Lobby-Dienst die benutzten Bots ab (zwei Anmeldungen desselben Kontos stoeren sich) und danach von selbst
 wieder an - spaetestens nach 15 Minuten. Anderer Bot: `--bot 3` anhaengen. Die Beitrittsanfrage kommt sofort, sobald du die
-Freundschaftsanfrage angenommen hast (frueher wartete die Probe bis zu 15 s auf deine Presence).
+Freundschaftsanfrage angenommen hast (frueher wartete die Probe bis zu 15 s auf deine Presence). Die Freundschaft aus der Probe loest der Bot
+**2 Stunden nach der Probe** von selbst wieder (seit 05.12.2026; vorher blieb sie stehen).
 
 **Mitschreiben, was dein Fortnite-Client setzt** (`--probe-lauschen`, seit 02.12.2026): Mit `--probe-spieler` wurde der Bot zwar EOS-Partyleiter,
 durfte den Schluessel aber nicht setzen - der aktuelle Client haelt Key und Modus vermutlich woanders als in der alten Party-Meta. Diese Probe
@@ -299,7 +300,27 @@ Wer ohne Verifizierung in Discord die Hand hebt, bekommt die rote Nachricht mit 
   nur fuer den CompHub Cup - jeder Creator hat unter /c/<slug>/manage seine eigene Liste. Gesperrte koennen sich nicht anmelden (neutrale
   Absage), werden nicht ausgewaehlt, und der Bot setzt keinen Schluessel, solange einer in der Party sitzt.
 - Die Bots nehmen nur Freundschaftsanfragen ihrer zugeteilten Spieler an, alle anderen lehnen sie ab. Nach dem Cup: **Clean up bot friends**
-  (loest die Freundschaften mit den Cup-Spielern, ~0,6 s je Spieler, im Hintergrund).
+  (loest die Freundschaften mit den Cup-Spielern verteilt im Hintergrund, wie das automatische Entfernen unten).
+
+### Freunde automatisch wieder entfernen (seit 05.12.2026)
+
+Jeder Bot merkt sich jede Freundschaft, die er fuer ein Event geschlossen hat (Cup-Auswahl, Creator-Session, Dispatch, Probe mit Spieler) -
+in `/opt/comphub/lobby/lobby-botfreunde.json` - und loest sie von selbst wieder (lib/lobbyFreunde.mjs):
+
+| Fall | Wann der Bot den Spieler entfernt |
+| --- | --- |
+| Event mit Ende (Creator-Session, Probe) | 2 Stunden nach dem Ende |
+| Cup | 2 Stunden nach **Send "event finished"** (solange die Auswahl steht und kein "event finished" gedrueckt ist: bleibt) |
+| kein Event bekannt | 24 Stunden nach der Freundschaft |
+| der Spieler hat mit diesem Bot noch ein Event (auch erst in ein paar Tagen) | nie vorher |
+
+Die Termine schickt die Seite alle 10 Minuten an den Dienst; ohne frische Termine entfernt der Bot keine Vorab-Freundschaft. Verteilt: ein Bot
+hoechstens eine Freundschaft je Minute, alle zusammen hoechstens alle 15 s, nur freie Bots; drosselt Epic, pausiert der Bot.
+Andere Freunde der Bot-Konten fasst er nie an. Beim ersten Start uebernimmt jeder Bot einmalig seine schon vorhandenen Freunde (ausser den
+anderen Bots) und schreibt einen **TROCKENLAUF** ins Protokoll (wer wann entfernt wuerde) - fruehestens eine Stunde danach entfernt er sie.
+
+Auf /cup (Admin, auch wenn der Cup offline ist) unter **Lobby bot friends · auto-remove**: je Bot die verfolgten Freunde mit geplanter
+Entfernung, **Remove now** und **Keep** (nie automatisch entfernen). Protokoll: `docker compose logs lobby | grep -E "TROCKENLAUF|entfernt|gemerkt"`.
 
 ## Wenn etwas nicht klappt
 

@@ -5,7 +5,7 @@
  * LOBBY_DIENST_GEHEIM (web.env, beide Seiten) geht als Bearer mit. Der Custom-Schluessel geht nur HIN, nie zurueck (der Dienst laesst ihn weg).
  */
 
-export interface LobbyBot { nr: number; name: string | null; konto: string; zustand: string; frei: boolean; auftrag: string | null; freunde: number; fehler: string | null; seit: string | null; zugeteilt?: number }
+export interface LobbyBot { nr: number; name: string | null; konto: string; zustand: string; frei: boolean; auftrag: string | null; freunde: number; fehler: string | null; seit: string | null; zugeteilt?: number; verfolgt?: number }
 export interface LobbyStatus {
   aktiv: boolean; grund?: string; bots: LobbyBot[]; warteschlange: number; laufend: number; auftraege: number;
   vorfreunde?: { gesamt: number; wartet: number; anfrage: number; ja: number; nein: number; voll: number };
@@ -90,8 +90,33 @@ export async function lobbyVorfreundErneut(epicId: string): Promise<{ ok: boolea
 }
 
 /** "Clean up bot friends": die Freundschaften einer Quelle ('cup', 'creator:<slug>') loesen. null: Dienst nicht erreichbar. */
-export async function lobbyVorfreundeEntfernen(quelle: string): Promise<{ ok: boolean; zahl?: number } | null> {
-  return ruf<{ ok: boolean; zahl?: number }>('/vorfreunde/entfernen', { method: 'POST', body: JSON.stringify({ quelle }) });
+export async function lobbyVorfreundeEntfernen(quelle: string): Promise<{ ok: boolean; zahl?: number; sekunden?: number } | null> {
+  return ruf<{ ok: boolean; zahl?: number; sekunden?: number }>('/vorfreunde/entfernen', { method: 'POST', body: JSON.stringify({ quelle }) });
+}
+
+/* Freundschaften der Bots wieder loesen (lib/lobbyFreunde.mjs): Liste je Bot mit geplanter Entfernung, Admin-Knoepfe, Termine der Seite. */
+export interface LobbyBotFreund {
+  epicId: string; name: string | null; grund: 'vorfreund' | 'auftrag' | 'probe' | 'altbestand'; quelle: string | null; seit: number;
+  /** Geplante Entfernung (ms) - null: bleibt vorerst (Event laeuft noch). */
+  ab: number | null; faellig: boolean; warum: string; fehler: string | null;
+}
+export interface LobbyBotFreunde {
+  termineStand: number | null; termineFrisch: boolean;
+  bots: Array<{ nr: number; name: string | null; zustand: string; freunde: number; liste: LobbyBotFreund[] }>;
+}
+/** Ein Termin eines Spielers (ms; null = unbekannt - beim Cup: laeuft, Ende offen). */
+export interface LobbyTermin { epicId: string; id: string; quelle: string; beginn: number | null; ende: number | null }
+
+export const lobbyBotFreunde = () => ruf<LobbyBotFreunde>('/botfreunde', {}, 5000);
+
+/** Admin: "Remove now" ('jetzt') / "Keep" ('behalten' - nie automatisch entfernen). null: Dienst nicht erreichbar. */
+export async function lobbyBotFreundAktion(bot: number, epicId: string, was: 'jetzt' | 'behalten'): Promise<{ ok: boolean; fehler?: string } | null> {
+  return ruf<{ ok: boolean; fehler?: string }>('/botfreunde/aktion', { method: 'POST', body: JSON.stringify({ bot, epicId, was }) });
+}
+
+/** Die Termine aller Spieler an den Dienst (ersetzt die alten). false: Dienst nicht erreichbar. */
+export async function lobbyTermineSchicken(termine: LobbyTermin[]): Promise<boolean> {
+  return Boolean((await ruf<{ ok: boolean }>('/botfreunde/termine', { method: 'POST', body: JSON.stringify({ termine }) }, 10_000))?.ok);
 }
 
 /** Der Status (Presence) der Freunde der Lobby-Bots: epicId -> laufende Match-ID (lib/creatorSofort). null: Dienst nicht erreichbar. */
