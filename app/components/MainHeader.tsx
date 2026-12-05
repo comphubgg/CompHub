@@ -26,8 +26,9 @@ const navItems: Array<{ href: string; label: string; schluessel: string; gold?: 
   { href: '/streams', label: 'Streams', schluessel: 'streams' },
   { href: '/power-rankings', label: 'Rankings', schluessel: 'rankings' },
   { href: '/events', label: 'Events', schluessel: 'events' },
-  // Der erste offizielle CompHub-Cup (Betreiber, 30.11.2026): golden und etwas groesser, gleich neben Events.
-  { href: '/cup', label: 'CompHub Cup', schluessel: 'cup', gold: true },
+  // Der CompHub Cup steht nicht mehr in der Leiste - auch nicht fuer den Admin (Betreiber, 5.12.2026: "Er soll nicht mehr da oben
+  // drin sein. Und auch nicht mal auf der Homepage oder sonst wo."). Die Seite /cup bleibt offline (lib/sektionen, Bereich "cup");
+  // der Admin erreicht sie nur noch direkt bzw. ueber die Cup-Tag-Vorschau im Dashboard. Wieder rein: diese Zeile zurueck.
   { href: '/statistics', label: 'Statistiken', schluessel: 'statistiken' },
   // Prognosen und Archiv stehen bewusst nicht in der Leiste - der Betreiber:
   // "Prediction und Archiv soll oben in der Taskleiste nicht sein." Das

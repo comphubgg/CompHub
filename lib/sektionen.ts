@@ -63,7 +63,7 @@ export const SEKTIONEN: Sektion[] = [
    * Der CompHub Cup (/cup, samt ?tab=... und allem darunter). Der Betreiber (4.12.2026): "Bitte nimm den Cup auf der Seite
    * offline ... wir machen das jetzt doch nicht, ich warte damit noch." Darum von Haus aus offline: weg aus der Leiste (der
    * goldene Eintrag in app/components/MainHeader.tsx traegt denselben Schluessel), kein Banner auf der Startseite
-   * (app/components/CupBanner.tsx), und /api/comphub-cup antwortet Nicht-Admins nicht mehr.
+   * (frueher app/components/CupBanner.tsx, seit 5.12.2026 ganz entfernt), und /api/comphub-cup antwortet Nicht-Admins nicht mehr.
    * Geloescht wird nichts: Anmeldungen, Stimmen und comphub-cup.json bleiben; der Admin sieht und bedient alles weiter
    * (auch /admin/juanito/cup). Wieder an: Admin -> Sections -> CompHub Cup -> Online.
    */
