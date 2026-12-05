@@ -9,6 +9,7 @@ import { waffeVon } from './waffenNamen';
 import KartenLeinwand, { bildLaden, type BildInfo, type Sicht } from './karte/KartenLeinwand';
 import { INSEL_GRUPPEN, benannt, orteVon, useInseln, type Insel, type Rahmen } from './karte/inseln';
 import kistenDatei from './karte/kisten-aus-replays.json?url';
+import { kistenZusammenfassen } from './karte/kistenZusammenfassen';
 
 /*
  * Interaktive Karte (Neubau 5.12.2026, Betreiber: "soll sich anfuehlen wie die Karte von fortnite.gg, nur im CompHub-Stil").
@@ -22,7 +23,7 @@ import kistenDatei from './karte/kisten-aus-replays.json?url';
  *
  * Daten je Insel (nur, wo wir sie haben - Marker nur auf Inseln mit Weltausschnitt):
  *   - Truhen und Munitionskisten: unsere eigenen Cup-Replays (karte/kisten-aus-replays.json, Saison 43: wo Spieler in mindestens 3 von 80 Spielen
- *     eine Truhe/Kiste geoeffnet haben - ungefaehre Lage, nie geoeffnete fehlen). Eigene Daten, gehen mit in den V2-Bau.
+ *     eine Truhe/Kiste geoeffnet haben - ungefaehre Lage, nie geoeffnete fehlen; Punkte einer Truhe zusammengefasst, siehe karte/kistenZusammenfassen). Eigene Daten, gehen mit in den V2-Bau.
  *   - Orte: Epics Ortspunkte ueber /api/fortnite-map (heute) bzw. ?saison=N (eingefroren).
  *   - NUR LOKAL (nie online, nie im Repo, Betreiber-Regel): /hub-daten/objekte.json aus dem Export der Spieldateien (alle Objektarten mit
  *     Spawn-Chance, Format { objekte: [{ typ, x, y, z, x2?, y2?, chance?, name?, gruppe? }] }) fuer die Insel von heute, die Original-Symbole
@@ -107,7 +108,7 @@ export default function Karte() {
   const brauchtBeute = !!insel?.saison && !!insel.rahmen;
   useEffect(() => {
     if (!brauchtBeute || beute) return;
-    jsonLaden('/hub-daten/kisten-aus-replays.json').catch(() => jsonLaden(kistenDatei)).then((j: BeuteDatei) => setBeute({ ...j, objekte: (j.objekte ?? []).filter((o) => Number.isFinite(o.x) && Number.isFinite(o.y)) })).catch(() => {});
+    (NUR_LOKAL ? jsonLaden('/hub-daten/kisten-aus-replays.json').catch(() => jsonLaden(kistenDatei)) : jsonLaden(kistenDatei)).then((j: BeuteDatei) => setBeute({ ...j, objekte: kistenZusammenfassen((j.objekte ?? []).filter((o) => Number.isFinite(o.x) && Number.isFinite(o.y)), j.spiele ?? 0) })).catch(() => {});
   }, [brauchtBeute, beute]);
   const mitExport = !!insel?.heute && !!exportRoh?.length;
   const objekte: Objekt[] = useMemo(() => {
@@ -275,7 +276,8 @@ export default function Karte() {
   const stufe = Math.round(Math.log2(Math.max(64, kante)) * 2) / 2;
   const gruppen = useMemo(() => {
     const sk = 2 ** stufe;
-    const rad = einst.gruppieren ? Math.max(30, symbolPx * 1.55) : 0;
+    // herausgezoomt grosszuegig (wie fortnite.gg), ab Originalgroesse nur noch Symbole, die sich deutlich ueberdecken (z. B. Truhen uebereinander auf mehreren Etagen)
+    const rad = !einst.gruppieren ? 0 : sk >= natur ? symbolPx * 0.75 : Math.max(30, symbolPx * 1.55);
     const stapel: Array<{ typ: string; ax: number; ay: number; sx: number; sy: number; liste: Objekt[] }> = [];
     const raster = new Map<string, number[]>();
     for (const o of sichtbar) {
@@ -295,7 +297,7 @@ export default function Karte() {
     const rang = (t: string) => EBENEN.findIndex((e) => e.typ === t);
     return stapel.map((g): Gruppe => ({ id: g.liste.length > 1 ? `s:${g.typ}:${g.liste[0].nr}:${g.liste.length}` : `o:${g.liste[0].nr}`, typ: g.typ, fx: g.sx / g.liste.length, fy: g.sy / g.liste.length, liste: g.liste }))
       .sort((a, b) => rang(b.typ) - rang(a.typ) || a.liste.length - b.liste.length);
-  }, [sichtbar, stufe, symbolPx, einst.gruppieren]);
+  }, [sichtbar, stufe, symbolPx, einst.gruppieren, natur]);
   const linien = useMemo(() => sichtbar.filter((o) => o.fx2 !== undefined).map((o): Gruppe => ({ id: `l:${o.nr}`, typ: o.typ, fx: (o.fx + o.fx2!) / 2, fy: (o.fy + o.fy2!) / 2, liste: [o], linie: true })), [sichtbar]);
   const [ueber, setUeber] = useState<string | null>(null);
   const [fest, setFest] = useState<string | null>(null);
