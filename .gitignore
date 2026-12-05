@@ -4,7 +4,7 @@ dist
 
 # Exporte aus den Spieldateien (lokale 3D-Sitzung) bleiben NUR auf dem PC des Betreibers - das Repo ist oeffentlich (Epic-Daten/-Bilder nicht veroeffentlichen).
 # Der 10-s-Abgleich (git reset --hard) laesst ignorierte Dateien in Ruhe.
-# Alles unter public/hub-daten/ (3d/, 3d-web/, karte/, icons/, assets/, JSON ...) ist ignoriert - ausser den zwei eingecheckten Beispieldateien.
+# Alles unter public/hub-daten/ (3d/, 3d-web/, karte/, icons/, assets/, JSON ...) ist ignoriert - ausser der eingecheckten Beispieldatei.
+# (Die Truhen aus unseren eigenen Cup-Replays liegen seit 5.12.2026 unter src/seiten/community/karte/ - eigene Daten, gehen mit in den V2-Bau.)
 public/hub-daten/*
 !public/hub-daten/*-beispiel.json
-!public/hub-daten/kisten-aus-replays.json
