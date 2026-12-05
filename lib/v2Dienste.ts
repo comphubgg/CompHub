@@ -15,17 +15,17 @@ import { speicher } from '@/lib/ablage';
  *   wikia/...          Bilder des Wikis: nur eine Weiterleitung dorthin, CompHub liefert sie nicht selbst aus
  */
 
-/** Welche Tabellen es online geben darf - eigene Daten und reine Fakten-Tabellen. Alles andere unter /hub-daten bleibt lokal. */
+/**
+ * Welche Tabellen es online geben darf - nur eigene, von Hand gepflegte Daten. Alles andere unter /hub-daten bleibt lokal.
+ * Betreiber-Regel (5.12.2026): Exporte aus Epics Spieldateien gehen nie online, auch nicht hinter Anmeldung - deshalb stehen
+ * objekte.json, waffen.json, sprites.json und schatzsuche.json (alle aus dem Spieldateien-Export) hier nicht mehr.
+ * kisten-aus-replays.json (eigene Replay-Auswertung) liefert der Hub inzwischen selbst mit (src/seiten/community/karte/), braucht diesen Weg also nicht.
+ */
 export const V2_TABELLEN: Record<string, 'eigen' | 'fakten'> = {
-  'kisten-aus-replays.json': 'eigen',
   'rotation.json': 'eigen',
   'saison.json': 'eigen',
   'gratis.json': 'eigen',
   'lorebook.json': 'eigen',
-  'waffen.json': 'fakten',
-  'objekte.json': 'fakten',
-  'sprites.json': 'fakten',
-  'schatzsuche.json': 'fakten',
 };
 export const v2TabellenName = (name: string) => `v2/hub-daten/${name}`;
 

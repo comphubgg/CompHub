@@ -6,7 +6,7 @@ import { tabelleAbgelehnt, V2_TABELLEN, v2TabellenName } from '@/lib/v2Dienste';
 
 /*
  * V2 verwalten (Admin -> Accounts, Karte "V2"): fuer wen V2 offen ist, und die festen Tabellen des Hubs in der privaten Ablage
- * (lib/v2Dienste V2_TABELLEN - nur eigene Daten und reine Fakten-Tabellen, nie Spieldateien-Kunst).
+ * (lib/v2Dienste V2_TABELLEN - nur eigene Daten, nie Exporte aus den Spieldateien).
  *   GET                  Stufe und welche Tabellen da sind
  *   POST { offen }       Stufe setzen: admin | recht | vip | alle
  *   PUT ?name=<datei>    Tabelle hochladen (Koerper: das JSON)
