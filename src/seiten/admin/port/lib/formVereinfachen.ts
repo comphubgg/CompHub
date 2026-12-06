@@ -296,6 +296,45 @@ export function vereinfacheFormen(formen: Array<{ punkte: Pt[] }>, istNoble: (i:
         if (a && b && Math.min(a.c1, b.c1) > Math.max(a.c0, b.c0)) pruefe(a, b, (u, v) => lUmriss(t(u), t(v)).map((q) => ({ x: q.y, y: q.x })).reverse());
       }
     }
+    /*
+     * Betreiber, 6.12.2026 (Performance Evaluation S44, Runde 2): keine schraegen Ecken und keine Sonderformen mehr - "solche Formen soll es
+     * nicht geben, da kannst du ein Quadrat draus machen, solange es nicht in die andere Form reingeht". Ein sauberes L aus zwei Rechtecken
+     * bleibt erlaubt ("das links daneben ist okay"). Darum hier nur noch: L, wenn es klar besser deckt, sonst das beste Rechteck, das keinem
+     * Nachbarn Flaeche nimmt (k1). Die schraege Ecke (fase) und das Vieleck darunter werden nicht mehr gewaehlt.
+     */
+    if (!wahl) {
+      // Nur ein echtes L (sechs Ecken): zwei Rechtecke, die versetzt aneinanderliegen (acht Ecken, eine Stufe auf beiden Seiten), zaehlen nicht.
+      let zw = zwei as { iou: number; punkte: Pt[] } | null;
+      /*
+       * Liegen die zwei Rechtecke versetzt (acht Ecken, eine Stufe), wird die Stufe eingeebnet, so dass ein sauberes L mit sechs Ecken bleibt (Betreiber,
+       * 6.12.2026, KOS-Spot an den Seen: "es muss schon bis da gehen" - oben breit bis zum Ort am See, unten schmaler). Beide Richtungen werden probiert,
+       * genommen wird das L, das die Form am besten deckt und keinem Nachbarn Flaeche nimmt (bewerte).
+       */
+      if (zw && zw.punkte.length > 6) {
+        const p = zw.punkte, n = p.length;
+        let besser: { iou: number; punkte: Pt[] } | null = null;
+        for (let i = 0; i < n; i++) {
+          const A = p[i], B = p[(i + 1) % n], C = p[(i + 2) % n], D = p[(i + 3) % n];
+          const waag = A.y === B.y && C.y === D.y && A.x !== B.x && Math.sign(B.x - A.x) === Math.sign(D.x - C.x);
+          const senk = A.x === B.x && C.x === D.x && A.y !== B.y && Math.sign(B.y - A.y) === Math.sign(D.y - C.y);
+          if (!waag && !senk) continue;
+          for (const ebene of waag ? [A.y, D.y] : [A.x, D.x]) {
+            const q = p.map((pt) => ({ ...pt }));
+            for (const k of [i, (i + 1) % n, (i + 2) % n, (i + 3) % n]) { if (waag) q[k].y = ebene; else q[k].x = ebene; }
+            const glatt = ohneDoppelte(q);
+            if (glatt.length < 4 || glatt.length > 6) continue;
+            const v = bewerte(glatt);
+            if (v !== null && (!besser || v > besser.iou)) besser = { iou: v, punkte: glatt };
+          }
+        }
+        zw = besser;
+      }
+      const z = zw && zw.punkte.length <= 6 ? zw : null;
+      const zOk = z && z.iou >= IOU_MIN && z.iou > iou1 + 0.03 ? z : null;
+      if (zOk) wahl = { punkte: zOk.punkte, art: 'zwei', iou: zOk.iou };
+      else if (k1 && iou1 >= 0.5) wahl = { punkte: ecken(k1), art: 'rechteck', iou: iou1 };
+      else if (z && z.iou >= 0.5) wahl = { punkte: z.punkte, art: 'zwei', iou: z.iou };
+    }
     if (!wahl) {
       const z = zwei as { iou: number; punkte: Pt[] } | null, fa = fase as { iou: number; punkte: Pt[] } | null;
       const zOk = z && z.iou >= IOU_MIN && z.iou > iou1 + 0.03 ? z : null;
