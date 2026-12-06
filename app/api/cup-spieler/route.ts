@@ -636,6 +636,46 @@ async function holeRoh(request: Request) {
   });
 }
 
+/*
+ * Antworten im Speicher des Servers (Betreiber, 6.12.2026, Perf Eval S44: "ich warte seit 2-3 Minuten, es ist immer noch nicht geladen"). Eine Antwort
+ * kostet bei grossen Cups rund 30 Sekunden (2.200 Spieler, Replays, Namen); Cloudflare legt /api/ nicht ab ("DYNAMIC"), also rechnete jeder Besucher
+ * alles neu - und waehrend eines Cups gleichzeitig. Jetzt: dieselbe Adresse wird nur einmal gleichzeitig gerechnet (alle Wartenden bekommen dasselbe
+ * Ergebnis), 60 Sekunden lang gilt die Antwort als frisch, danach bis 15 Minuten als Vorrat - der Besucher bekommt sie sofort, im Hintergrund wird neu
+ * gerechnet. ?frisch=1 rechnet immer neu.
+ */
+interface Gespeichert { zeit: number; status: number; typ: string; text: string }
+const VORRAT = new Map<string, Gespeichert>();
+const LAEUFT = new Map<string, Promise<Gespeichert>>();
+const FRISCH_MS = 60_000, VORRAT_MS = 15 * 60_000;
+
+function rechne(schluessel: string, request: Request): Promise<Gespeichert> {
+  const da = LAEUFT.get(schluessel);
+  if (da) return da;
+  const p = (async () => {
+    const r = await holeRoh(request);
+    const g: Gespeichert = { zeit: Date.now(), status: r.status, typ: r.headers.get('content-type') ?? 'application/json', text: await r.text() };
+    if (g.status === 200) {
+      if (VORRAT.size > 300) VORRAT.clear();
+      VORRAT.set(schluessel, g);
+    }
+    return g;
+  })().finally(() => LAEUFT.delete(schluessel));
+  LAEUFT.set(schluessel, p);
+  return p;
+}
+
+const alsAntwort = (g: Gespeichert) => new Response(g.text, { status: g.status, headers: { 'Content-Type': g.typ } });
+
 export async function GET(request: Request) {
-  return zwischenspeichern(await holeRoh(request), 60);
+  const url = new URL(request.url);
+  if (url.searchParams.get('frisch') === '1') return zwischenspeichern(await holeRoh(request), 60);
+  const schluessel = [...url.searchParams.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('&');
+  const da = VORRAT.get(schluessel);
+  const alter = da ? Date.now() - da.zeit : Infinity;
+  if (da && alter < FRISCH_MS) return zwischenspeichern(alsAntwort(da), 60);
+  if (da && alter < VORRAT_MS) {
+    rechne(schluessel, request).catch(() => { /* der Vorrat bleibt */ });
+    return zwischenspeichern(alsAntwort(da), 60);
+  }
+  return zwischenspeichern(alsAntwort(await rechne(schluessel, request)), 60);
 }
