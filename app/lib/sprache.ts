@@ -4520,6 +4520,7 @@ const AUF_ENGLISCH: Record<string, string> = {
   'Weitermachen': 'Continue',
   'Datenschutz': 'Privacy',
   'Nutzungsbedingungen': 'Terms of Use',
+  'Datenschutz-Einstellungen': 'Privacy settings',
   'So zählen wir': 'How we count',
   'So funktioniert es': 'How it works',
   'Mehr erfahren': 'Learn more',

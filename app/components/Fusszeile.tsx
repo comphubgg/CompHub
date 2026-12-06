@@ -151,6 +151,16 @@ export default function Fusszeile() {
           <span>© {new Date().getFullYear()} CompHub</span>
           <Link href="/privacy" className="transition hover:text-sky-400"><T>Datenschutz</T></Link>
           <Link href="/terms" className="transition hover:text-sky-400"><T>Nutzungsbedingungen</T></Link>
+          {/* Die Einwilligung zur Werbung aendern (Google AdSense, Betreiber 6.12.2026): oeffnet Googles Banner wieder - das Banner verweist auf diesen Link. */}
+          <button type="button" className="transition hover:text-sky-400"
+            onClick={() => {
+              const w = window as unknown as { googlefc?: { callbackQueue?: Array<() => void>; showRevocationMessage?: () => void } };
+              w.googlefc = w.googlefc || {};
+              w.googlefc.callbackQueue = w.googlefc.callbackQueue || [];
+              w.googlefc.callbackQueue.push(() => w.googlefc?.showRevocationMessage?.());
+            }}>
+            <T>Datenschutz-Einstellungen</T>
+          </button>
           <Link href="/how-it-works" className="transition hover:text-sky-400"><T>So funktioniert es</T></Link>
         </p>
         <p className="text-[11px] text-slate-700">
