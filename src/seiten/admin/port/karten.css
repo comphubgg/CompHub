@@ -12,13 +12,14 @@
     calc(1px / var(--z, 1)) calc(1px / var(--z, 1)) 0 #000,
     0 0 calc(2px / var(--z, 1)) rgba(0, 0, 0, 0.5);
 }
+/* Rand der Formen: deutlich und dunkel wie bei Noble Practice (Betreiber, 6.12.2026: "die Raender allgemein immer ein bisschen fetter") - vorher 1,5 px. */
 .karten-form {
-  stroke-width: calc(1.5px / var(--z, 1));
+  stroke-width: calc(2.5px / var(--z, 1));
   transform-box: fill-box;
   transform-origin: center;
   transition: transform 0.2s ease, filter 0.2s ease;
 }
-.karten-form.ist-gewaehlt { stroke-width: calc(2.5px / var(--z, 1)); }
+.karten-form.ist-gewaehlt { stroke-width: calc(3.5px / var(--z, 1)); }
 .karten-form.ist-hover {
   transform: scale(1.02);
   filter: drop-shadow(0 0 calc(9px / var(--z, 1)) rgba(0, 0, 0, 0.45));
@@ -29,7 +30,7 @@
 /* Treffer der Spielersuche und die Stelle, zu der gesprungen wurde (Bausteine.Karte). */
 .karten-form.ist-treffer {
   stroke: #38bdf8;
-  stroke-width: calc(3px / var(--z, 1));
+  stroke-width: calc(4px / var(--z, 1));
   filter: drop-shadow(0 0 calc(8px / var(--z, 1)) rgba(56, 189, 248, 0.95));
 }
 .karten-beschriftung.ist-treffer .karten-name { color: #bae6fd; }

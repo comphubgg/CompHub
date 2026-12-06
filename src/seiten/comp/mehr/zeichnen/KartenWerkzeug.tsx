@@ -827,7 +827,7 @@ export default function KartenWerkzeug() {
     for (const s of anzeigeSpots) {
       const gs = gruppen(s); const f = formFarbe(gs.length, s.farbe);
       g.beginPath(); s.punkte.forEach((p, i) => (i ? g.lineTo(p.x / 100 * G, p.y / 100 * G) : g.moveTo(p.x / 100 * G, p.y / 100 * G))); g.closePath();
-      g.fillStyle = f.fuellung; g.fill(); g.strokeStyle = f.rand; g.lineWidth = 2; g.stroke();
+      g.fillStyle = f.fuellung; g.fill(); g.strokeStyle = f.rand; g.lineWidth = G / 280; g.stroke(); // 5 px bei 1400 (vorher 2) - Rand fett wie bei Noble (Betreiber, 6.12.2026)
       const zeilen = gs.length ? gs.flatMap((x) => x.zeilen) : s.name ? [s.name] : [];
       if (!zeilen.length) continue;
       const px = (schrift / 100) * G; const ak = anker(s.punkte);

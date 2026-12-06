@@ -104,7 +104,7 @@ export default function KartenPlakat() {
       if (flagge) { g.globalAlpha = 0.78; g.drawImage(flagge, x0, y0, x1 - x0, y1 - y0); g.globalAlpha = 1; g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); }
       else { g.fillStyle = teams >= 2 ? 'rgba(255,0,0,0.42)' : 'rgba(0,0,0,0.45)'; g.fillRect(x0, y0, x1 - x0, y1 - y0); }
       g.restore();
-      bahn(); g.lineWidth = 3; g.strokeStyle = teams >= 2 ? '#d32f2f' : '#000'; g.stroke();
+      bahn(); g.lineWidth = GROESSE / 333; g.strokeStyle = teams >= 2 ? '#d32f2f' : '#000'; g.stroke();
 
       // Die Namen, in Grossbuchstaben, mittig - die Schrift wird der Form angepasst.
       const zeilen = (teams > 1 && fo.gruppen?.length ? fo.gruppen.filter((gr) => gr.length).map((gr) => gr.map(kartenName).join(' ')) : fo.spieler.map(kartenName)).slice(0, 8);

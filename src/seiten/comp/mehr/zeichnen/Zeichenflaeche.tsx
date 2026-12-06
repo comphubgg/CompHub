@@ -260,7 +260,7 @@ export default function Zeichenflaeche({
             const an = hover === s.id || gewaehlt === s.id || hervorheben === s.id;
             return (
               <polygon key={s.id} points={s.punkte.map((p) => `${p.x},${p.y}`).join(' ')}
-                strokeWidth={an ? 2.4 : 1.5} vectorEffect="non-scaling-stroke"
+                strokeWidth={an ? 3.5 : 2.5} vectorEffect="non-scaling-stroke"
                 style={{ fill: hervorheben === s.id ? 'rgb(var(--akz) / 0.4)' : f.fuellung, stroke: an ? 'rgb(var(--akz))' : f.rand, transition: 'fill .2s, stroke .2s', filter: an ? 'drop-shadow(0 0 6px rgb(var(--akz) / 0.6))' : undefined }} />
             );
           })}

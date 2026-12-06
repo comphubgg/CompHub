@@ -1096,8 +1096,9 @@ export default function PrognosenWerkzeug({ globals = false, eigen = false }: {
       g.fill();
       g.strokeStyle = keys.length >= 2 ? 'rgb(248,60,60)'
         : keys.length === 1 ? 'rgba(0,0,0,0.95)'
-        : sp.farbe ?? 'rgba(0,0,0,0.75)';
-      g.lineWidth = 2.5;
+        : sp.farbe ?? 'rgba(0,0,0,0.85)';
+      // Rand fett wie bei Noble (Betreiber, 6.12.2026): 4,5 px bei 1200 (vorher 2,5).
+      g.lineWidth = KARTE / 266;
       g.stroke();
 
       // Die Namen in der Form - dieselbe Aufteilung wie auf dem Bildschirm.

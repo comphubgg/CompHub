@@ -51,7 +51,7 @@ function farbe(teams: number, rotAb: number, eigene?: string | null) {
   }
   if (teams >= rotAb) return { f: 'rgba(255,0,0,0.4)', r: '#d32f2f' };
   if (teams >= 1) return { f: 'rgba(0,0,0,0.4)', r: '#000' };
-  return { f: 'rgba(0,0,0,0.14)', r: 'rgba(0,0,0,0.7)' };
+  return { f: 'rgba(0,0,0,0.14)', r: 'rgba(0,0,0,0.85)' };
 }
 
 function begrenze(z: number, m: Punkt): Punkt {
@@ -198,7 +198,7 @@ export default function KartenAnsicht({ formen, bild, rotAb = 2, titel = 'map', 
     for (const s of spots) {
       const fb = farbe(s.teams, rotAb, s.farbe);
       g.beginPath(); s.punkte.forEach((p, k) => (k ? g.lineTo(p.x * n / 100, p.y * n / 100) : g.moveTo(p.x * n / 100, p.y * n / 100))); g.closePath();
-      g.fillStyle = fb.f; g.fill(); g.lineWidth = 3; g.strokeStyle = fb.r; g.stroke();
+      g.fillStyle = fb.f; g.fill(); g.lineWidth = n / 340; g.strokeStyle = fb.r; g.stroke(); // 6 px bei 2048 (vorher 3) - Rand fett wie bei Noble (Betreiber, 6.12.2026)
     }
     const px = schrift * n / 100;
     g.font = `600 ${px}px Inter, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
@@ -243,7 +243,7 @@ export default function KartenAnsicht({ formen, bild, rotAb = 2, titel = 'map', 
               const an = hover === s.i || leuchte === s.i || trefferSet.has(s.i);
               return (
                 <polygon key={s.i} points={s.punkte.map((p) => `${p.x},${p.y}`).join(' ')}
-                  strokeWidth={an ? 2.4 : 1.5} vectorEffect="non-scaling-stroke"
+                  strokeWidth={an ? 3.5 : 2.5} vectorEffect="non-scaling-stroke"
                   style={{ fill: leuchte === s.i ? 'rgb(var(--akz) / 0.45)' : fb.f, stroke: an ? 'rgb(var(--akz))' : fb.r, transition: 'fill .2s, stroke .2s', filter: an ? 'drop-shadow(0 0 6px rgb(var(--akz) / 0.7))' : undefined }}
                   onPointerEnter={() => setHover(s.i)} onPointerLeave={() => setHover((x) => (x === s.i ? null : x))} />
               );

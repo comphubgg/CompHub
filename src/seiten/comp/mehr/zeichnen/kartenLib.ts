@@ -101,7 +101,7 @@ export function formFarbe(belegt: number, eigene?: string | null) {
   }
   if (belegt >= 2) return { fuellung: 'rgba(255,0,0,0.4)', rand: '#d32f2f', rot: true };
   if (belegt === 1) return { fuellung: 'rgba(0,0,0,0.4)', rand: '#000', rot: false };
-  return { fuellung: 'rgba(0,0,0,0.14)', rand: 'rgba(0,0,0,0.7)', rot: false };
+  return { fuellung: 'rgba(0,0,0,0.14)', rand: 'rgba(0,0,0,0.85)', rot: false };
 }
 
 /* ---------------------------------------------------------------- Zoom */

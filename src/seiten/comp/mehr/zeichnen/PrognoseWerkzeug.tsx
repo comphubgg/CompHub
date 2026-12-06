@@ -324,7 +324,7 @@ export default function PrognoseWerkzeug() {
       const ks = aufSpot[sp.id] ?? [];
       g.beginPath(); sp.punkte.forEach((p, i) => (i ? g.lineTo(X(p.x), Y(p.y)) : g.moveTo(X(p.x), Y(p.y)))); g.closePath();
       g.fillStyle = ks.length >= 2 ? 'rgba(220,38,38,0.34)' : ks.length === 1 ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.14)'; g.fill();
-      g.strokeStyle = ks.length >= 2 ? 'rgb(248,60,60)' : ks.length === 1 ? 'rgba(0,0,0,0.95)' : sp.farbe ?? 'rgba(0,0,0,0.75)'; g.lineWidth = 2.5; g.stroke();
+      g.strokeStyle = ks.length >= 2 ? 'rgb(248,60,60)' : ks.length === 1 ? 'rgba(0,0,0,0.95)' : sp.farbe ?? 'rgba(0,0,0,0.85)'; g.lineWidth = KARTE / 266; g.stroke(); // 4,5 px bei 1200 (vorher 2,5) - Rand fett wie bei Noble (Betreiber, 6.12.2026)
       const alle = ks.length ? ks.flatMap((k) => zeilenFuer(k, ks.length === 1)) : sp.name ? [sp.name] : [];
       if (!alle.length) continue;
       const ak = anker(sp.punkte); const grad = (schrift / 100) * KARTE;

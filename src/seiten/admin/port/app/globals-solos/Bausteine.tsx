@@ -454,7 +454,7 @@ export function Karte({ f, bild, rotAb = 2, verteilen = false }: {
       const farbe = formFarbe(sp.teams >= rotAb ? 2 : sp.spieler.length ? 1 : 0);
       g.beginPath();
       sp.punkte.forEach((q, i) => { if (i) g.lineTo(bx(q.x), by(q.y)); else g.moveTo(bx(q.x), by(q.y)); });
-      g.closePath(); g.fillStyle = farbe.fuellung; g.fill(); g.strokeStyle = farbe.rand; g.lineWidth = 2; g.stroke();
+      g.closePath(); g.fillStyle = farbe.fuellung; g.fill(); g.strokeStyle = farbe.rand; g.lineWidth = G / 280; g.stroke(); // 5 px bei 1400 (vorher 2) - Rand fett wie bei Noble (Betreiber, 6.12.2026)
     }
 
     // Namen: Schrift in Bildmass (groesse Prozent der Bildbreite, wie groesse cqw auf dem Bildschirm), Breiten in genau dieser Schrift gemessen.
