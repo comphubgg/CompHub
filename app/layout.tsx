@@ -194,6 +194,9 @@ export default async function RootLayout({
       <head>
         <link rel="stylesheet" href="/fonts/fonts.css" />
         <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@300;400;700&display=swap" rel="stylesheet" />
+        {/* Google AdSense (Betreiber, 6.12.2026): Bestaetigung der Seite und spaeter wenige feste Werbeplaetze - keine automatischen Anzeigen ueberall.
+            Die Zustimmung in der EU fragt Googles eigenes Banner ab (AdSense "Datenschutz und Mitteilungen"). Dazu public/ads.txt. */}
+        <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4448122294277507" crossOrigin="anonymous" />
         {/* Fuer Google (14.11.2026, SEO): wer CompHub ist, und welches Logo zu den Treffern gehoert.
             Ein Objekt mit "@graph" statt einer Liste (5.12.2026): Safari-Erweiterungen lesen r["@context"].toLowerCase() und
             stuerzten an der Liste ab - das landete als Besucherfehler im Alarm-Kanal. Fuer Google ist beides gleich. */}
