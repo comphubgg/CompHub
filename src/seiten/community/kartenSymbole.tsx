@@ -7,6 +7,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
  * abgerundeten Aufkleber mit leichtem Schatten. Reine Vektoren (32er-Raster), daher bei jeder Groesse scharf; die Karte setzt sie per <use> ein
  * (SymbolVorlagen), die Seitenleiste zeichnet sie direkt (Abzeichen).
  *
+ * Ueberarbeitet 6.12.2026 (Betreiber: "much closer to the game's map-marker style"): Truhe, Munitionskiste und Fisch jetzt mit Verlaeufen
+ * (Verlaeufe, ids ksv-...) - Holzkasten mit hellem Deckel und Goldbeschlag, gruene Kiste mit hellem Deckel und Patronen, orangener Fisch -
+ * auf einem dunklen Aufkleber mit schmalem hellem Rand. Zahlen-Abzeichen wie im Spiel: gelb, abgerundet, dunkle fette Zahl.
+ *
  * NICHT aus den Spieldateien und NICHT von fortnite.gg kopiert - alles hier ist von Hand gezeichnet.
  *
  * Nur lokal (nie online, nie im Repo): liegt public/hub-daten/icons/karte/<typ>.png aus dem lokalen Export, nimmt die Karte dieses Bild auf
@@ -63,17 +67,56 @@ const O = '#0a0d14'; // Umriss
 const ow = { stroke: O, strokeWidth: 1.25, strokeLinejoin: 'round' as const, strokeLinecap: 'round' as const };
 const nurLinie = (farbe: string, breite = 1.25) => ({ fill: 'none', stroke: farbe, strokeWidth: breite, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const });
 
-/** Schatztruhe: gewoelbter Deckel, Kasten, Beschlaege, Schloss. `a` = Grundton, `h` = hell, `d` = dunkel. */
-function Truhe({ a, h, d }: { a: string; h: string; d: string }) {
+/*
+ * Verlaeufe (Betreiber 6.12.2026: "nicht die Original-Symbole" - naeher am Look der Kartenmarker im Spiel: Holztruhe mit Goldbeschlag und hellem
+ * Deckel, gruene Munitionskiste, orangefarbener Fisch). Eigene Zeichnungen; die Verlaeufe geben ihnen Licht von oben.
+ */
+const V: Array<[string, Array<[number, string]>]> = [
+  ['holz-deckel', [[0, '#e9a35a'], [0.55, '#b86a2a'], [1, '#8a4815']]],
+  ['holz-kasten', [[0, '#b96a28'], [1, '#6a3410']]],
+  ['gold', [[0, '#fff0a0'], [0.45, '#f5c330'], [1, '#b37708']]],
+  ['lila-deckel', [[0, '#b9a6ff'], [0.55, '#7d63e8'], [1, '#5a3fc4']]],
+  ['lila-kasten', [[0, '#6f55dc'], [1, '#3d2896']]],
+  ['rosa-deckel', [[0, '#ffb3f1'], [0.55, '#e255cf'], [1, '#a62595']]],
+  ['rosa-kasten', [[0, '#c93bb8'], [1, '#7c1670']]],
+  ['gruen-deckel', [[0, '#c6ea7a'], [1, '#7ead35']]],
+  ['gruen-kasten', [[0, '#7fae3c'], [0.6, '#5a8526'], [1, '#3d5f17']]],
+  ['orange', [[0, '#ffd27a'], [0.45, '#ff9a2e'], [1, '#e2580f']]],
+  ['aufkleber', [[0, '#202a3c'], [1, '#111722']]],
+];
+export function Verlaeufe() {
+  return (
+    <defs>
+      {V.map(([id, stops]) => (
+        <linearGradient key={id} id={`ksv-${id}`} x1="0" y1="0" x2="0" y2="1">
+          {stops.map(([o, c]) => <stop key={o} offset={o} stopColor={c} />)}
+        </linearGradient>
+      ))}
+    </defs>
+  );
+}
+const vl = (id: string) => `url(#ksv-${id})`;
+const HOLZ_UMRISS = '#2b1404';
+
+/** Schatztruhe: gewoelbter heller Deckel, Holzkasten, Goldbeschlaege, Schloss. `art` waehlt die Holzfarbe. */
+function Truhe({ art = 'holz' }: { art?: 'holz' | 'lila' | 'rosa' }) {
+  const u = { stroke: HOLZ_UMRISS, strokeWidth: 1.15, strokeLinejoin: 'round' as const };
   return (
     <g>
-      <path d="M6.5 15.2v-2.6A5 5 0 0 1 11.5 7.6h9a5 5 0 0 1 5 5v2.6z" fill={h} {...ow} />
-      <path d="M8.6 9.4q1.6-.9 3-.9h9q1.5 0 2.8.8" {...nurLinie('#fff', 0.9)} opacity={0.55} />
-      <rect x="6.5" y="15.2" width="19" height="9.6" rx="1.6" fill={a} {...ow} />
-      <path d="M11 7.9v7.3M21 7.9v7.3M11 15.2v9.6M21 15.2v9.6" stroke={d} strokeWidth={1.6} />
-      <path d="M6.5 15.2h19" {...ow} />
-      <rect x="13.6" y="13" width="4.8" height="5.6" rx="1" fill="#fff7d6" {...ow} strokeWidth={1.05} />
-      <path d="M16 14.9v1.8" stroke={O} strokeWidth={1.2} strokeLinecap="round" />
+      {/* Kasten */}
+      <rect x="6.3" y="15.4" width="19.4" height="10" rx="1.5" fill={vl(`${art}-kasten`)} {...u} />
+      <path d="M7.2 20.4h17.6" stroke={HOLZ_UMRISS} strokeOpacity={0.45} strokeWidth={0.8} />
+      {/* Deckel */}
+      <path d="M5.6 15.6v-3.8Q5.6 6.6 10.8 6.6h10.4q5.2 0 5.2 5.2v3.8z" fill={vl(`${art}-deckel`)} {...u} />
+      <path d="M8.3 10.2q.9-1.9 3.3-1.9h8.8q2.4 0 3.3 1.9" fill="none" stroke="#fff3d6" strokeOpacity={0.75} strokeWidth={1.1} strokeLinecap="round" />
+      {/* Goldbeschlaege: Rand, zwei Baender, Ecken */}
+      <rect x="5.2" y="14" width="21.6" height="2.5" rx="0.8" fill={vl('gold')} {...u} strokeWidth={1} />
+      <path d="M10.1 7.4h2.3v18H10.1zM19.6 7.4h2.3v18h-2.3z" fill={vl('gold')} stroke={HOLZ_UMRISS} strokeWidth={0.9} strokeLinejoin="round" />
+      <path d="M6.3 23.4v2h2.6M25.7 23.4v2h-2.6" fill="none" stroke="#f5c330" strokeWidth={1.3} />
+      {/* Schloss */}
+      <rect x="13.5" y="12.6" width="5" height="6.2" rx="1.2" fill={vl('gold')} {...u} strokeWidth={1} />
+      <circle cx="16" cy="15.1" r="0.95" fill={HOLZ_UMRISS} /><path d="M16 15.6v1.6" stroke={HOLZ_UMRISS} strokeWidth={0.9} strokeLinecap="round" />
+      <path d="M14.4 13.4h1.6" stroke="#fffbe6" strokeWidth={0.7} strokeLinecap="round" opacity={0.9} />
     </g>
   );
 }
@@ -81,19 +124,21 @@ function Truhe({ a, h, d }: { a: string; h: string; d: string }) {
 /** Das Zeichen einer Objektart im 32er-Raster (Mitte 16/16), ohne Aufkleber. */
 export function Zeichen({ typ }: { typ: string }): ReactNode {
   switch (typ) {
-    case 'chest': return <Truhe a="#f2b01e" h="#ffd34d" d="#a8670c" />;
-    case 'rarechest': return <g><Truhe a="#7c6cf2" h="#a99cff" d="#4b3fb3" /><path d="M25.6 5.2l.8 1.8 1.8.8-1.8.8-.8 1.8-.8-1.8-1.8-.8 1.8-.8z" fill="#fff" /></g>;
-    case 'spritechest': return <g><Truhe a="#d946ef" h="#f0abfc" d="#86198f" /><circle cx="25.5" cy="7" r="1.6" fill="#fff" /></g>;
-    case 'ammo': // gruene Munitionskiste: Deckelleiste, Kasten, drei Patronen vorn
+    case 'chest': return <Truhe />;
+    case 'rarechest': return <g><Truhe art="lila" /><path d="M25.6 4.6l.8 1.8 1.8.8-1.8.8-.8 1.8-.8-1.8-1.8-.8 1.8-.8z" fill="#fff" stroke={O} strokeWidth={0.5} /></g>;
+    case 'spritechest': return <g><Truhe art="rosa" /><circle cx="25.6" cy="6.4" r="1.7" fill="#fff" stroke={O} strokeWidth={0.5} /></g>;
+    case 'ammo': // gruene Munitionskiste: helle Oberseite, Kasten mit Griffen, Verschluss, drei Patronen als Schablone
       return (
         <g>
-          <rect x="6" y="9.4" width="20" height="3.6" rx="1.2" fill="#4d7c0f" {...ow} />
-          <rect x="6" y="13" width="20" height="11.4" rx="1.6" fill="#84cc16" {...ow} />
-          <path d="M7.6 14.6h16.8" stroke="#bef264" strokeWidth={1} opacity={0.8} />
-          {[10.6, 16, 21.4].map((x) => (
+          <path d="M6.2 12.2l2.6-4h14.4l2.6 4z" fill={vl('gruen-deckel')} stroke="#13230a" strokeWidth={1.1} strokeLinejoin="round" />
+          <rect x="5.4" y="12" width="21.2" height="13.2" rx="1.4" fill={vl('gruen-kasten')} stroke="#13230a" strokeWidth={1.15} />
+          <path d="M6.6 13.3h18.8" stroke="#d9f99d" strokeOpacity={0.55} strokeWidth={0.8} />
+          <path d="M3.9 16.2h1.5v4.2H3.9zM26.6 16.2h1.5v4.2h-1.5z" fill="#2f4a12" stroke="#13230a" strokeWidth={0.8} />
+          <rect x="14.2" y="10.4" width="3.6" height="4" rx="0.7" fill="#d4dae2" stroke="#13230a" strokeWidth={0.85} />
+          {[11, 16, 21].map((x) => (
             <g key={x}>
-              <path d={`M${x - 1.6} 22.6v-4.4c0-1.3.9-2.6 1.6-3.2.7.6 1.6 1.9 1.6 3.2v4.4z`} fill="#fde68a" stroke={O} strokeWidth={0.95} strokeLinejoin="round" />
-              <path d={`M${x - 1.6} 20.4h3.2`} stroke="#b45309" strokeWidth={0.9} />
+              <path d={`M${x - 1.5} 23v-4.1c0-1.2.8-2.4 1.5-3 .7.6 1.5 1.8 1.5 3V23z`} fill="#f6e7b0" stroke="#13230a" strokeWidth={0.75} strokeLinejoin="round" />
+              <path d={`M${x - 1.5} 21.1h3`} stroke="#b7791f" strokeWidth={0.8} />
             </g>
           ))}
         </g>
@@ -304,14 +349,18 @@ export function Zeichen({ typ }: { typ: string }): ReactNode {
           <path d="M25.2 18.2c0 2.4-3 2.4-3 .4" {...nurLinie(O, 2.4)} /><path d="M25.2 18.2c0 2.4-3 2.4-3 .4" {...nurLinie('#e5e7eb', 1.1)} />
         </g>
       );
-    case 'fishing': // orangefarbener Fisch ueber Wellenkreisen
+    case 'fishing': // orangefarbener Fisch mit hellem Bauch ueber Wellenringen
       return (
         <g>
-          <ellipse cx="16" cy="23.6" rx="10" ry="2.8" fill="none" stroke="#7dd3fc" strokeWidth={1.3} />
-          <path d="M5.2 14.4c3.6-5 10.4-6 14.6 0-4.2 6-11 5-14.6 0z" fill="#fb923c" {...ow} />
-          <path d="M18.8 14.4l6.8-5.2v10.4z" fill="#f97316" {...ow} />
-          <path d="M11.2 9.8c1.2 1.4 1.6 3 1.4 4.6M11.2 19c1.2-1.4 1.6-3 1.4-4.6" stroke="#c2410c" strokeWidth={1} fill="none" />
-          <circle cx="8.6" cy="13.4" r="1.15" fill={O} />
+          <path d="M6.4 24.4q9.6 3.2 19.2 0" fill="none" stroke="#7dd3fc" strokeWidth={1.4} strokeLinecap="round" />
+          <path d="M9.4 26.6q6.6 1.6 13.2 0" fill="none" stroke="#38bdf8" strokeOpacity={0.7} strokeWidth={1.1} strokeLinecap="round" />
+          <path d="M11.4 9.6q2.6-3.4 6.2-1.2l-1 2.6z" fill="#f97316" stroke="#3b1503" strokeWidth={0.95} strokeLinejoin="round" />
+          <path d="M19.4 15.2l7.4-5.6q-1.4 5.6 0 11.2z" fill={vl('orange')} stroke="#3b1503" strokeWidth={1.05} strokeLinejoin="round" />
+          <path d="M4.6 15.2c3.6-6.2 12.4-7 16.4 0-4 7-12.8 6.2-16.4 0z" fill={vl('orange')} stroke="#3b1503" strokeWidth={1.1} strokeLinejoin="round" />
+          <path d="M7.4 17.4q5.4 3.2 11.2.2" fill="none" stroke="#ffe7b8" strokeWidth={1.2} strokeLinecap="round" opacity={0.85} />
+          <path d="M13.4 11.2q1.4 4-.2 8" fill="none" stroke="#c2410c" strokeWidth={0.9} strokeLinecap="round" />
+          <circle cx="8.6" cy="14.2" r="1.55" fill="#fff" stroke="#3b1503" strokeWidth={0.6} /><circle cx="8.3" cy="14.3" r="0.8" fill="#111" />
+          <path d="M9.6 11.6q2-1.6 4.4-1.4" fill="none" stroke="#fff" strokeOpacity={0.7} strokeWidth={0.9} strokeLinecap="round" />
         </g>
       );
     case 'npc': // Figur (Kopf und Schultern)
@@ -359,13 +408,13 @@ export function Zeichen({ typ }: { typ: string }): ReactNode {
   }
 }
 
-/** Der dunkle, abgerundete Aufkleber mit leichtem Schatten (32er-Raster). */
+/** Der dunkle, abgerundete Aufkleber mit Schatten und duennem hellem Rand (wie die Kartenmarker im Spiel, 32er-Raster). */
 export function Aufkleber() {
   return (
     <g>
-      <rect x="1.6" y="2.9" width="28.8" height="28.8" rx="8" fill="#000" opacity={0.42} />
-      <rect x="1.6" y="1.6" width="28.8" height="28.8" rx="8" fill="#151b28" stroke="#05070c" strokeWidth={1.2} />
-      <rect x="2.6" y="2.6" width="26.8" height="26.8" rx="7.1" fill="none" stroke="#fff" strokeOpacity={0.11} strokeWidth={0.9} />
+      <rect x="1.6" y="3.1" width="28.8" height="28.8" rx="7.5" fill="#000" opacity={0.45} />
+      <rect x="1.6" y="1.6" width="28.8" height="28.8" rx="7.5" fill={vl('aufkleber')} stroke="#04060a" strokeWidth={1.3} />
+      <rect x="2.55" y="2.55" width="26.9" height="26.9" rx="6.6" fill="none" stroke="#fff" strokeOpacity={0.42} strokeWidth={0.85} />
     </g>
   );
 }
@@ -402,6 +451,7 @@ function Inhalt({ typ, original }: { typ: string; original?: boolean }) {
 export function SymbolVorlagen({ original }: { original: Set<string> }) {
   return (
     <defs>
+      <Verlaeufe />
       {EBENEN.map((e) => <symbol key={e.typ} id={`ks-${e.typ}`} viewBox="0 0 32 32" overflow="visible"><Inhalt typ={e.typ} original={original.has(e.typ)} /></symbol>)}
     </defs>
   );
@@ -411,6 +461,7 @@ export function SymbolVorlagen({ original }: { original: Set<string> }) {
 export function Abzeichen({ typ, groesse = 22, ohneAufkleber = false, className = '' }: { typ: string; groesse?: number; ohneAufkleber?: boolean; className?: string }) {
   return (
     <svg viewBox={ohneAufkleber ? '3 3 26 26' : '0 0 32 32'} width={groesse} height={groesse} className={`shrink-0 ${className}`} aria-hidden="true">
+      <Verlaeufe />
       {ohneAufkleber ? <Zeichen typ={typ} /> : <Inhalt typ={typ} />}
     </svg>
   );
@@ -421,7 +472,7 @@ const ALS_BILD = new Map<string, string>();
 export function symbolBild(typ: string) {
   let u = ALS_BILD.get(typ);
   if (!u) {
-    u = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="128" height="128">${renderToStaticMarkup(<Inhalt typ={typ} />)}</svg>`)}`;
+    u = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="128" height="128">${renderToStaticMarkup(<><Verlaeufe /><Inhalt typ={typ} /></>)}</svg>`)}`;
     ALS_BILD.set(typ, u);
   }
   return u;

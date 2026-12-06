@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 /*
  * Das Kartenbild (Betreiber 5.12.2026: "verschwommen, man kann nicht so weit hineinzoomen wie bei fortnite.gg").
@@ -10,11 +10,22 @@ import { useEffect, useRef, useState } from 'react';
  * Darum wird hier nur so gut wie moeglich GEZEICHNET (keine erfundene Schaerfe): WebGL2, beim Vergroessern bikubisch (Catmull-Rom statt der
  * verwaschenen, kantigen bilinearen Vergroesserung des Browsers), ganz nah weich (B-Spline - das Quellbild hat sichtbare 8x8-Bloecke einer
  * frueheren Kompression, die sonst als Kacheln auftauchen), beim Verkleinern mit Mipmaps (kein Flimmern). Helligkeit/Kontrast/Saettigung
- * wie CSS-Filter, der Bildrand laeuft weich ins Meer aus (Meerfarbe am Bildrand gemessen). Ohne WebGL2 ein normales <img>.
+ * wie CSS-Filter. Ohne WebGL2 ein normales <img>.
+ *
+ * Rahmen (Betreiber 6.12.2026, wie fortnite.gg): die Insel gross und mittig auf dunklem, neutralem Grund, das Meer laeuft weich hinein - kein
+ * hartes Quadrat, keine blaue Flaeche. Dafuer eine Landmaske aus einer kleinen Kopie des Bildes (vermessen): Land = alles, was nicht deutlich
+ * blaues Wasser ist (Wolken und Schnee zaehlen als Land); die Hauptinsel ist die groesste zusammenhaengende Flaeche, dazu, was hoechstens NAH
+ * von ihr entfernt liegt. Sichtbar bleibt das Bild bis RAND_VOLL hinter der Kueste, bis RAND_AUS laeuft es aus. Kleine Inseln weit draussen (die Starter-Insel
+ * der Reload-Karten) liegen damit im Dunkeln. Eingepasst wird auf die Hauptinsel (land).
  */
+export const HINTERGRUND: [number, number, number] = [13, 16, 24];
+/** Abstand zur Kueste (Anteil der Bildkante), bis zu dem das Bild voll sichtbar ist bzw. ganz ausgelaufen ist */
+const RAND_VOLL = 0.02; const RAND_AUS = 0.07;
+/** Inselchen bis zu diesem Abstand (Anteil der Bildkante) gehoeren zur Hauptinsel */
+const NAH = 0.045;
 
 export interface Sicht { s: number; tx: number; ty: number }
-export interface BildInfo { breite: number; hoehe: number; meer: [number, number, number]; land: { l: number; o: number; r: number; u: number } | null }
+export interface BildInfo { breite: number; hoehe: number; land: { l: number; o: number; r: number; u: number } | null; maske: HTMLCanvasElement }
 
 const VS = `#version 300 es
 in vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
@@ -23,7 +34,8 @@ precision highp float;
 uniform sampler2D bild; uniform vec2 texGroesse; uniform vec2 leinwand; uniform float dpr;
 uniform vec3 sicht; // tx, ty, kante (CSS-Pixel)
 uniform vec3 regler; // hell, kontrast, saett
-uniform vec3 meer;
+uniform vec3 grund;
+uniform sampler2D maske;
 out vec4 farbe;
 vec4 catmullRom(vec2 uv) {
   vec2 sp = uv * texGroesse; vec2 t1 = floor(sp - 0.5) + 0.5; vec2 f = sp - t1;
@@ -49,47 +61,91 @@ vec4 bSpline(vec2 uv) {
 void main() {
   vec2 css = vec2(gl_FragCoord.x, leinwand.y - gl_FragCoord.y) / dpr;
   vec2 uv = (css - sicht.xy) / sicht.z;
-  vec4 c;
-  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) c = vec4(meer, 1.0);
-  else {
+  vec3 g = grund;
+  if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) {
     float texProPx = texGroesse.x / (sicht.z * dpr);
     float vergr = 1.0 / texProPx;
+    vec4 c;
     if (vergr < 1.1) c = texture(bild, uv);
     else if (vergr < 2.5) c = catmullRom(uv);
     else c = mix(catmullRom(uv), bSpline(uv), smoothstep(2.5, 4.5, vergr));
-    c.rgb = mix(meer, c.rgb, c.a); c.a = 1.0;
-    // weicher Rand (4 % je Seite) ins Meer
-    vec2 r = smoothstep(vec2(0.0), vec2(0.04), uv) * smoothstep(vec2(0.0), vec2(0.04), 1.0 - uv);
-    c.rgb = mix(meer, c.rgb, r.x * r.y);
+    vec3 b = c.rgb * regler.x;
+    b = (b - 0.5) * regler.y + 0.5;
+    float l = dot(b, vec3(0.2126, 0.7152, 0.0722));
+    b = clamp(mix(vec3(l), b, regler.z), 0.0, 1.0);
+    // Landmaske (weich) und ein schmaler Auslauf am Bildrand
+    float m = texture(maske, uv).r;
+    vec2 r = smoothstep(vec2(0.0), vec2(0.025), uv) * smoothstep(vec2(0.0), vec2(0.025), 1.0 - uv);
+    g = mix(grund, b, m * r.x * r.y * c.a);
   }
-  vec3 g = c.rgb * regler.x;
-  g = (g - 0.5) * regler.y + 0.5;
-  float l = dot(g, vec3(0.2126, 0.7152, 0.0722));
-  g = mix(vec3(l), g, regler.z);
-  farbe = vec4(clamp(g, 0.0, 1.0), 1.0);
+  farbe = vec4(g, 1.0);
 }`;
 
-/** Meerfarbe (Mittel des Bildrands) und die Landflaeche (Anteil 0..1) aus einer kleinen Kopie des Bildes. */
-function vermessen(img: HTMLImageElement): Pick<BildInfo, 'meer' | 'land'> {
-  const N = 128; const c = document.createElement('canvas'); c.width = N; c.height = N;
+/** Land, Hauptinsel und weiche Landmaske aus einer kleinen Kopie des Bildes (siehe oben). */
+const N = 256;
+export function vermessen(img: CanvasImageSource): Pick<BildInfo, 'land' | 'maske'> {
+  const c = document.createElement('canvas'); c.width = N; c.height = N;
   const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(img, 0, 0, N, N);
   const d = g.getImageData(0, 0, N, N).data;
-  let sr = 0, sg = 0, sb = 0, n = 0;
-  for (let i = 0; i < N; i += 1) for (const [x, y] of [[i, 1], [i, N - 2], [1, i], [N - 2, i]]) { const k = (y * N + x) * 4; sr += d[k]; sg += d[k + 1]; sb += d[k + 2]; n += 1; }
-  const meer: [number, number, number] = [sr / n / 255, sg / n / 255, sb / n / 255];
-  // Land je Spalte/Zeile zaehlen; Rauschen (einzelne Punkte) und Weiss (Wolken-Deko am Bildrand) zaehlen nicht
-  const sp = new Array<number>(N).fill(0); const ze = new Array<number>(N).fill(0);
-  for (let y = 0; y < N; y += 1) for (let x = 0; x < N; x += 1) {
-    const k = (y * N + x) * 4; const R = d[k], G = d[k + 1], B = d[k + 2];
-    // Wasser ist deutlich blauer als rot und mindestens so blau wie gruen (wie app/bilder/[datei] auf main) - alles andere ist Land
-    if (B > R + 25 && B > G - 10) continue;
-    if (Math.abs(R - meer[0] * 255) + Math.abs(G - meer[1] * 255) + Math.abs(B - meer[2] * 255) < 40) continue;
-    if (Math.min(R, G, B) > 205) continue;
-    sp[x] += 1; ze[y] += 1;
+  // Wasser: deutlich blau (wie app/bilder/[datei] auf main) UND kraeftig gefaerbt - helle, blasse Flaechen (Wolken, Nebel, Schnee) sind Land
+  const land = new Uint8Array(N * N);
+  for (let i = 0; i < N * N; i += 1) {
+    const R = d[i * 4], G = d[i * 4 + 1], B = d[i * 4 + 2];
+    const hi = Math.max(R, G, B); const sat = hi ? (hi - Math.min(R, G, B)) / hi : 0;
+    land[i] = B > R + 25 && B > G - 10 && sat > 0.28 ? 0 : 1;
   }
-  const erst = (a: number[]) => a.findIndex((v) => v >= 2); const letzt = (a: number[]) => N - 1 - [...a].reverse().findIndex((v) => v >= 2);
-  const l = erst(sp), r = letzt(sp), o = erst(ze), u = letzt(ze);
-  return { meer, land: l >= 0 && o >= 0 && r > l && u > o ? { l: l / N, o: o / N, r: (r + 1) / N, u: (u + 1) / N } : null };
+  // zusammenhaengende Flaechen (4er-Nachbarschaft)
+  const nr = new Int32Array(N * N).fill(-1); const groesse: number[] = []; const stapel: number[] = [];
+  for (let i = 0; i < N * N; i += 1) {
+    if (!land[i] || nr[i] >= 0) continue;
+    const k = groesse.length; let n = 0; nr[i] = k; stapel.push(i);
+    while (stapel.length) {
+      const j = stapel.pop()!; n += 1; const x = j % N; const y = (j / N) | 0;
+      for (const q of [x > 0 ? j - 1 : -1, x < N - 1 ? j + 1 : -1, y > 0 ? j - N : -1, y < N - 1 ? j + N : -1]) if (q >= 0 && land[q] && nr[q] < 0) { nr[q] = k; stapel.push(q); }
+    }
+    groesse.push(n);
+  }
+  const groesste = groesse.length ? Math.max(...groesse) : 0;
+  const haupt = groesse.indexOf(groesste);
+  // Abstand zur Flaeche (zwei Durchgaenge, Schachbrett-Abstand 1 / 1,4)
+  const INF = 1e9; const D = Math.SQRT2;
+  const abstand = (drin: (i: number) => boolean) => {
+    const ab = new Float32Array(N * N);
+    for (let i = 0; i < N * N; i += 1) ab[i] = drin(i) ? 0 : INF;
+    for (let y = 0; y < N; y += 1) for (let x = 0; x < N; x += 1) {
+      const i = y * N + x; let v = ab[i];
+      if (x > 0) v = Math.min(v, ab[i - 1] + 1); if (y > 0) v = Math.min(v, ab[i - N] + 1);
+      if (x > 0 && y > 0) v = Math.min(v, ab[i - N - 1] + D); if (x < N - 1 && y > 0) v = Math.min(v, ab[i - N + 1] + D);
+      ab[i] = v;
+    }
+    for (let y = N - 1; y >= 0; y -= 1) for (let x = N - 1; x >= 0; x -= 1) {
+      const i = y * N + x; let v = ab[i];
+      if (x < N - 1) v = Math.min(v, ab[i + 1] + 1); if (y < N - 1) v = Math.min(v, ab[i + N] + 1);
+      if (x < N - 1 && y < N - 1) v = Math.min(v, ab[i + N + 1] + D); if (x > 0 && y < N - 1) v = Math.min(v, ab[i + N - 1] + D);
+      ab[i] = v;
+    }
+    return ab;
+  };
+  // Hauptinsel und, was nah an ihr liegt (vorgelagerte Inselchen, Stege); weit draussen (Starter-Insel) bleibt weg
+  const zurHaupt = abstand((i) => nr[i] === haupt);
+  const naechst = new Float32Array(groesse.length).fill(INF);
+  for (let i = 0; i < N * N; i += 1) if (nr[i] >= 0) naechst[nr[i]] = Math.min(naechst[nr[i]], zurHaupt[i]);
+  const behalten = groesse.map((n, k) => k === haupt || (n >= 3 && naechst[k] <= NAH * N));
+  let l = N, o = N, r = -1, u = -1;
+  for (let i = 0; i < N * N; i += 1) {
+    if (nr[i] < 0 || !behalten[nr[i]]) continue;
+    const x = i % N; const y = (i / N) | 0; l = Math.min(l, x); r = Math.max(r, x); o = Math.min(o, y); u = Math.max(u, y);
+  }
+  const ab = abstand((i) => nr[i] >= 0 && behalten[nr[i]]);
+  const maske = document.createElement('canvas'); maske.width = N; maske.height = N;
+  const mg = maske.getContext('2d')!; const md = mg.createImageData(N, N);
+  const a0 = RAND_VOLL * N; const a1 = RAND_AUS * N;
+  for (let i = 0; i < N * N; i += 1) {
+    const t = Math.min(1, Math.max(0, (ab[i] - a0) / (a1 - a0))); const v = groesste ? Math.round(255 * (1 - t * t * (3 - 2 * t))) : 255;
+    md.data[i * 4] = v; md.data[i * 4 + 1] = v; md.data[i * 4 + 2] = v; md.data[i * 4 + 3] = 255;
+  }
+  mg.putImageData(md, 0, 0);
+  return { maske, land: r > l && u > o ? { l: l / N, o: o / N, r: (r + 1) / N, u: (u + 1) / N } : null };
 }
 
 const BILDER = new Map<string, Promise<{ img: HTMLImageElement; info: BildInfo }>>();
@@ -97,7 +153,10 @@ export function bildLaden(src: string) {
   let p = BILDER.get(src);
   if (!p) {
     p = (async () => {
-      const img = new Image(); img.decoding = 'async'; img.src = src; await img.decode();
+      const img = new Image(); img.decoding = 'async';
+      // decode() lehnt manche grossen Bilder ab, obwohl sie laden - dann auf onload warten
+      await new Promise<void>((ok, fehler) => { img.onload = () => ok(); img.onerror = () => fehler(new Error('Bild')); img.src = src; });
+      await img.decode().catch(() => {});
       return { img, info: { breite: img.naturalWidth, hoehe: img.naturalHeight, ...vermessen(img) } };
     })();
     p.catch(() => BILDER.delete(src));
@@ -106,20 +165,23 @@ export function bildLaden(src: string) {
   return p;
 }
 
-interface Props { src: string; sicht: Sicht; kante: number; filter: { hell: number; kontrast: number; saett: number }; geladen: (info: BildInfo) => void }
+interface Props { src: string; sicht: Sicht; kante: number; filter: { hell: number; kontrast: number; saett: number }; geladen: (info: BildInfo) => void; fehler?: () => void }
 
-export default function KartenLeinwand({ src, sicht, kante, filter, geladen }: Props) {
+export default function KartenLeinwand({ src, sicht, kante, filter, geladen, fehler }: Props) {
   const leinwand = useRef<HTMLCanvasElement>(null);
-  const gl = useRef<{ g: WebGL2RenderingContext; prog: WebGLProgram; tex: WebGLTexture; u: Record<string, WebGLUniformLocation | null> } | null>(null);
+  const gl = useRef<{ g: WebGL2RenderingContext; prog: WebGLProgram; tex: WebGLTexture; texMaske: WebGLTexture; u: Record<string, WebGLUniformLocation | null> } | null>(null);
   const [ohneGl, setOhneGl] = useState(false);
   const [bild, setBild] = useState<{ src: string; img: HTMLImageElement; info: BildInfo } | null>(null);
   const [groesse, setGroesse] = useState({ b: 0, h: 0, dpr: 1 });
   const geladenRef = useRef(geladen); geladenRef.current = geladen;
+  const fehlerRef = useRef(fehler); fehlerRef.current = fehler;
 
-  // Bild laden
+  // Bild laden - waehrenddessen bleibt die alte Insel NICHT stehen (Betreiber 6.12.2026: "Umschalten geht bei manchen Reload-Inseln nicht" -
+  // es dauerte nur, bis das grosse Bild da war, und so lange sah man die vorige Insel)
   useEffect(() => {
     let weg = false;
-    bildLaden(src).then(({ img, info }) => { if (weg) return; setBild({ src, img, info }); geladenRef.current(info); }).catch(() => {});
+    setBild((b) => (b && b.src !== src ? null : b));
+    bildLaden(src).then(({ img, info }) => { if (weg) return; setBild({ src, img, info }); geladenRef.current(info); }).catch(() => { if (!weg) fehlerRef.current?.(); });
     return () => { weg = true; };
   }, [src]);
 
@@ -134,9 +196,9 @@ export default function KartenLeinwand({ src, sicht, kante, filter, geladen }: P
     g.useProgram(prog);
     const buf = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, buf); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), g.STATIC_DRAW);
     const ort = g.getAttribLocation(prog, 'p'); g.enableVertexAttribArray(ort); g.vertexAttribPointer(ort, 2, g.FLOAT, false, 0, 0);
-    const tex = g.createTexture()!;
-    const u = Object.fromEntries(['bild', 'texGroesse', 'leinwand', 'dpr', 'sicht', 'regler', 'meer'].map((n) => [n, g.getUniformLocation(prog, n)]));
-    gl.current = { g, prog, tex, u };
+    const tex = g.createTexture()!; const texMaske = g.createTexture()!;
+    const u = Object.fromEntries(['bild', 'maske', 'texGroesse', 'leinwand', 'dpr', 'sicht', 'regler', 'grund'].map((n) => [n, g.getUniformLocation(prog, n)]));
+    gl.current = { g, prog, tex, texMaske, u };
     const verloren = (e: Event) => { e.preventDefault(); setOhneGl(true); };
     c.addEventListener('webglcontextlost', verloren);
     return () => { c.removeEventListener('webglcontextlost', verloren); gl.current = null; };
@@ -153,7 +215,12 @@ export default function KartenLeinwand({ src, sicht, kante, filter, geladen }: P
   const texFuer = useRef<string | null>(null);
   useEffect(() => {
     const x = gl.current; if (!x || !bild || texFuer.current === bild.src) return;
-    const { g, tex } = x;
+    const { g, tex, texMaske } = x;
+    g.activeTexture(g.TEXTURE1); g.bindTexture(g.TEXTURE_2D, texMaske);
+    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, bild.info.maske);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+    g.activeTexture(g.TEXTURE0);
     g.bindTexture(g.TEXTURE_2D, tex);
     g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, bild.img);
@@ -166,24 +233,33 @@ export default function KartenLeinwand({ src, sicht, kante, filter, geladen }: P
 
   // Zeichnen (ein Rechteck, bei jeder Aenderung der Sicht)
   useEffect(() => {
-    const x = gl.current; const c = leinwand.current; if (!x || !c || !bild || !groesse.b) return;
+    const x = gl.current; const c = leinwand.current; if (!x || !c || !groesse.b) return;
     const { g, u } = x;
     const W = Math.round(groesse.b * groesse.dpr); const H = Math.round(groesse.h * groesse.dpr);
     if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
     g.viewport(0, 0, W, H);
-    g.uniform1i(u.bild, 0); g.uniform2f(u.texGroesse, bild.info.breite, bild.info.hoehe); g.uniform2f(u.leinwand, W, H); g.uniform1f(u.dpr, groesse.dpr);
+    if (!bild || texFuer.current !== bild.src) { g.clearColor(HINTERGRUND[0] / 255, HINTERGRUND[1] / 255, HINTERGRUND[2] / 255, 1); g.clear(g.COLOR_BUFFER_BIT); return; }
+    g.uniform1i(u.bild, 0); g.uniform1i(u.maske, 1); g.uniform2f(u.texGroesse, bild.info.breite, bild.info.hoehe); g.uniform2f(u.leinwand, W, H); g.uniform1f(u.dpr, groesse.dpr);
     g.uniform3f(u.sicht, sicht.tx, sicht.ty, kante); g.uniform3f(u.regler, filter.hell / 100, filter.kontrast / 100, filter.saett / 100);
-    g.uniform3f(u.meer, ...bild.info.meer);
+    g.uniform3f(u.grund, HINTERGRUND[0] / 255, HINTERGRUND[1] / 255, HINTERGRUND[2] / 255);
     g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
   }, [bild, groesse, sicht, kante, filter]);
 
-  const meer = bild ? `rgb(${bild.info.meer.map((v) => Math.round(v * 255)).join(',')})` : '#0d5197';
+  const grund = `rgb(${HINTERGRUND.join(',')})`;
+  // ohne WebGL: dieselbe Maske als CSS-Maske (Deckkraft statt Helligkeit)
+  const cssMaske = useMemo(() => {
+    if (!ohneGl || !bild) return null;
+    const m = bild.info.maske; const c = document.createElement('canvas'); c.width = m.width; c.height = m.height;
+    const g = c.getContext('2d')!; g.drawImage(m, 0, 0); const d = g.getImageData(0, 0, c.width, c.height);
+    for (let i = 0; i < d.data.length; i += 4) { d.data[i + 3] = d.data[i]; d.data[i] = 255; d.data[i + 1] = 255; d.data[i + 2] = 255; }
+    g.putImageData(d, 0, 0); return `url(${c.toDataURL()})`;
+  }, [ohneGl, bild]);
   if (ohneGl) {
     return (
-      <div className="absolute inset-0 overflow-hidden" style={{ background: meer }}>
-        {bild && <img src={bild.src} alt="" draggable={false} className="absolute left-0 top-0 max-w-none origin-top-left" style={{ width: kante, height: kante, transform: `translate(${sicht.tx}px, ${sicht.ty}px)`, filter: `brightness(${filter.hell}%) contrast(${filter.kontrast}%) saturate(${filter.saett}%)` }} />}
+      <div className="absolute inset-0 overflow-hidden" style={{ background: grund }}>
+        {bild && <img src={bild.src} alt="" draggable={false} className="absolute left-0 top-0 max-w-none origin-top-left" style={{ width: kante, height: kante, transform: `translate(${sicht.tx}px, ${sicht.ty}px)`, filter: `brightness(${filter.hell}%) contrast(${filter.kontrast}%) saturate(${filter.saett}%)`, ...(cssMaske ? { maskImage: cssMaske, WebkitMaskImage: cssMaske, maskSize: '100% 100%', WebkitMaskSize: '100% 100%' } : {}) }} />}
       </div>
     );
   }
-  return <canvas ref={leinwand} className="absolute inset-0 h-full w-full" style={{ background: meer }} aria-label="Map" role="img" />;
+  return <canvas ref={leinwand} className="absolute inset-0 h-full w-full" style={{ background: grund }} aria-label="Map" role="img" />;
 }

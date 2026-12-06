@@ -15,8 +15,8 @@ import { RELOAD_INSELN } from '../../admin/port/app/replays/inselKarten';
  *   Beides kommt aus /api/karten-bild (oeffentlich: { karten, inseln }).
  *
  * Weltausschnitt je Insel (Weltkoordinate in cm -> Bild): Battle Royale wie lib/zonenKarte auf main (BR_RAHMEN je Saison, neuere noch nicht
- * gemessene Saisons den der juengsten gemessenen, aeltere die alte Annahme -135.000..+135.000); Reload nur, wo geeicht (RELOAD_INSELN, heute
- * Nitemare Island). Ohne Rahmen zeigt die Insel nur ihr Bild (keine Marker, keine Koordinaten).
+ * gemessene Saisons den der juengsten gemessenen, aeltere die alte Annahme -135.000..+135.000); Reload nur, wo geeicht (RELOAD_INSELN: Nitemare
+ * Island; RELOAD_HUB unten: Surf City). Ohne Rahmen zeigt die Insel nur ihr Bild (keine Marker, keine Koordinaten).
  */
 
 export interface Rahmen { x0: number; y0: number; spanne: number }
@@ -33,7 +33,19 @@ export interface Insel {
   saison?: number;
   /** die Insel von heute */
   heute?: boolean;
+  /** Schluessel unserer Replay-Truhen (karte/kisten/<schluessel>.json): "br-s44", "reload-SourSpawn" ... */
+  kisten?: string;
 }
+
+/*
+ * Weltausschnitt weiterer Reload-Inseln, hier im Hub an unseren eigenen Replays geeicht (6.12.2026; RELOAD_INSELN auf main kennt nur Nitemare):
+ *   Surf City (PiperBoot): 84 Games der Reload ZB Duos Cash Cups (S43), 31.000 Truhen und die Spielerorte gegen die Landflaeche des Bildes
+ *   (2.048 px) - Gittersuche ueber Mitte und Spanne: 91 % der Spielerorte und 95 % der Truhen auf Land, die Orte decken 70 % der Insel ab;
+ *   Truhen fallen auf Haeuser und Orte, die Spieler reichen bis an die Kueste. Genauigkeit ~1 % der Spanne (rund 10-20 px im Bild).
+ */
+const RELOAD_HUB: Record<string, Rahmen> = {
+  PiperBoot: { x0: -104_150, y0: -120_000, spanne: 208_300 },
+};
 
 const BR_STANDARD: Rahmen = { x0: -135_000, y0: -135_000, spanne: 270_000 };
 const JUENGSTE_GEMESSEN = Math.max(...Object.keys(BR_RAHMEN).map(Number));
@@ -88,10 +100,10 @@ function inselnLaden(): Promise<InselDaten> {
     for (const n of saisons) {
       const id = zuordnung[`BR:S${n}`];
       if (n === heuteIst) {
-        liste.push({ id: `br-s${n}`, gruppe: 'Battle Royale', name: `Season ${n}`, unter: 'Current island', bild: '/bilder/karte-leer.png', rahmen: brRahmen(n), saison: n, heute: true });
+        liste.push({ id: `br-s${n}`, gruppe: 'Battle Royale', name: `Season ${n}`, unter: 'Current island', bild: '/bilder/karte-leer.png', rahmen: brRahmen(n), saison: n, heute: true, kisten: `br-s${n}` });
         continue;
       }
-      liste.push({ id: `br-s${n}`, gruppe: 'Battle Royale', name: `Season ${n}`, unter: kapitel(titelVon(id)), bild: `/bilder/karte-s${n}.png`, rahmen: brRahmen(n), saison: n });
+      liste.push({ id: `br-s${n}`, gruppe: 'Battle Royale', name: `Season ${n}`, unter: kapitel(titelVon(id)), bild: `/bilder/karte-s${n}.png`, rahmen: brRahmen(n), saison: n, kisten: `br-s${n}` });
     }
 
     // Reload, Blitz und alles andere
@@ -103,8 +115,8 @@ function inselnLaden(): Promise<InselDaten> {
       const g = grundId(k.id); if (gesehen.has(g)) continue; gesehen.add(g);
       const gruppe: InselGruppe = /^reload/i.test(k.titel) ? 'Reload' : /^blitz/i.test(k.titel) ? 'Blitz' : 'Other';
       const code = codeVon.get(k.id);
-      const geeicht = code ? RELOAD_INSELN[code] : undefined;
-      liste.push({ id: g, gruppe, name: ohneZusatz(k.titel) || k.titel, bild: `/bilder/karten/${encodeURIComponent(k.id)}.png`, rahmen: geeicht ? { x0: geeicht.x0, y0: geeicht.y0, spanne: geeicht.spanne } : null });
+      const geeicht = code ? RELOAD_INSELN[code] ?? RELOAD_HUB[code] : undefined;
+      liste.push({ id: g, gruppe, name: ohneZusatz(k.titel) || k.titel, bild: `/bilder/karten/${encodeURIComponent(k.id)}.png`, rahmen: geeicht ? { x0: geeicht.x0, y0: geeicht.y0, spanne: geeicht.spanne } : null, ...(code && geeicht ? { kisten: `reload-${code}` } : {}) });
     }
     const rang = (i: Insel) => INSEL_GRUPPEN.indexOf(i.gruppe);
     liste.sort((a, b) => rang(a) - rang(b) || (a.gruppe === 'Battle Royale' ? 0 : a.name.localeCompare(b.name)));

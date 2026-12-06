@@ -6,9 +6,16 @@ import { Kipp, Regler } from './teileA';
 import { Abzeichen, EBENEN, GRUPPEN_KARTE, NUR_LOKAL, SymbolVorlagen, chanceVon, ebeneVon, symbolBild, typVon, useOriginalSymbole } from './kartenSymbole';
 import { MeineZeichnungen, Strich, TextBlase, ZeichenAktionen, ZeichenEbene, ZeichenLeiste, zeichneFormen, useZeichnen, type Zeichnung } from './Zeichnen';
 import { waffeVon } from './waffenNamen';
-import KartenLeinwand, { bildLaden, type BildInfo, type Sicht } from './karte/KartenLeinwand';
+import KartenLeinwand, { HINTERGRUND, bildLaden, type BildInfo, type Sicht } from './karte/KartenLeinwand';
 import { INSEL_GRUPPEN, benannt, orteVon, useInseln, type Insel, type Rahmen } from './karte/inseln';
 import kistenDatei from './karte/kisten-aus-replays.json?url';
+// Truhen je Insel aus unseren Cup-Replays (tools/kisten-aus-replays.mjs): jede Datei dort gilt von selbst fuer die Insel mit demselben Schluessel.
+const KISTEN_DATEIEN = import.meta.glob('./karte/kisten/*.json', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
+function kistenAdresse(insel: Insel | null | undefined): string | null {
+  if (!insel?.rahmen || !insel.kisten) return null;
+  return KISTEN_DATEIEN[`./karte/kisten/${insel.kisten}.json`] ?? (insel.kisten === 'br-s43' ? kistenDatei : null);
+}
+const BEUTE_GELADEN = new Map<string, Promise<BeuteDatei>>();
 import { kistenZusammenfassen } from './karte/kistenZusammenfassen';
 
 /*
@@ -24,6 +31,9 @@ import { kistenZusammenfassen } from './karte/kistenZusammenfassen';
  * Daten je Insel (nur, wo wir sie haben - Marker nur auf Inseln mit Weltausschnitt):
  *   - Truhen und Munitionskisten: unsere eigenen Cup-Replays (karte/kisten-aus-replays.json, Saison 43: wo Spieler in mindestens 3 von 80 Spielen
  *     eine Truhe/Kiste geoeffnet haben - ungefaehre Lage, nie geoeffnete fehlen; Punkte einer Truhe zusammengefasst, siehe karte/kistenZusammenfassen). Eigene Daten, gehen mit in den V2-Bau.
+ *     Weitere Inseln (6.12.2026): karte/kisten/<schluessel>.json aus tools/kisten-aus-replays.mjs - "reload-SourSpawn" (Nitemare, 217 Games FNCS Solo
+ *     Reload), "reload-PiperBoot" (Surf City, 84 Games Reload ZB Duos Cash Cups), "br-s44" sobald es S44-Replays mit Truhen gibt. Jede Datei dort
+ *     gilt von selbst fuer die Insel mit demselben Schluessel (inseln.ts: kisten). Reload: Punkte ausserhalb der gezeigten Insel (Startinsel) fallen weg.
  *   - Orte: Epics Ortspunkte ueber /api/fortnite-map (heute) bzw. ?saison=N (eingefroren).
  *   - NUR LOKAL (nie online, nie im Repo, Betreiber-Regel): /hub-daten/objekte.json aus dem Export der Spieldateien (alle Objektarten mit
  *     Spawn-Chance, Format { objekte: [{ typ, x, y, z, x2?, y2?, chance?, name?, gruppe? }] }) fuer die Insel von heute, die Original-Symbole
@@ -46,7 +56,7 @@ const MIN_SPIELE = 3;
 const MAX_VERGROESSERUNG = 6;
 const GRID = 10; const SPALTEN = 'ABCDEFGHIJ';
 const ORT_RAND = '1px 0 0 #05070c, -1px 0 0 #05070c, 0 1px 0 #05070c, 0 -1px 0 #05070c, 1px 1px 0 #05070c, -1px 1px 0 #05070c, 1px -1px 0 #05070c, -1px -1px 0 #05070c, 0 2px 4px rgba(0,0,0,0.6)';
-const STAPEL_GELB = '#ffe11a';
+const STAPEL_GELB = '#ffd21a';
 const DREI_D = '/hub-daten/3d/index.html';
 const START_EINST = { gruppieren: true, groesse: 100, deckkraft: 100, text: 100, hell: 100, kontrast: 100, saett: 100 };
 const MUNITION: Record<string, string> = {
@@ -103,13 +113,31 @@ export default function Karte() {
       if (!Array.isArray(j)) setExportStand({ build: typeof j?.build === 'string' ? j.build : undefined, am: typeof j?.exportedAt === 'string' ? j.exportedAt : undefined, probe: j?.probe ? String(j.hinweis ?? 'Sample data') : undefined });
     }).catch(() => setExportRoh([]));
   }, []);
-  // Truhen aus unseren Cup-Replays (erst der Stand der Ablage, sonst die mitgebaute Datei)
-  const [beute, setBeute] = useState<BeuteDatei | null>(null);
-  const brauchtBeute = !!insel?.saison && !!insel.rahmen;
+  const [bildInfo, setBildInfo] = useState<{ src: string; info: BildInfo } | null>(null);
+  const [bildFehler, setBildFehler] = useState<string | null>(null);
+  // Truhen aus unseren Cup-Replays, je Insel eine Datei (S43 lokal erst der Stand der Ablage, sonst die mitgebaute Datei)
+  const beuteAdresse = kistenAdresse(insel);
+  const [beuteRoh, setBeuteRoh] = useState<{ adresse: string; datei: BeuteDatei } | null>(null);
   useEffect(() => {
-    if (!brauchtBeute || beute) return;
-    (NUR_LOKAL ? jsonLaden('/hub-daten/kisten-aus-replays.json').catch(() => jsonLaden(kistenDatei)) : jsonLaden(kistenDatei)).then((j: BeuteDatei) => setBeute({ ...j, objekte: kistenZusammenfassen((j.objekte ?? []).filter((o) => Number.isFinite(o.x) && Number.isFinite(o.y)), j.spiele ?? 0) })).catch(() => {});
-  }, [brauchtBeute, beute]);
+    if (!beuteAdresse) return undefined;
+    let weg = false;
+    let p = BEUTE_GELADEN.get(beuteAdresse);
+    if (!p) {
+      const roh: Promise<BeuteDatei> = NUR_LOKAL && beuteAdresse === kistenDatei ? jsonLaden('/hub-daten/kisten-aus-replays.json').catch(() => jsonLaden(kistenDatei)) : jsonLaden(beuteAdresse);
+      p = roh.then((j: BeuteDatei) => ({ ...j, objekte: kistenZusammenfassen((j.objekte ?? []).filter((o) => Number.isFinite(o.x) && Number.isFinite(o.y)), j.spiele ?? 0) }));
+      p.catch(() => BEUTE_GELADEN.delete(beuteAdresse!));
+      BEUTE_GELADEN.set(beuteAdresse, p);
+    }
+    p.then((datei) => { if (!weg) setBeuteRoh({ adresse: beuteAdresse, datei }); }).catch(() => {});
+    return () => { weg = true; };
+  }, [beuteAdresse]);
+  const beute = beuteRoh && beuteRoh.adresse === beuteAdresse ? beuteRoh.datei : null;
+  // Reload: was ausserhalb der gezeigten Insel liegt (die Startinsel vor dem Bus), bleibt weg - gemessen an der Landmaske des Bildes.
+  const maskeDaten = useMemo(() => {
+    if (!bildInfo || bildInfo.src !== insel?.bild || insel.gruppe !== 'Reload') return null;
+    const m = bildInfo.info.maske; const g = m.getContext('2d'); if (!g) return null;
+    return { n: m.width, d: g.getImageData(0, 0, m.width, m.height).data };
+  }, [bildInfo, insel]);
   const mitExport = !!insel?.heute && !!exportRoh?.length;
   const objekte: Objekt[] = useMemo(() => {
     const r = insel?.rahmen; if (!r) return [];
@@ -119,11 +147,16 @@ export default function Karte() {
       return { ...o, nr, fx, fy, ...(zwei ? { fx2: zwei[0], fy2: zwei[1] } : {}) };
     };
     if (mitExport) return exportRoh!.map(mit);
-    if (beute && insel?.saison === (beute.saison ?? 43)) {
-      return beute.objekte.filter((b) => b.geoeffnet >= MIN_SPIELE).map((b, i) => mit({ typ: b.typ === 'ammo_box' ? 'ammo' : 'chest', x: b.x, y: b.y, z: b.z, beute: { geoeffnet: b.geoeffnet, anteil: b.anteil, loot: b.loot } }, i));
+    if (beute) {
+      const aufLand = (o: Objekt) => {
+        if (!maskeDaten) return insel?.gruppe !== 'Reload';
+        const { n, d } = maskeDaten; const px = Math.floor(o.fx * n); const py = Math.floor(o.fy * n);
+        return px >= 0 && py >= 0 && px < n && py < n && d[(py * n + px) * 4] > 100;
+      };
+      return beute.objekte.filter((b) => b.geoeffnet >= MIN_SPIELE).map((b, i) => mit({ typ: b.typ === 'ammo_box' ? 'ammo' : 'chest', x: b.x, y: b.y, z: b.z, beute: { geoeffnet: b.geoeffnet, anteil: b.anteil, loot: b.loot } }, i)).filter(aufLand);
     }
     return [];
-  }, [insel, mitExport, exportRoh, beute]);
+  }, [insel, mitExport, exportRoh, beute, maskeDaten]);
   const ausReplays = !mitExport && objekte.length > 0;
 
   /* ---------------------------------------------- Sichtbarkeit (Kategorien) */
@@ -143,7 +176,6 @@ export default function Karte() {
   const [sicht, setSicht] = useState<Sicht>({ s: 1, tx: 0, ty: 0 });
   const basis = Math.max(1, Math.min(groesse.b, groesse.h));
   const kante = basis * sicht.s;
-  const [bildInfo, setBildInfo] = useState<{ src: string; info: BildInfo } | null>(null);
   const natur = bildInfo?.info.breite ?? 2048;
   const grenzen = useCallback((s: number) => Math.min((natur * MAX_VERGROESSERUNG) / basis, Math.max(0.45, s)), [natur, basis]);
   useEffect(() => {
@@ -175,10 +207,18 @@ export default function Karte() {
   }, [groesse, basis, grenzen]);
   const startSicht = useCallback(() => { const land = bildInfo?.info.land; return land ? sichtAuf(land.l, land.o, land.r, land.u, 0.05) : sichtAuf(0, 0, 1, 1, 0.02); }, [bildInfo, sichtAuf]);
   // Neue Insel bzw. erste Groesse: auf die Landflaeche einpassen
+  // Aendert sich die Groesse (Vollbild, Fenster, Seitenleiste), wird neu eingepasst, solange niemand die Sicht bewegt hat - sonst bleibt die Mitte
+  // stehen (Betreiber 6.12.2026: im Vollbild lag die Insel klein oben links)
   const eingepasst = useRef<string | null>(null);
+  const passend = useRef<Sicht | null>(null);
+  const vorGroesse = useRef(groesse);
   useEffect(() => {
-    if (!bildInfo || !groesse.b || !insel || bildInfo.src !== insel.bild || eingepasst.current === insel.id) return;
-    eingepasst.current = insel.id; setSicht(startSicht());
+    const alt = vorGroesse.current; vorGroesse.current = groesse;
+    if (!bildInfo || !groesse.b || !insel || bildInfo.src !== insel.bild) return;
+    if (eingepasst.current !== insel.id || sichtRef.current === passend.current) {
+      eingepasst.current = insel.id; const v = startSicht(); passend.current = v; setSicht(v); return;
+    }
+    if (alt.b && (alt.b !== groesse.b || alt.h !== groesse.h)) setSicht((v) => ({ ...v, tx: v.tx + (groesse.b - alt.b) / 2, ty: v.ty + (groesse.h - alt.h) / 2 }));
   }, [bildInfo, groesse, insel, startSicht]);
   const zoomen = useCallback((faktor: number, mx?: number, my?: number, weich = false) => {
     const v = sichtRef.current; const s = grenzen(v.s * faktor);
@@ -403,9 +443,17 @@ export default function Karte() {
       const c = document.createElement('canvas'); c.width = B * dpr; c.height = H * dpr;
       const g = c.getContext('2d')!; g.scale(dpr, dpr);
       const { img, info } = await bildLaden(insel.bild);
-      g.fillStyle = `rgb(${info.meer.map((v) => Math.round(v * 255)).join(',')})`; g.fillRect(0, 0, B, H);
-      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-      g.save(); g.filter = `brightness(${einst.hell}%) contrast(${einst.kontrast}%) saturate(${einst.saett}%)`; g.drawImage(img, sicht.tx, sicht.ty, kante, kante); g.restore();
+      g.fillStyle = `rgb(${HINTERGRUND.join(',')})`; g.fillRect(0, 0, B, H);
+      // Bild mit derselben Landmaske wie auf dem Schirm (die Maske traegt ihren Wert im Rot-Kanal -> als Deckkraft)
+      const ins = document.createElement('canvas'); ins.width = B * dpr; ins.height = H * dpr;
+      const ig = ins.getContext('2d')!; ig.scale(dpr, dpr); ig.imageSmoothingEnabled = true; ig.imageSmoothingQuality = 'high';
+      ig.filter = `brightness(${einst.hell}%) contrast(${einst.kontrast}%) saturate(${einst.saett}%)`; ig.drawImage(img, sicht.tx, sicht.ty, kante, kante); ig.filter = 'none';
+      const mk = document.createElement('canvas'); mk.width = info.maske.width; mk.height = info.maske.height;
+      const mg = mk.getContext('2d')!; mg.drawImage(info.maske, 0, 0); const md = mg.getImageData(0, 0, mk.width, mk.height);
+      for (let i = 0; i < md.data.length; i += 4) md.data[i + 3] = md.data[i];
+      mg.putImageData(md, 0, 0);
+      ig.globalCompositeOperation = 'destination-in'; ig.drawImage(mk, sicht.tx, sicht.ty, kante, kante);
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(ins, 0, 0); g.restore();
       g.globalAlpha = einst.deckkraft / 100; g.lineCap = 'round';
       for (const l of linien) {
         const o = l.liste[0]; const [x1, y1, x2, y2] = [sicht.tx + o.fx * kante, sicht.ty + o.fy * kante, sicht.tx + o.fx2! * kante, sicht.ty + o.fy2! * kante];
@@ -420,8 +468,8 @@ export default function Karte() {
         const b = zahlKreis(symbolPx, gr.liste.length);
         if (b) {
           const bx = x + b.dx; const by = y + b.dy; const r0 = b.h / 2;
-          g.beginPath(); g.roundRect(bx - b.b / 2, by - r0, b.b, b.h, r0); g.fillStyle = STAPEL_GELB; g.fill(); g.lineWidth = 1.6; g.strokeStyle = '#05070c'; g.stroke();
-          g.fillStyle = '#05070c'; g.font = `900 ${b.pt}px Inter, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(b.text, bx, by + 0.5); g.textAlign = 'start'; g.textBaseline = 'alphabetic';
+          g.beginPath(); g.roundRect(bx - b.b / 2, by - r0, b.b, b.h, b.h * 0.32); g.fillStyle = STAPEL_GELB; g.fill(); g.lineWidth = 1.7; g.strokeStyle = '#0b0904'; g.stroke();
+          g.fillStyle = '#15110a'; g.font = `900 ${b.pt}px Inter, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(b.text, bx, by + 0.5); g.textAlign = 'start'; g.textBaseline = 'alphabetic';
         }
       }
       g.globalAlpha = 1;
@@ -565,7 +613,7 @@ export default function Karte() {
         {suche && !kategorien.length && !ortTreffer.length && <p className="mt-4 px-1 text-xs text-white/45">Nothing matches “{suche}”.</p>}
       </div>
       <p className="border-t border-white/[0.07] px-4 py-2.5 text-[10.5px] leading-relaxed text-white/35">
-        {ausReplays && beute ? <>Chests &amp; ammo boxes: spots opened in ≥{MIN_SPIELE} of our {beute.spiele} Season {beute.saison ?? 43} cup replays (approximate). </> : null}
+        {ausReplays && beute ? <>Chests &amp; ammo boxes: spots opened in ≥{MIN_SPIELE} of our {beute.spiele} Season {beute.saison ?? 43} {insel?.gruppe === 'Reload' ? 'Reload ' : ''}cup replays (approximate). </> : null}
         {mitExport ? <>Objects from our own export of the game files{exportStand?.build ? ` · build ${exportStand.build.replace(/^\+\+Fortnite\+Release-/, '')}` : ''} (local only). </> : null}
         {insel?.heute && inseln?.standHeute ? <>Map {new Date(inseln.standHeute).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} · </> : null}
         Scroll to zoom, drag to move.
@@ -594,7 +642,15 @@ export default function Karte() {
           <div ref={rahmen} className={`absolute inset-0 touch-none select-none overflow-hidden ${zeichnen && z.werkzeug ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
             onPointerDown={runter} onPointerMove={bewegen} onPointerUp={hoch} onPointerCancel={hoch} onPointerLeave={() => setMaus(null)}
             onDoubleClick={(e) => { if (zeichnen && z.werkzeug) { if (z.entwurf?.a === 'polygon') z.polygonFertig(); return; } const p = lokal(e); zoomen(2, p.x, p.y, true); }}>
-            {insel && <KartenLeinwand src={insel.bild} sicht={sicht} kante={kante} filter={einst} geladen={(info) => setBildInfo({ src: insel.bild, info })} />}
+            {insel && <KartenLeinwand src={insel.bild} sicht={sicht} kante={kante} filter={einst} geladen={(info) => setBildInfo({ src: insel.bild, info })} fehler={() => setBildFehler(insel.bild)} />}
+            {insel && bildInfo?.src !== insel.bild && (
+              <div className="pointer-events-none absolute inset-0 z-[5] grid place-items-center">
+                <div className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-fl/90 px-4 py-2.5 text-sm font-semibold text-white/80 shadow-[0_16px_40px_rgba(0,0,0,0.6)] backdrop-blur">
+                  {bildFehler === insel.bild ? <>Couldn’t load the map of {insel.name}. <span className="text-white/50">Try again later.</span></>
+                    : <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/20 border-t-akz" />Loading {insel.name} …</>}
+                </div>
+              </div>
+            )}
             {/* Gitter */}
             {gitter && (
               <svg className="pointer-events-none absolute inset-0 h-full w-full">
@@ -754,8 +810,10 @@ const MarkerEbene = memo(function MarkerEbene({ gruppen, tx, ty, kante, gr, akti
             <use href={`#ks-${g.typ}`} x={x - gross / 2} y={y - gross / 2} width={gross} height={gross} />
             {b && (
               <g pointerEvents="none">
-                <rect x={x + b.dx - b.b / 2} y={y + b.dy - b.h / 2} width={b.b} height={b.h} rx={b.h / 2} fill={STAPEL_GELB} stroke="#05070c" strokeWidth={1.6} />
-                <text x={x + b.dx} y={y + b.dy + b.pt * 0.36} textAnchor="middle" fontSize={b.pt} fontWeight={900} fill="#05070c" fontFamily="Inter, system-ui, sans-serif">{b.text}</text>
+                <rect x={x + b.dx - b.b / 2} y={y + b.dy - b.h / 2 + 1.2} width={b.b} height={b.h} rx={b.h * 0.32} fill="#000" opacity={0.45} />
+                <rect x={x + b.dx - b.b / 2} y={y + b.dy - b.h / 2} width={b.b} height={b.h} rx={b.h * 0.32} fill={STAPEL_GELB} stroke="#0b0904" strokeWidth={1.7} />
+                <rect x={x + b.dx - b.b / 2 + 1.4} y={y + b.dy - b.h / 2 + 1.2} width={b.b - 2.8} height={b.h * 0.34} rx={b.h * 0.17} fill="#fff" opacity={0.28} />
+                <text x={x + b.dx} y={y + b.dy + b.pt * 0.36} textAnchor="middle" fontSize={b.pt} fontWeight={900} fill="#15110a" fontFamily="Inter, system-ui, sans-serif">{b.text}</text>
               </g>
             )}
           </g>
