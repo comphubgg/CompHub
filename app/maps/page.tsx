@@ -3068,7 +3068,7 @@ ${name}
       g.fillStyle = f.fuellung;
       g.fill();
       g.strokeStyle = f.rand;
-      g.lineWidth = 2; g.stroke();
+      g.lineWidth = G / 280; g.stroke(); // 5 px bei 1400 (vorher 2) - Rand fett wie bei Noble (Betreiber, 6.12.2026)
 
       // Dieselbe Aufteilung wie auf dem Bildschirm: die Namen fuellen die
       // Form aus und verteilen sich gleichmaessig ueber ihre Hoehe.

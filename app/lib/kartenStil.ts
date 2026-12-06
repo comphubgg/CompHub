@@ -17,8 +17,10 @@ import { kernname, ohneZierrat } from '@/lib/homoglyph';
  *     Rand #d32f2f. Sonst Schwarz mit 40 Prozent und schwarzem Rand.
  *   - Beim Ueberfahren waechst die Form um zwei Prozent und bekommt einen
  *     weichen Schein in ihrer Farbe.
- *   - Der Rand bleibt beim Zoomen gleich duenn. Der Betreiber: "clean duenn,
- *     aber nicht allzu duenn" - anderthalb Pixel.
+ *   - Der Rand bleibt beim Zoomen gleich stark. Erst "clean duenn, aber
+ *     nicht allzu duenn" (anderthalb Pixel); seit 6.12.2026 fetter wie bei
+ *     Noble Practice ("die Raender allgemein immer ein bisschen fetter"):
+ *     zweieinhalb Pixel, auf exportierten Bildern rund 5 px bei 1400.
  *
  * Die Masse, die gegen den Zoom gerechnet werden, lesen die Stile aus der
  * CSS-Variablen --z der Zoom-Ebene (siehe globals.css, .karten-name und
@@ -52,7 +54,7 @@ export function formFarbe(belegt: number, eigene?: string | null) {
   if (belegt >= 2) return { fuellung: 'rgba(255,0,0,0.4)', rand: '#d32f2f', rot: true };
   if (belegt === 1) return { fuellung: 'rgba(0,0,0,0.4)', rand: '#000', rot: false };
   // Leer: nur angedeutet, damit man sieht, wo noch Platz ist.
-  return { fuellung: 'rgba(0,0,0,0.14)', rand: 'rgba(0,0,0,0.7)', rot: false };
+  return { fuellung: 'rgba(0,0,0,0.14)', rand: 'rgba(0,0,0,0.85)', rot: false };
 }
 
 /**

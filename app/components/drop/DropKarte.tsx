@@ -246,7 +246,7 @@ function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, be
             return (
               <polygon key={f.id} points={f.punkte.map((q) => `${q.x},${q.y}`).join(' ')}
                 fill={leuchtet ? 'rgba(56,189,248,0.38)' : rot ? 'rgba(255,0,0,0.38)' : n ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.3)'}
-                stroke={leuchtet ? '#38bdf8' : rot ? '#d32f2f' : '#000'} strokeWidth={leuchtet ? 2.5 : 1.25} vectorEffect="non-scaling-stroke" />
+                stroke={leuchtet ? '#38bdf8' : rot ? '#d32f2f' : '#000'} strokeWidth={leuchtet ? 3.5 : 2.25} vectorEffect="non-scaling-stroke" />
             );
           })}
         </svg>
