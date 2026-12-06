@@ -17,10 +17,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
  * blaues Wasser ist (Wolken und Schnee zaehlen als Land); die Hauptinsel ist die groesste zusammenhaengende Flaeche, dazu, was hoechstens NAH
  * von ihr entfernt liegt. Sichtbar bleibt das Bild bis RAND_VOLL hinter der Kueste, bis RAND_AUS laeuft es aus. Kleine Inseln weit draussen (die Starter-Insel
  * der Reload-Karten) liegen damit im Dunkeln. Eingepasst wird auf die Hauptinsel (land).
+ *
+ * Nachgeschaerft 6.12.2026 (Betreiber: "the whole map area is still flat bright blue", Vorbild fortnite.gg): offenes Meer wird dunkel - die Maske
+ * hat einen zweiten Kanal (G = wie weit offenes Meer: 0 an der Kueste, 1 ab MEER_DUNKEL), der Shader zieht das Wasser dort zum Hintergrund hin.
+ * Flaches Wasser an der Kueste, Fluesse und Seen bleiben hell; der helle Saum ist schmal (RAND_VOLL/RAND_AUS kleiner). Wasser erkennt die Maske an
+ * der allgemeinen Blau-Regel UND an der Farbe des Meeres dieses Bildes (Mittel des Bildrands - gemessen je Bild).
  */
 export const HINTERGRUND: [number, number, number] = [13, 16, 24];
 /** Abstand zur Kueste (Anteil der Bildkante), bis zu dem das Bild voll sichtbar ist bzw. ganz ausgelaufen ist */
-const RAND_VOLL = 0.02; const RAND_AUS = 0.07;
+const RAND_VOLL = 0.012; const RAND_AUS = 0.05;
+/** ab diesem Abstand zur Kueste (Anteil der Bildkante) ist das Meer ganz abgedunkelt */
+const MEER_HELL = 0.003; const MEER_DUNKEL = 0.022;
 /** Inselchen bis zu diesem Abstand (Anteil der Bildkante) gehoeren zur Hauptinsel */
 const NAH = 0.045;
 
@@ -74,7 +81,10 @@ void main() {
     float l = dot(b, vec3(0.2126, 0.7152, 0.0722));
     b = clamp(mix(vec3(l), b, regler.z), 0.0, 1.0);
     // Landmaske (weich) und ein schmaler Auslauf am Bildrand
-    float m = texture(maske, uv).r;
+    vec2 mw = texture(maske, uv).rg;
+    float m = mw.x;
+    // offenes Meer abdunkeln (zum Hintergrund hin, leicht blaugrau), flaches Wasser an der Kueste bleibt
+    b = mix(b, grund, 0.72 * mw.y);
     vec2 r = smoothstep(vec2(0.0), vec2(0.025), uv) * smoothstep(vec2(0.0), vec2(0.025), 1.0 - uv);
     g = mix(grund, b, m * r.x * r.y * c.a);
   }
@@ -88,11 +98,20 @@ export function vermessen(img: CanvasImageSource): Pick<BildInfo, 'land' | 'mask
   const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(img, 0, 0, N, N);
   const d = g.getImageData(0, 0, N, N).data;
   // Wasser: deutlich blau (wie app/bilder/[datei] auf main) UND kraeftig gefaerbt - helle, blasse Flaechen (Wolken, Nebel, Schnee) sind Land
+  // Die Meeresfarbe dieses Bildes: Mittel der blauen Punkte am Bildrand (fast immer offenes Meer)
+  let mr = 0, mgr = 0, mb = 0, mn = 0;
+  for (let k = 0; k < N; k += 1) for (const i of [k, (N - 1) * N + k, k * N, k * N + N - 1]) {
+    const R = d[i * 4], G = d[i * 4 + 1], B = d[i * 4 + 2];
+    if (B > R + 15 && B > G - 20) { mr += R; mgr += G; mb += B; mn += 1; }
+  }
+  const meer = mn > N ? [mr / mn, mgr / mn, mb / mn] : null;
   const land = new Uint8Array(N * N);
   for (let i = 0; i < N * N; i += 1) {
     const R = d[i * 4], G = d[i * 4 + 1], B = d[i * 4 + 2];
     const hi = Math.max(R, G, B); const sat = hi ? (hi - Math.min(R, G, B)) / hi : 0;
-    land[i] = B > R + 25 && B > G - 10 && sat > 0.28 ? 0 : 1;
+    const blau = B > R + 25 && B > G - 10 && sat > 0.28;
+    const wieMeer = meer !== null && Math.abs(R - meer[0]) + Math.abs(G - meer[1]) + Math.abs(B - meer[2]) < 45;
+    land[i] = blau || wieMeer ? 0 : 1;
   }
   // zusammenhaengende Flaechen (4er-Nachbarschaft)
   const nr = new Int32Array(N * N).fill(-1); const groesse: number[] = []; const stapel: number[] = [];
@@ -139,13 +158,27 @@ export function vermessen(img: CanvasImageSource): Pick<BildInfo, 'land' | 'mask
   const ab = abstand((i) => nr[i] >= 0 && behalten[nr[i]]);
   const maske = document.createElement('canvas'); maske.width = N; maske.height = N;
   const mg = maske.getContext('2d')!; const md = mg.createImageData(N, N);
-  const a0 = RAND_VOLL * N; const a1 = RAND_AUS * N;
+  const a0 = RAND_VOLL * N; const a1 = RAND_AUS * N; const w0 = MEER_HELL * N; const w1 = MEER_DUNKEL * N;
+  const glatt = (t: number) => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
   for (let i = 0; i < N * N; i += 1) {
-    const t = Math.min(1, Math.max(0, (ab[i] - a0) / (a1 - a0))); const v = groesste ? Math.round(255 * (1 - t * t * (3 - 2 * t))) : 255;
-    md.data[i * 4] = v; md.data[i * 4 + 1] = v; md.data[i * 4 + 2] = v; md.data[i * 4 + 3] = 255;
+    const v = groesste ? Math.round(255 * (1 - glatt((ab[i] - a0) / (a1 - a0)))) : 255;
+    // offenes Meer: nur Wasser (nicht Land), je weiter von der Kueste, desto dunkler
+    const w = groesste && !land[i] ? Math.round(255 * glatt((ab[i] - w0) / (w1 - w0))) : 0;
+    md.data[i * 4] = v; md.data[i * 4 + 1] = w; md.data[i * 4 + 2] = 0; md.data[i * 4 + 3] = 255;
   }
   mg.putImageData(md, 0, 0);
   return { maske, land: r > l && u > o ? { l: l / N, o: o / N, r: (r + 1) / N, u: (u + 1) / N } : null };
+}
+
+/** Der Schleier ueber offenem Meer (Hintergrundfarbe, Deckkraft aus dem G-Kanal der Maske) - wie im Shader, fuer PNG-Export und <img>-Ersatz. */
+const MEER_DECKKRAFT = 0.72;
+export function meerSchleier(maske: HTMLCanvasElement): HTMLCanvasElement {
+  const c = document.createElement('canvas'); c.width = maske.width; c.height = maske.height;
+  const g = c.getContext('2d')!; g.drawImage(maske, 0, 0); const d = g.getImageData(0, 0, c.width, c.height);
+  for (let i = 0; i < d.data.length; i += 4) {
+    d.data[i + 3] = Math.round(d.data[i + 1] * MEER_DECKKRAFT); d.data[i] = HINTERGRUND[0]; d.data[i + 1] = HINTERGRUND[1]; d.data[i + 2] = HINTERGRUND[2];
+  }
+  g.putImageData(d, 0, 0); return c;
 }
 
 const BILDER = new Map<string, Promise<{ img: HTMLImageElement; info: BildInfo }>>();
@@ -252,12 +285,13 @@ export default function KartenLeinwand({ src, sicht, kante, filter, geladen, feh
     const m = bild.info.maske; const c = document.createElement('canvas'); c.width = m.width; c.height = m.height;
     const g = c.getContext('2d')!; g.drawImage(m, 0, 0); const d = g.getImageData(0, 0, c.width, c.height);
     for (let i = 0; i < d.data.length; i += 4) { d.data[i + 3] = d.data[i]; d.data[i] = 255; d.data[i + 1] = 255; d.data[i + 2] = 255; }
-    g.putImageData(d, 0, 0); return `url(${c.toDataURL()})`;
+    g.putImageData(d, 0, 0); return { maske: `url(${c.toDataURL()})`, meer: `url(${meerSchleier(m).toDataURL()})` };
   }, [ohneGl, bild]);
   if (ohneGl) {
     return (
       <div className="absolute inset-0 overflow-hidden" style={{ background: grund }}>
-        {bild && <img src={bild.src} alt="" draggable={false} className="absolute left-0 top-0 max-w-none origin-top-left" style={{ width: kante, height: kante, transform: `translate(${sicht.tx}px, ${sicht.ty}px)`, filter: `brightness(${filter.hell}%) contrast(${filter.kontrast}%) saturate(${filter.saett}%)`, ...(cssMaske ? { maskImage: cssMaske, WebkitMaskImage: cssMaske, maskSize: '100% 100%', WebkitMaskSize: '100% 100%' } : {}) }} />}
+        {bild && <img src={bild.src} alt="" draggable={false} className="absolute left-0 top-0 max-w-none origin-top-left" style={{ width: kante, height: kante, transform: `translate(${sicht.tx}px, ${sicht.ty}px)`, filter: `brightness(${filter.hell}%) contrast(${filter.kontrast}%) saturate(${filter.saett}%)`, ...(cssMaske ? { maskImage: cssMaske.maske, WebkitMaskImage: cssMaske.maske, maskSize: '100% 100%', WebkitMaskSize: '100% 100%' } : {}) }} />}
+        {bild && cssMaske && <div className="pointer-events-none absolute left-0 top-0 origin-top-left" style={{ width: kante, height: kante, transform: `translate(${sicht.tx}px, ${sicht.ty}px)`, backgroundImage: cssMaske.meer, backgroundSize: '100% 100%' }} />}
       </div>
     );
   }

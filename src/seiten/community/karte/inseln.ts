@@ -33,7 +33,8 @@ export interface Insel {
   saison?: number;
   /** die Insel von heute */
   heute?: boolean;
-  /** Schluessel unserer Replay-Truhen (karte/kisten/<schluessel>.json): "br-s44", "reload-SourSpawn" ... */
+  /** Schluessel unserer Replay-Truhen (karte/kisten/<schluessel>.json): "br-s44", "reload-SourSpawn" ... - Reload auch ohne gemessenen Rahmen: dann
+   *  bringt die Datei einen aus den Replays geschaetzten mit (tools/kisten-aus-replays.mjs, Feld rahmen). */
   kisten?: string;
 }
 
@@ -116,7 +117,7 @@ function inselnLaden(): Promise<InselDaten> {
       const gruppe: InselGruppe = /^reload/i.test(k.titel) ? 'Reload' : /^blitz/i.test(k.titel) ? 'Blitz' : 'Other';
       const code = codeVon.get(k.id);
       const geeicht = code ? RELOAD_INSELN[code] ?? RELOAD_HUB[code] : undefined;
-      liste.push({ id: g, gruppe, name: ohneZusatz(k.titel) || k.titel, bild: `/bilder/karten/${encodeURIComponent(k.id)}.png`, rahmen: geeicht ? { x0: geeicht.x0, y0: geeicht.y0, spanne: geeicht.spanne } : null, ...(code && geeicht ? { kisten: `reload-${code}` } : {}) });
+      liste.push({ id: g, gruppe, name: ohneZusatz(k.titel) || k.titel, bild: `/bilder/karten/${encodeURIComponent(k.id)}.png`, rahmen: geeicht ? { x0: geeicht.x0, y0: geeicht.y0, spanne: geeicht.spanne } : null, ...(code ? { kisten: `reload-${code}` } : {}) });
     }
     const rang = (i: Insel) => INSEL_GRUPPEN.indexOf(i.gruppe);
     liste.sort((a, b) => rang(a) - rang(b) || (a.gruppe === 'Battle Royale' ? 0 : a.name.localeCompare(b.name)));

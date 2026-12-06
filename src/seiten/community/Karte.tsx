@@ -6,13 +6,13 @@ import { Kipp, Regler } from './teileA';
 import { Abzeichen, EBENEN, GRUPPEN_KARTE, NUR_LOKAL, SymbolVorlagen, chanceVon, ebeneVon, symbolBild, typVon, useOriginalSymbole } from './kartenSymbole';
 import { MeineZeichnungen, Strich, TextBlase, ZeichenAktionen, ZeichenEbene, ZeichenLeiste, zeichneFormen, useZeichnen, type Zeichnung } from './Zeichnen';
 import { waffeVon } from './waffenNamen';
-import KartenLeinwand, { HINTERGRUND, bildLaden, type BildInfo, type Sicht } from './karte/KartenLeinwand';
+import KartenLeinwand, { HINTERGRUND, bildLaden, meerSchleier, type BildInfo, type Sicht } from './karte/KartenLeinwand';
 import { INSEL_GRUPPEN, benannt, orteVon, useInseln, type Insel, type Rahmen } from './karte/inseln';
 import kistenDatei from './karte/kisten-aus-replays.json?url';
 // Truhen je Insel aus unseren Cup-Replays (tools/kisten-aus-replays.mjs): jede Datei dort gilt von selbst fuer die Insel mit demselben Schluessel.
 const KISTEN_DATEIEN = import.meta.glob('./karte/kisten/*.json', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
 function kistenAdresse(insel: Insel | null | undefined): string | null {
-  if (!insel?.rahmen || !insel.kisten) return null;
+  if (!insel?.kisten) return null;   // ohne eigenen Weltausschnitt traegt die Datei einen geschaetzten (rahmen)
   return KISTEN_DATEIEN[`./karte/kisten/${insel.kisten}.json`] ?? (insel.kisten === 'br-s43' ? kistenDatei : null);
 }
 const BEUTE_GELADEN = new Map<string, Promise<BeuteDatei>>();
@@ -46,7 +46,7 @@ interface Objekt {
   beute?: { geoeffnet: number; anteil: number; loot: Array<{ item: string; n: number }> };
   /** Lage im Bild 0..1 */ fx: number; fy: number; fx2?: number; fy2?: number;
 }
-interface BeuteDatei { spiele: number; saison?: number; stand?: string; objekte: Array<{ typ: string; x: number; y: number; z?: number; geoeffnet: number; anteil: number; loot: Array<{ item: string; n: number }> }> }
+interface BeuteDatei { spiele: number; saison?: number; stand?: string; rahmen?: Rahmen; objekte: Array<{ typ: string; x: number; y: number; z?: number; geoeffnet: number; anteil: number; loot: Array<{ item: string; n: number }> }> }
 interface Ort { id: string; name: string; x: number; y: number; fx: number; fy: number; gross: boolean }
 interface Gruppe { id: string; typ: string; fx: number; fy: number; liste: Objekt[]; linie?: boolean }
 
@@ -95,12 +95,14 @@ export default function Karte() {
   const [ansicht, setAnsicht] = useState<'2d' | '3d'>('2d');
 
   /* ---------------------------------------------- Daten */
+  const [bildInfo, setBildInfo] = useState<{ src: string; info: BildInfo } | null>(null);
+  const [bildFehler, setBildFehler] = useState<string | null>(null);
   const [orteRoh, setOrteRoh] = useState<Array<{ id: string; name: string; x: number; y: number }>>([]);
   useEffect(() => { if (!insel || !inseln) return; let weg = false; setOrteRoh([]); orteVon(insel, inseln.orteHeute).then((o) => { if (!weg) setOrteRoh(o); }).catch(() => {}); return () => { weg = true; }; }, [insel, inseln]);
   const orte: Ort[] = useMemo(() => {
-    const r = insel?.rahmen; if (!r) return [];
+    const r = insel?.rahmen; if (!r || bildInfo?.src !== insel?.bild) return [];   // Namen erst mit dem Bild
     return orteRoh.map((o) => { const [fx, fy] = zuBruch(r, o.x, o.y); return { ...o, fx, fy, gross: benannt(o) }; }).filter((o) => o.fx > 0 && o.fx < 1 && o.fy > 0 && o.fy < 1);
-  }, [orteRoh, insel]);
+  }, [orteRoh, insel, bildInfo]);
   // Export der Spieldateien - nur lokal, nur fuer die Insel von heute
   const [exportRoh, setExportRoh] = useState<Array<Omit<Objekt, 'fx' | 'fy' | 'nr'>> | null>(null);
   const [exportStand, setExportStand] = useState<{ build?: string; am?: string; probe?: string } | null>(null);
@@ -113,8 +115,6 @@ export default function Karte() {
       if (!Array.isArray(j)) setExportStand({ build: typeof j?.build === 'string' ? j.build : undefined, am: typeof j?.exportedAt === 'string' ? j.exportedAt : undefined, probe: j?.probe ? String(j.hinweis ?? 'Sample data') : undefined });
     }).catch(() => setExportRoh([]));
   }, []);
-  const [bildInfo, setBildInfo] = useState<{ src: string; info: BildInfo } | null>(null);
-  const [bildFehler, setBildFehler] = useState<string | null>(null);
   // Truhen aus unseren Cup-Replays, je Insel eine Datei (S43 lokal erst der Stand der Ablage, sonst die mitgebaute Datei)
   const beuteAdresse = kistenAdresse(insel);
   const [beuteRoh, setBeuteRoh] = useState<{ adresse: string; datei: BeuteDatei } | null>(null);
@@ -132,15 +132,17 @@ export default function Karte() {
     return () => { weg = true; };
   }, [beuteAdresse]);
   const beute = beuteRoh && beuteRoh.adresse === beuteAdresse ? beuteRoh.datei : null;
-  // Reload: was ausserhalb der gezeigten Insel liegt (die Startinsel vor dem Bus), bleibt weg - gemessen an der Landmaske des Bildes.
+  // Weltausschnitt: der gemessene der Insel, sonst der aus unseren Replays geschaetzte der Truhen-Datei (tools/kisten-aus-replays.mjs)
+  const weltRahmen: Rahmen | null = insel?.rahmen ?? (beute?.rahmen && Number.isFinite(beute.rahmen.spanne) ? beute.rahmen : null);
+  // Was ausserhalb der gezeigten Insel liegt (die Startinsel der Reload-Karten, offenes Meer), bleibt weg - gemessen an der Landmaske des Bildes.
   const maskeDaten = useMemo(() => {
-    if (!bildInfo || bildInfo.src !== insel?.bild || insel.gruppe !== 'Reload') return null;
+    if (!bildInfo || bildInfo.src !== insel?.bild) return null;
     const m = bildInfo.info.maske; const g = m.getContext('2d'); if (!g) return null;
     return { n: m.width, d: g.getImageData(0, 0, m.width, m.height).data };
   }, [bildInfo, insel]);
   const mitExport = !!insel?.heute && !!exportRoh?.length;
   const objekte: Objekt[] = useMemo(() => {
-    const r = insel?.rahmen; if (!r) return [];
+    const r = weltRahmen; if (!r) return [];
     const mit = (o: Omit<Objekt, 'fx' | 'fy' | 'nr'>, nr: number): Objekt => {
       const [fx, fy] = zuBruch(r, o.x, o.y);
       const zwei = typeof o.x2 === 'number' && typeof o.y2 === 'number' ? zuBruch(r, o.x2, o.y2) : null;
@@ -149,14 +151,14 @@ export default function Karte() {
     if (mitExport) return exportRoh!.map(mit);
     if (beute) {
       const aufLand = (o: Objekt) => {
-        if (!maskeDaten) return insel?.gruppe !== 'Reload';
+        if (!maskeDaten) return false;
         const { n, d } = maskeDaten; const px = Math.floor(o.fx * n); const py = Math.floor(o.fy * n);
         return px >= 0 && py >= 0 && px < n && py < n && d[(py * n + px) * 4] > 100;
       };
       return beute.objekte.filter((b) => b.geoeffnet >= MIN_SPIELE).map((b, i) => mit({ typ: b.typ === 'ammo_box' ? 'ammo' : 'chest', x: b.x, y: b.y, z: b.z, beute: { geoeffnet: b.geoeffnet, anteil: b.anteil, loot: b.loot } }, i)).filter(aufLand);
     }
     return [];
-  }, [insel, mitExport, exportRoh, beute, maskeDaten]);
+  }, [insel, mitExport, exportRoh, beute, maskeDaten, weltRahmen]);
   const ausReplays = !mitExport && objekte.length > 0;
 
   /* ---------------------------------------------- Sichtbarkeit (Kategorien) */
@@ -409,12 +411,12 @@ export default function Karte() {
   }, []);
   const dreiRahmen = useRef<HTMLIFrameElement>(null);
   const objekteSenden = useCallback(() => {
-    const w = dreiRahmen.current?.contentWindow; if (!w || !insel?.rahmen) return;
+    const w = dreiRahmen.current?.contentWindow; if (!w || !weltRahmen) return;
     w.postMessage({
-      type: 'comphub-objekte', version: 1, build: exportStand?.build ?? null, rahmen: insel.rahmen, ebenen: EBENEN.filter((e) => an(e.typ)).map((e) => e.typ), minChance: minChance / 100,
+      type: 'comphub-objekte', version: 1, build: exportStand?.build ?? null, rahmen: weltRahmen, ebenen: EBENEN.filter((e) => an(e.typ)).map((e) => e.typ), minChance: minChance / 100,
       objekte: objekte.map(({ nr: _nr, fx: _a, fy: _b, fx2: _c, fy2: _d, beute: _e, ...o }) => { const c = chanceVon(o); return { ...o, chance: c ? c.wert : undefined, chanceStandard: c?.standard || undefined }; }),
     }, window.location.origin);
-  }, [objekte, exportStand, an, minChance, insel]);
+  }, [objekte, exportStand, an, minChance, weltRahmen]);
   useEffect(() => { if (ansicht === '3d') objekteSenden(); }, [ansicht, objekteSenden]);
   useEffect(() => {
     const bitte = (e: MessageEvent) => { if (e.origin === window.location.origin && e.data?.type === 'comphub-objekte-bitte') objekteSenden(); };
@@ -448,6 +450,7 @@ export default function Karte() {
       const ins = document.createElement('canvas'); ins.width = B * dpr; ins.height = H * dpr;
       const ig = ins.getContext('2d')!; ig.scale(dpr, dpr); ig.imageSmoothingEnabled = true; ig.imageSmoothingQuality = 'high';
       ig.filter = `brightness(${einst.hell}%) contrast(${einst.kontrast}%) saturate(${einst.saett}%)`; ig.drawImage(img, sicht.tx, sicht.ty, kante, kante); ig.filter = 'none';
+      ig.drawImage(meerSchleier(info.maske), sicht.tx, sicht.ty, kante, kante);
       const mk = document.createElement('canvas'); mk.width = info.maske.width; mk.height = info.maske.height;
       const mg = mk.getContext('2d')!; mg.drawImage(info.maske, 0, 0); const md = mg.getImageData(0, 0, mk.width, mk.height);
       for (let i = 0; i < md.data.length; i += 4) md.data[i + 3] = md.data[i];
@@ -607,13 +610,13 @@ export default function Karte() {
         {mitChance && <div className="mt-3 rounded-xl bg-black/30 py-1"><Regler titel="Min. spawn chance" wert={minChance} min={0} max={100} schritt={5} einheit=" %" setzen={setMinChance} start={0} /></div>}
         {insel && !kategorien.length && !suche && (
           <p className="mt-4 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-3 text-xs leading-relaxed text-white/55">
-            {insel.rahmen ? 'No markers for this island yet.' : 'No markers for this island yet – explore the map and draw on it with the pencil.'}
+            {weltRahmen ? 'No markers for this island yet.' : 'No markers for this island yet – explore the map and draw on it with the pencil.'}
           </p>
         )}
         {suche && !kategorien.length && !ortTreffer.length && <p className="mt-4 px-1 text-xs text-white/45">Nothing matches “{suche}”.</p>}
       </div>
       <p className="border-t border-white/[0.07] px-4 py-2.5 text-[10.5px] leading-relaxed text-white/35">
-        {ausReplays && beute ? <>Chests &amp; ammo boxes: spots opened in ≥{MIN_SPIELE} of our {beute.spiele} Season {beute.saison ?? 43} {insel?.gruppe === 'Reload' ? 'Reload ' : ''}cup replays (approximate). </> : null}
+        {ausReplays && beute ? <>Chests &amp; ammo boxes: spots opened in ≥{MIN_SPIELE} of our {beute.spiele} Season {beute.saison ?? 43} {insel?.gruppe === 'Reload' ? 'Reload ' : ''}cup replays (approximate{!insel?.rahmen && weltRahmen ? '; map alignment estimated from the same replays' : ''}). </> : null}
         {mitExport ? <>Objects from our own export of the game files{exportStand?.build ? ` · build ${exportStand.build.replace(/^\+\+Fortnite\+Release-/, '')}` : ''} (local only). </> : null}
         {insel?.heute && inseln?.standHeute ? <>Map {new Date(inseln.standHeute).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} · </> : null}
         Scroll to zoom, drag to move.
@@ -628,7 +631,7 @@ export default function Karte() {
       <motion.div key={tipp.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }} {...halt}
         className={`absolute z-20 w-max min-w-[220px] max-w-[280px] -translate-x-1/2 rounded-2xl border border-white/10 bg-fl/95 p-3 text-left shadow-[0_24px_60px_rgba(0,0,0,0.7)] backdrop-blur-xl ${unten ? '' : '-translate-y-full'} ${fest ? '' : 'pointer-events-none'}`}
         style={{ left: Math.min(Math.max(x, 150), groesse.b - 150), top: unten ? y + abstand : y - abstand }}>
-        <MarkerInfo g={tipp} rahmen={insel?.rahmen ?? null} spiele={beute?.spiele ?? 0} gruppenGroesse={gruppenGroesse} schliessen={fest ? () => setFest(null) : undefined} />
+        <MarkerInfo g={tipp} rahmen={weltRahmen} spiele={beute?.spiele ?? 0} gruppenGroesse={gruppenGroesse} schliessen={fest ? () => setFest(null) : undefined} />
       </motion.div>
     );
   })();
@@ -780,8 +783,8 @@ export default function Karte() {
         {ansicht === '2d' && (
           <div className="zahl pointer-events-none absolute bottom-3 left-3 flex gap-1.5 text-[11px] font-semibold sm:bottom-4 sm:left-4">
             <span className="rounded-lg border border-white/10 bg-fl/85 px-2.5 py-1.5 text-white/75 backdrop-blur" title="Image pixels shown per screen pixel">{prozent} %</span>
-            {maus && insel?.rahmen && maus.fx >= 0 && maus.fx <= 1 && maus.fy >= 0 && maus.fy <= 1 && (
-              <span className="hidden rounded-lg border border-white/10 bg-fl/85 px-2.5 py-1.5 text-white/75 backdrop-blur sm:inline">{imFeld(maus.fx, maus.fy)} · X {meter(maus.fx * insel.rahmen.spanne + insel.rahmen.x0)} · Y {meter(maus.fy * insel.rahmen.spanne + insel.rahmen.y0)}</span>
+            {maus && weltRahmen && maus.fx >= 0 && maus.fx <= 1 && maus.fy >= 0 && maus.fy <= 1 && (
+              <span className="hidden rounded-lg border border-white/10 bg-fl/85 px-2.5 py-1.5 text-white/75 backdrop-blur sm:inline">{imFeld(maus.fx, maus.fy)} · X {meter(maus.fx * weltRahmen.spanne + weltRahmen.x0)} · Y {meter(maus.fy * weltRahmen.spanne + weltRahmen.y0)}</span>
             )}
           </div>
         )}
