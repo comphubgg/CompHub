@@ -1,0 +1,102 @@
+# Truhen der V2-Karte aus neuen Cup-Replays (Betreiber 6.12.2026: "make sure chests for Oasis appear automatically once those replays exist ...
+# if it needs a scheduled job on main, build it now ... daily, respecting the deploy freeze").
+#
+# Einmal am Tag: auf hub-vorschau tools/kisten-aus-replays.mjs fuer die juengste Saison mit Truhen in den Replays (Index von scripts/replay-voll-holen.mjs)
+# laufen lassen - je Insel eine Datei (src/seiten/community/karte/kisten/: br-s44, reload-PunchBerry = Oasis, reload-PiperBoot = Surf City ...). Hat sich
+# etwas geaendert, kommt es als Commit auf hub-vorschau, und "V2 nachziehen" (dort .github/workflows/v2-anstossen.yml) baut die Seite neu - mit
+# derselben Sendepause nach Cups. Gerechnet wird erst ab Saison 44 (die S43-Dateien sind von Hand gebaut und bleiben).
+# Die Matches kommen direkt ueber die Release-Adressen (lib/releaseTags.mjs von hier) - kein API-Limit; der Zwischenspeicher (actions/cache) haelt
+# die schon gelesenen Matches (schlank), so liest jeder Lauf nur die neuen.
+
+name: Karten-Truhen
+
+on:
+  schedule:
+    - cron: '23 9 * * *'   # 9:23 UTC - nach den NAC-Cups der Nacht, vor den EU-Cups am Abend
+  workflow_dispatch:
+
+concurrency:
+  group: karten-kisten
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  kisten:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: main
+          sparse-checkout: lib
+      - uses: actions/checkout@v4
+        with:
+          ref: hub-vorschau
+          path: hub
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/cache@v4
+        with:
+          path: hub/node_modules/.cache/comphub-hub/replays
+          key: karten-kisten-${{ github.run_id }}
+          restore-keys: karten-kisten-
+
+      - name: Truhen rechnen
+        id: rechnen
+        working-directory: hub
+        run: |
+          node tools/kisten-aus-replays.mjs --saison auto --ab-saison 44 --max 150 --regeln ../main/lib/releaseTags.mjs
+          git status --short src/seiten/community/karte/kisten
+
+      - name: Sendepause nach Cups
+        if: steps.rechnen.outputs.geschrieben != ''
+        run: |
+          node - <<'JS'
+          // Wie hub-vorschau/.github/workflows/v2-anstossen.yml: endete in EU oder NAC vor weniger als einer Stunde ein Cup, erst danach weiter.
+          const PAUSE = 60 * 60_000;
+          async function letztesEnde() {
+            let spaetestens = 0;
+            for (const region of ['EU', 'NAC']) {
+              try {
+                const r = await fetch(`https://www.thecomphub.com/api/cup-events?region=${region}`, { signal: AbortSignal.timeout(30_000) });
+                const j = await r.json();
+                for (const w of j.windows ?? []) if (w.end <= Date.now() && w.end > spaetestens) spaetestens = w.end;
+              } catch (e) { console.log(`Cup-Daten ${region} nicht lesbar: ${e.message}`); }
+            }
+            return spaetestens;
+          }
+          for (;;) {
+            const ende = await letztesEnde();
+            const rest = ende + PAUSE - Date.now();
+            if (rest <= 0) { console.log('Keine Sendepause.'); break; }
+            console.log(`Cup endete ${new Date(ende).toISOString()} - warte ${Math.ceil(rest / 60_000)} Minuten.`);
+            await new Promise((f) => setTimeout(f, Math.min(rest + 30_000, 15 * 60_000)));
+          }
+          JS
+
+      - name: Auf hub-vorschau ablegen
+        if: steps.rechnen.outputs.geschrieben != ''
+        working-directory: hub
+        env:
+          GESCHRIEBEN: ${{ steps.rechnen.outputs.geschrieben }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/seiten/community/karte/kisten
+          git commit -m "Karte: Truhen aus neuen Cup-Replays (${GESCHRIEBEN})"
+          for i in 1 2 3 4 5; do
+            git pull --rebase origin hub-vorschau && git push origin HEAD:hub-vorschau && exit 0
+            sleep $((i * 15))
+          done
+          exit 1
+
+      # Ein Push mit GITHUB_TOKEN stoesst keine anderen Ablaeufe an - "V2 nachziehen" deshalb ausdruecklich (das wartet selbst die Sendepause ab).
+      - name: V2 nachziehen anstossen
+        if: steps.rechnen.outputs.geschrieben != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run v2-anstossen.yml --repo "$GITHUB_REPOSITORY" --ref hub-vorschau
