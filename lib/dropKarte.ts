@@ -379,8 +379,15 @@ function nobleStellenAus(k: NonNullable<Awaited<ReturnType<typeof nobleKarte>>>)
  * Darum gilt fuer Battle Royale Nobles Bild, wenn Noble eines zum Fenster nennt (ohne Logo: map.png, lib/globalsSolos saubereKarte), sonst unser
  * Saisonbild. Der Rahmen (BR_RAHMEN) bleibt derselbe. Reload-Inseln behalten ihr eigenes, geeichtes Bild.
  */
+/*
+ * Betreiber, 6.12.2026 (Perf Eval S44): "das Wasser ist einfach grau, mach's wieder blau". Nobles Bild zu 44.00 hat ein durchsichtiges Meer (Alpha 0)
+ * und kam ueber den Bild-Umweg grau an; an Land deckt es sich mit unserem Saisonbild (gemessen: 0,2 Farbstufen Abweichung im Inneren, gleicher
+ * Ausschnitt). Nobles Bild gilt darum nur noch, wenn Noble eine NEUERE Spielversion als den Saisonstart nennt (43.10, 44.10 ... - dann hat Epic die
+ * Insel in der Saison geaendert, siehe oben); zum Saisonstart (xx.00) bleibt unser blaues Bild.
+ */
 function kartenBildFuer(zk: ReturnType<typeof zonenKarte>, standard: string, nobleBild: string | null): string {
   if (zk.art !== 'br' || !nobleBild || !/^https:\/\/nobleprac\.com\/maps\/[\d.]+\/map(-\d+)?\.png$/i.test(nobleBild)) return standard;
+  if (/\/maps\/\d+\.0+\/map/i.test(nobleBild)) return standard;
   return nobleBild.replace(/\/map-\d+\.png$/i, '/map.png');
 }
 

@@ -35,6 +35,15 @@ export function kartenQuelle(bild?: string | null): string {
   return /^https?:\/\//.test(bild) ? `/api/maps-bild?u=${encodeURIComponent(bild)}&v=png` : encodeURI(bild);
 }
 
+/**
+ * Das kleine, schnelle Vorschaubild zu einem eigenen Kartenbild (lib/kartenVorschau, Betreiber 6.12.2026: die Karte kam erst nach einer Minute) -
+ * es liegt unter dem scharfen PNG und ist sofort da. Nur fuer Bilder unter /bilder/ (Inseln und hochgeladene Karten); fremde Bilder ohne Vorschau.
+ */
+export function kartenVorschau(bild?: string | null): string | null {
+  const q = kartenQuelle(bild);
+  return /^\/bilder\/[^?#]+\.png$/.test(q) ? q.replace(/\.png$/, '-vorschau.webp') : null;
+}
+
 export const datum = (iso: string | null) => (iso
   ? new Intl.DateTimeFormat(ortJetzt(), { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'Europe/Brussels' }).format(new Date(iso))
   : '');
@@ -577,6 +586,16 @@ export function Karte({ f, bild, rotAb = 2, verteilen = false, markiert, leerDun
             hoverRef.current = null;
           }}>
           <div ref={ebene} className="absolute inset-0 origin-top-left" style={{ '--z': 1 } as React.CSSProperties}>
+            {/* Das Vorschaubild darunter (kartenVorschau): sofort die Insel statt des leeren Blaus; das scharfe Bild legt sich darueber. Die Insel wird schon
+                hier eingepasst (inselRahmen misst ohnehin auf 96 Punkten) - so springt die Karte nicht, wenn das grosse Bild kommt. */}
+            {kartenVorschau(bild) && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={kartenVorschau(bild)!} alt="" aria-hidden draggable={false} fetchPriority="high"
+                onLoad={(ev) => { beiLaden(ev); inselPassen(ev.currentTarget); }}
+                onError={(ev) => { ev.currentTarget.style.display = 'none'; }}
+                style={bildStil(voll)}
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover" />
+            )}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={kartenQuelle(bild)} alt={t('Karte')} draggable={false} onLoad={(ev) => { beiLaden(ev); inselPassen(ev.currentTarget); }} ref={(el) => { if (el?.complete && el.naturalWidth) { messen(el); inselPassen(el); } }}
               onError={(ev) => { const el = ev.currentTarget; if (!el.dataset.ersatz) { el.dataset.ersatz = '1'; el.src = fortniteKarte(false); } }}

@@ -3,6 +3,7 @@ import fs from '@/lib/ablageFs';
 import { DATEN_ORT } from '@/lib/datenOrt';
 import { GET as karte } from '@/app/api/fortnite-map/route';
 import sharp from 'sharp';
+import { vorschauAus } from '@/lib/kartenVorschau';
 
 /*
  * /bilder/karte-leer.png und /bilder/karte-orte.png - Epics Karte unter einer
@@ -75,6 +76,10 @@ async function naheAus(bild: Buffer, cdn: number): Promise<Response> {
 
 export async function GET(request: Request, { params }: { params: Promise<{ datei: string }> }) {
   const datei = (await params).datei;
+  // Das kleine Vorschaubild zu jedem Bild hier (lib/kartenVorschau): "karte-s44-vorschau.webp" aus "karte-s44.png".
+  const vorschau = /^(karte-[a-z0-9-]+)-vorschau\.webp$/.exec(datei);
+  // Ohne die Kopfzeilen der Anfrage: eine bedingte Anfrage (If-None-Match) bekaeme sonst die 304 des PNG.
+  if (vorschau) return vorschauAus(await GET(new Request(request.url), { params: Promise.resolve({ datei: `${vorschau[1]}.png` }) }));
   if (datei === 'karte-nah.png') return naheKarte(request).catch(() => karte(new Request(new URL('/api/fortnite-map?bild=leer', request.url))));
   const nahSaison = /^karte-nah-s(\d{2,3})\.png$/.exec(datei);
   if (nahSaison) {
