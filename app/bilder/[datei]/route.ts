@@ -74,7 +74,7 @@ async function naheAus(bild: Buffer, cdn: number): Promise<Response> {
   });
 }
 
-export async function GET(request: Request, { params }: { params: Promise<{ datei: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ datei: string }> }): Promise<Response> {
   const datei = (await params).datei;
   // Das kleine Vorschaubild zu jedem Bild hier (lib/kartenVorschau): "karte-s44-vorschau.webp" aus "karte-s44.png".
   const vorschau = /^(karte-[a-z0-9-]+)-vorschau\.webp$/.exec(datei);
