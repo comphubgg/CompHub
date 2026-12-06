@@ -18,7 +18,7 @@ const KONTAKT = 'contact@thecomphub.com';
 
 const EN: RechtsText = {
   titel: 'Privacy Policy',
-  stand: 'Last updated: 12 October 2026',
+  stand: 'Last updated: 6 December 2026',
   einleitung:
     'CompHub (thecomphub.com) shows statistics, tournaments and streams of competitive Fortnite. This page explains which '
     + 'personal data we process, for what purpose, who receives it and which rights you have. Most of the site works without '
@@ -114,7 +114,13 @@ const EN: RechtsText = {
         'A visit-counter cookie with a random value',
         'Browser storage for your own preferences, such as language and Multiview settings. It stays on your device.',
       ],
-      absaetze: ['We do not use advertising or third-party tracking cookies.'],
+      absaetze: [
+        'Advertising: the site shows ads from Google AdSense (Google Ireland Limited). In the EU, EEA, the UK and Switzerland, '
+        + 'Google first asks for your consent in its own banner. Only with your consent may Google and its partners set cookies '
+        + 'or similar identifiers to show personalised ads and measure them; without consent you see non-personalised or '
+        + 'limited ads. You can change your choice at any time via the privacy settings link of the banner. More: '
+        + 'https://policies.google.com/technologies/ads',
+      ],
     },
     {
       titel: 'Who receives data',
@@ -127,6 +133,7 @@ const EN: RechtsText = {
         'Supabase — database and file storage for content that users and the operator write on the site',
         'Discord — notifications, support and the bot',
         'Google (Gmail) — sending e-mails from the site, such as confirmations and replies',
+        'Google (AdSense) — showing ads and asking for consent to them (sees IP address, device and browser data, the page visited)',
         'Twitch, Discord, Google and Epic Games — only if you sign in or link an account with them',
       ],
     },
@@ -135,7 +142,7 @@ const EN: RechtsText = {
       absaetze: [
         'Account, sign-in, messages and requested features: performance of the service you ask for (Art. 6(1)(b) GDPR). '
         + 'Counting visits, protection against abuse, blocking accounts, publishing competitive statistics: our legitimate '
-        + 'interest in running and protecting the site (Art. 6(1)(f) GDPR). Optional connections such as Epic Games: your '
+        + 'interest in running and protecting the site (Art. 6(1)(f) GDPR). Optional connections such as Epic Games and personalised ads: your '
         + 'consent (Art. 6(1)(a) GDPR), which you can withdraw at any time.',
         'Some providers are based outside the European Economic Area, for example in the USA. Where this is the case, '
         + 'transfers rely on the provider\'s standard contractual clauses or an adequacy decision.',
@@ -182,7 +189,7 @@ const EN: RechtsText = {
 
 const DE: RechtsText = {
   titel: 'Datenschutzerklärung',
-  stand: 'Stand: 12. Oktober 2026',
+  stand: 'Stand: 6. Dezember 2026',
   einleitung:
     'CompHub (thecomphub.com) zeigt Statistiken, Turniere und Streams der kompetitiven Fortnite-Szene. Diese Seite erklärt, '
     + 'welche personenbezogenen Daten wir verarbeiten, wofür, wer sie erhält und welche Rechte du hast. Das meiste auf der '
@@ -284,7 +291,13 @@ const DE: RechtsText = {
         'Ein Besuchszähler-Cookie mit Zufallswert',
         'Browser-Speicher für deine eigenen Einstellungen, etwa Sprache und Multiview. Er bleibt auf deinem Gerät.',
       ],
-      absaetze: ['Werbe- oder Tracking-Cookies von Dritten setzen wir nicht ein.'],
+      absaetze: [
+        'Werbung: Die Seite zeigt Anzeigen von Google AdSense (Google Ireland Limited). In der EU, im EWR, in Großbritannien und '
+        + 'der Schweiz fragt Google zuerst in einem eigenen Banner nach deiner Einwilligung. Nur mit Einwilligung dürfen Google '
+        + 'und seine Partner Cookies oder ähnliche Kennungen setzen, um personalisierte Anzeigen zu zeigen und zu messen; ohne '
+        + 'Einwilligung siehst du nicht personalisierte oder eingeschränkte Anzeigen. Deine Wahl kannst du jederzeit über den '
+        + 'Datenschutz-Link des Banners ändern. Mehr: https://policies.google.com/technologies/ads',
+      ],
     },
     {
       titel: 'Wer Daten erhält',
@@ -297,6 +310,7 @@ const DE: RechtsText = {
         'Supabase — Datenbank und Dateiablage für Inhalte, die Nutzer und Betreiber auf der Seite schreiben',
         'Discord — Benachrichtigungen, Support und der Bot',
         'Google (Gmail) — Versand von E-Mails der Seite, etwa Bestätigungen und Antworten',
+        'Google (AdSense) — Anzeigen und die Abfrage der Einwilligung dazu (sieht IP-Adresse, Geräte- und Browserdaten, die besuchte Seite)',
         'Twitch, Discord, Google und Epic Games — nur, wenn du dich damit anmeldest oder ein Konto verknüpfst',
       ],
     },
@@ -306,7 +320,7 @@ const DE: RechtsText = {
         'Konto, Anmeldung, Nachrichten und gewünschte Funktionen: Erfüllung des von dir gewünschten Dienstes '
         + '(Art. 6 Abs. 1 lit. b DSGVO). Besuchszählung, Schutz vor Missbrauch, Sperren von Konten, Veröffentlichung von '
         + 'Wettkampfstatistik: unser berechtigtes Interesse am Betrieb und Schutz der Seite (Art. 6 Abs. 1 lit. f DSGVO). '
-        + 'Freiwillige Verbindungen wie Epic Games: deine Einwilligung (Art. 6 Abs. 1 lit. a DSGVO), die du jederzeit '
+        + 'Freiwillige Verbindungen wie Epic Games und personalisierte Werbung: deine Einwilligung (Art. 6 Abs. 1 lit. a DSGVO), die du jederzeit '
         + 'widerrufen kannst.',
         'Einige Anbieter sitzen außerhalb des Europäischen Wirtschaftsraums, etwa in den USA. Dann stützt sich die '
         + 'Übermittlung auf Standardvertragsklauseln des Anbieters oder einen Angemessenheitsbeschluss.',
