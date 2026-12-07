@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Zeichenflaeche, { type ZForm, type ZModus } from '@/app/admin/alte-maps/bearbeiten/Zeichenflaeche';
-import { kartenQuelle } from '@/app/globals-solos/Bausteine';
+import { kartenQuelle, kartenVorschau } from '@/app/globals-solos/Bausteine';
 import { kartenSchrift, kartenName } from '@/app/lib/kartenStil';
 import { rahmen as formRahmen, anker, einheitsGroesse, verteilteBeschriftungen, versatzBei, zeilenMitten, type Beschriftung } from '@/lib/prognoseKarte';
 import { imPolygon, neueFlaechenId, rechteckEcken, type DropFlaeche, type DP, type DropKartenTeam, type DropKartenDaten } from '@/lib/dropFlaechen';
@@ -234,6 +234,13 @@ function Flaeche({ daten, teams, hervor, ziel, eigenes, ziehbar, beimGreifen, be
         }}
         onPointerCancel={() => { pan.current = null; }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
+        {/* Vorschaubild darunter (lib/kartenVorschau) - sofort die Insel, das scharfe Bild legt sich darueber. */}
+        {kartenVorschau(daten.bild) && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={kartenVorschau(daten.bild)!} alt="" aria-hidden draggable={false} fetchPriority="high" className="pointer-events-none absolute max-w-none"
+            onError={(ev) => { ev.currentTarget.style.display = 'none'; }}
+            style={{ left: bild(0), top: bild(0), width: masz(100), height: masz(100) }} />
+        )}
         <img src={kartenQuelle(daten.bild)} alt="Map" draggable={false} className="pointer-events-none absolute max-w-none"
           style={{ left: bild(0), top: bild(0), width: masz(100), height: masz(100) }} />
         {/* Ebenen (Betreiber, 30.11.2026): Kartenbild -> Wasserzeichen direkt darauf, UNTER Formen und Namen -> Formen -> Namen -> Logo ganz oben. */}

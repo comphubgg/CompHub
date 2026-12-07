@@ -34,6 +34,7 @@ import NobleWasserzeichen from '@/app/components/NobleWasserzeichen';
 import { zeichneNobleZeichen } from '@/lib/nobleZeichen';
 import { sichtbarerTakt } from '@/app/lib/takt';
 import { fortniteKarte, eigeneKarte } from '@/lib/bildAdressen';
+import { kartenVorschau } from '@/app/globals-solos/Bausteine';
 type Form = 'rechteck' | 'polygon';
 interface Punkt { x: number; y: number }
 interface Spot {
@@ -3454,6 +3455,14 @@ ${name}
         * die Adresse eine Karte nennt und diese noch nicht geladen ist,
         * bleibt die Flaeche leer (dunkles Blau, wie das Meer der Karte).
         */}
+      {/* Das kleine Vorschaubild darunter (lib/kartenVorschau, Betreiber 6.12.2026: die Karte kam erst nach einer Minute) - sofort die Insel,
+          das scharfe Bild legt sich darueber. */}
+      {(!linkKarte || ausTurnier) && kartenVorschau(bildId ? eigeneKarte(bildId) : fortniteKarte(orteSichtbar)) && (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img src={kartenVorschau(bildId ? eigeneKarte(bildId) : fortniteKarte(orteSichtbar))!} alt="" aria-hidden draggable={false} fetchPriority="high"
+          onError={(ev) => { ev.currentTarget.style.display = 'none'; }}
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover" />
+      )}
       {(!linkKarte || ausTurnier) && (
         <img ref={bildRef}
           src={(bildId
