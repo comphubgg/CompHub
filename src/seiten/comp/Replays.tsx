@@ -40,7 +40,7 @@ const schoen = (t: string) => (!/^S\d+_/.test(t) ? t : t.replace(/^S\d+_/, '').r
   .map((p) => p.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Za-z])(\d)/g, '$1 $2')).join(' · '));
 
 /* Karte je Saison (lib/zonenKarte, lib/bildAdressen auf der Seite): gemessene Rahmen fuer S42/S43, sonst die alte Annahme. */
-const BR_RAHMEN: Record<number, Rahmen> = { 43: { x0: -142_800, y0: -146_000, spanne: 301_500 }, 42: { x0: -142_300, y0: -150_000, spanne: 300_500 } };
+const BR_RAHMEN: Record<number, Rahmen> = { 44: { x0: -141_600, y0: -149_900, spanne: 302_500 }, 43: { x0: -142_800, y0: -146_000, spanne: 301_500 }, 42: { x0: -142_300, y0: -150_000, spanne: 300_500 } };
 const BR_STANDARD: Rahmen = { x0: -135_000, y0: -135_000, spanne: 270_000 };
 function karteFuer(windowId: string, m: RMatch): { bild: string | null; rahmen: Rahmen; ausschnitt: Rahmen | null } {
   if (/^Athena_Empty/i.test(m.karte ?? '')) {

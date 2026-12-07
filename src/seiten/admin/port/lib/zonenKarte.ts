@@ -62,6 +62,8 @@ const BR_STANDARD: Rahmen = { x0: -135_000, y0: -135_000, spanne: 270_000 };
 
 /** Gemessene Rahmen der grossen Karte je Saison (Kartenbild /bilder/karte-s<N>.png). */
 export const BR_RAHMEN: Record<number, Rahmen> = {
+  // S44 (7.12.2026): wie lib/zonenKarte auf main - gemessen an 4 Games der Perf Eval.
+  44: { x0: -141_600, y0: -149_900, spanne: 302_500 },
   43: { x0: -142_800, y0: -146_000, spanne: 301_500 },
   42: { x0: -142_300, y0: -150_000, spanne: 300_500 },
 };
