@@ -62,6 +62,10 @@ const BR_STANDARD: Rahmen = { x0: -135_000, y0: -135_000, spanne: 270_000 };
 
 /** Gemessene Rahmen der grossen Karte je Saison (Kartenbild /bilder/karte-s<N>.png). */
 export const BR_RAHMEN: Record<number, Rahmen> = {
+  // S44 (neue Insel, 7.12.2026): scripts/karte-eichen.mjs an 4 Games der Perf Eval NA Runde 2 (11.510 Truhen) - 86,8 % auf Land gegen 82,9 % mit dem
+  // S43-Rahmen. Weniger als bei S43, weil die neue Insel viel Blau an Land hat (Weeping Waters: blaue Baeume, Seen) und Schnee; im Bild liegen die
+  // gemessenen Punkte in den Gebaeuden, die mit dem S43-Rahmen sichtbar noerdlich daneben.
+  44: { x0: -141_600, y0: -149_900, spanne: 302_500 },
   43: { x0: -142_800, y0: -146_000, spanne: 301_500 },
   42: { x0: -142_300, y0: -150_000, spanne: 300_500 },
 };
