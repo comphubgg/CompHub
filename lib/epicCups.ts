@@ -267,8 +267,14 @@ export function verwirfToken() { tokenCache = null; tokenBis = 0; }
  * wegen zu vieler Sitzungen ab, wird zwei Minuten nicht erneut gefragt, und auf der Seite steht ein Satz statt der Rohantwort (Betreiber, 7.11.2026).
  */
 let tokenLaeuft: Promise<{ token: string; accountId: string; displayName?: string }> | null = null;
-let sperreBis = 0;
+/*
+ * Die Pause gilt fuer den ganzen Vorgang, nicht je Routen-Bauteil (globalThis wie bei den Namen unten): sonst fragt jedes Bauteil weiter selbst.
+ * Sperrt Epic den Server ganz (8.12.2026, EU Duos Reload Cash Cup: die Anmeldung antwortete stundenlang mit einer 403-Seite von Epics Vorschaltrechner,
+ * und jeder Seitenaufruf fragte sofort wieder - so lief die Sperre immer weiter), wird zehn Minuten nicht neu gefragt.
+ */
+const SPERRE = ((globalThis as { __comphubEpicSperre?: { bis: number; grund?: string } }).__comphubEpicSperre ??= { bis: 0 });
 const ZU_VIELE = 'Epic lässt gerade keine weitere Anmeldung zu. In ein paar Minuten geht es wieder.';
+const GESPERRT = 'Epic blockiert gerade die Anmeldung unseres Servers. Es wird in ein paar Minuten automatisch erneut versucht.';
 /*
  * Ueberlebenszeit ohne doppelt gezaehlte Zeit (8.11.2026: R8 JUDA, FNCS Solo Reload EU, stand bei 2 Std 56 Min - Epic fuehrte zwei fast gleichzeitige Spiele, 17:46:44 und
  * 17:46:45, und ein 4-Minuten-Spiel mitten in einem anderen; vermutlich ein Wiedereinstieg nach Verbindungsabbruch, den Epic als eigenes Spiel zaehlt). Jedes Spiel ist die
@@ -285,9 +291,14 @@ export function lebenOhneUeberlappung(spiele: Array<{ endTime?: string; timeAliv
 
 export async function getToken() {
   if (tokenCache && Date.now() < tokenBis) return tokenCache;
-  if (Date.now() < sperreBis) throw new Error(ZU_VIELE);
+  if (Date.now() < SPERRE.bis) throw new Error(SPERRE.grund ?? ZU_VIELE);
   tokenLaeuft ??= tokenHolen().catch((e) => {
-    if (/too many sessions/i.test(String((e as Error)?.message))) { sperreBis = Date.now() + 120_000; throw new Error(ZU_VIELE); }
+    const m = String((e as Error)?.message);
+    if (/too many sessions/i.test(m)) { SPERRE.bis = Date.now() + 120_000; SPERRE.grund = ZU_VIELE; throw new Error(ZU_VIELE); }
+    if (/^HTTP (403|429) bei \S*oauth\/token/.test(m)) {
+      console.warn(`Epic sperrt die Anmeldung (${m.slice(5, 8)}) - zehn Minuten Pause`);
+      SPERRE.bis = Date.now() + 10 * 60_000; SPERRE.grund = GESPERRT; throw new Error(GESPERRT);
+    }
     throw e;
   }).finally(() => { tokenLaeuft = null; });
   return tokenLaeuft;
