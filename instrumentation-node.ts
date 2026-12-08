@@ -1,6 +1,8 @@
 // Der Node-Teil von instrumentation.ts (siehe dort) - nur im Node-Prozess geladen.
 
 export async function registerNode() {
+  // Schutzschicht vor Epic (lib/epicSchutz, 8.12.2026): vor allem anderen, damit jede Anfrage an Epic aus diesem Prozess durch sie geht.
+  try { (await import('./lib/epicSchutz')).einschalten(); } catch (e) { console.warn('[Epic-Schutz] nicht an:', e); }
 
   /*
    * Warum der Server ausfaellt - und dass ein vergessenes catch ihn nicht mehr beendet.
