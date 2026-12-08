@@ -230,6 +230,18 @@ export async function GET(request: Request) {
      * Zug und erneuert ihn im Hintergrund, wenn er aelter als fuenf Minuten
      * ist. Gewartet wird nur noch, wenn wirklich gar nichts da ist.
      */
+    /*
+     * Rueckfall (8.12.2026): sperrt Epic die Anmeldung des Servers und liegt kein fertiger Katalog in der Ablage, stand auf dem Events-Tab nur "Loading".
+     * Dann die Cups aus dem eigenen Archiv (cup-archiv.json) - es fuehrt auch die kommenden Spieltage, live/kommt/vorbei rechnet archivCups nach der Uhr.
+     * Ohne Archiv bleibt es beim Fehler. Eine fehlende Anmeldung (EpicLoginNoetig) geht wie bisher durch.
+     */
+    const notfallAusArchiv = async (e: unknown) => {
+      if (e instanceof EpicLoginNoetig) throw e;
+      const ersatz = await archivCups().catch(() => []);
+      if (!ersatz.length) throw e;
+      console.warn(`Cup-Katalog aus dem Archiv (${ersatz.length} Cups): ${String((e as Error)?.message ?? e).slice(0, 120)}`);
+      return ersatz;
+    };
     const schluessel = `catalog|${regionen.join(',')}`;
     const alle = zustaendeJetzt(await gecacht(schluessel, 60_000, async () => {
       try {
@@ -241,8 +253,8 @@ export async function GET(request: Request) {
         // Die Ablage antwortet nicht - dann direkt von Epic, das ist hier
         // ohnehin die Quelle. Vorher stand auf der Turnierseite eine
         // Fehlerseite von Vercel statt der Liste.
-        if (e instanceof AblageNichtErreichbar) return cupsGruppiert(regionen);
-        throw e;
+        if (e instanceof AblageNichtErreichbar) return cupsGruppiert(regionen).catch(() => notfallAusArchiv(e));
+        return notfallAusArchiv(e);
       }
     }));
 
