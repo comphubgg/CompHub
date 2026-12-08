@@ -5,6 +5,7 @@ import { cookies, headers } from "next/headers";
 import DesignWaechter from "./components/DesignWaechter";
 import { designFuerPfad, hellMoeglich, MODUS_COOKIE, GROESSE_COOKIE, BEWEGUNG_COOKIE, KOPFZEILE_COOKIE, lieseGroesse, lieseBewegung, lieseKopfzeile } from "./lib/design";
 import MainHeader from './components/MainHeader';
+import WerbeBanner from './components/WerbeBanner';
 import SprachProvider from './components/SprachProvider';
 import { SPRACH_COOKIE } from './lib/sprache';
 import type { Sprache } from './lib/sprache';
@@ -231,6 +232,8 @@ export default async function RootLayout({
           <PreviewTour />
           <VipFenster />
           <SeitenwechselWache />
+          {/* Das eine Werbefeld oben (app/components/WerbeBanner.tsx) - leer bleibt es unsichtbar. */}
+          <WerbeBanner />
           <Suspense fallback={<RouteTransitionLoader />}>
             {/*
               * Die Sperre liegt zwischen Kopfzeile und Inhalt - die Leiste
