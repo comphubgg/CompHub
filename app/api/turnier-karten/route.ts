@@ -222,7 +222,8 @@ export async function GET(request: Request) {
         teams: k.teams.length, platziert: k.spots.reduce((a, sp) => a + sp.teams.length, 0),
         geaendert: k.geaendert,
         datum: (k.windowId ? beginVon.get(k.windowId) : undefined) ?? null,
-        bild: (k.windowId ? bildVon.get(k.windowId) : undefined) ?? null,
+        // Trios Cash Cup: das offizielle Bild, das der Betreiber geschickt hat (8.12.2026), statt Epics allgemeiner Cash-Cup-Kachel.
+        bild: (/trios?\b.*cash cup|cash cup.*trios?\b/i.test(`${k.cupTitel ?? ''} ${k.titel}`) ? '/cups/trios-cash-cup.webp' : undefined) ?? (k.windowId ? bildVon.get(k.windowId) : undefined) ?? null,
       }))
       .sort((a, b) => (b.datum ?? b.geaendert) - (a.datum ?? a.geaendert));
     return NextResponse.json({ karten: kurz }, { headers: { 'Cache-Control': 'no-store' } });

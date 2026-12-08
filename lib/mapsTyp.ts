@@ -54,6 +54,8 @@ export function cupBild(name: string): string | null {
   if (/solo series/.test(n)) return '/cups/solo-series.webp';
   // Zero-Build- und Reload-Cash-Cups bekommen ein eigenes Bild, nicht dasselbe wie der Trios Cash Cup (Betreiber, 14.11.2026).
   if (/cash cup/.test(n) && /(zero build|\bzb\b|reload)/.test(n)) return '/cups/zb-duos-cash-cup.webp';
+  // Trios Cash Cup: das offizielle Bild mit den drei Skins, das der Betreiber geschickt hat (8.12.2026) - nicht mehr das allgemeine Cash-Cup-Banner.
+  if (/cash cup/.test(n) && /trios?\b/.test(n)) return '/cups/trios-cash-cup.webp';
   if (/cash cup/.test(n)) return '/cups/cash-cup.webp';
   if (/global championship 2026/.test(n)) return null;
   if (/global championship|globals 2024/.test(n)) return '/cups/global-championship-2025.webp';
