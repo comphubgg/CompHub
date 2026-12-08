@@ -5,17 +5,17 @@ import { usePathname } from 'next/navigation';
 
 /*
  * Ein einziges Werbefeld oben auf der Seite (Betreiber, 8.12.2026: "nur so klein wie bei Osirion auf einem Feld, nicht auf der ganzen Seite").
- * AdSense-Anzeigenblock "Banner oben" (Slot 5180292919), feste Groesse: 728x90 am PC, 320x100 am Handy - nie breiter. Automatische Anzeigen sind in
+ * AdSense-Anzeigenblock "Banner oben" (Slot 5180292919), feste Groesse 320x50, oben rechts - nie breiter. Automatische Anzeigen sind in
  * AdSense aus; das Skript selbst laedt der Kopf jeder Seite (app/layout.tsx).
  *
  * Kein leerer Kasten: das Feld bleibt zusammengeklappt, bis Google wirklich eine Anzeige hineinsetzt (data-ad-status="filled", globals.css .werbe-feld).
- * Nicht auf Seiten zum Arbeiten oder Einbetten (Admin, Karten, Overlays, Anmeldung, V2).
  */
-const OHNE = /^\/(admin|maps|tournament-maps|overlays|pov-ansicht|login|sign-in|password|auth|v2|twitch-bot|account)(\/|$)/;
+// Nur auf wenigen Seiten (Betreiber, 8.12.2026: "musst es nicht auf alle Seiten packen"): Events samt Cup-Seiten, Statistics, Rankings. Die Startseite bleibt frei.
+const NUR = /^\/(events|statistics|rankings|power-rankings)(\/|$)/;
 
 export default function WerbeBanner() {
   const pfad = usePathname() ?? '/';
-  if (OHNE.test(pfad)) return null;
+  if (!NUR.test(pfad)) return null;
   // Je Seite ein frisches Feld - AdSense fuellt jedes <ins> nur einmal.
   return <Feld key={pfad} />;
 }
@@ -25,17 +25,17 @@ function Feld() {
   useEffect(() => {
     const el = ref.current;
     if (!el || el.dataset.adsbygoogleStatus) return;
-    const breit = window.matchMedia('(min-width: 768px)').matches;
-    el.style.width = breit ? '728px' : '320px';
-    el.style.height = breit ? '90px' : '100px';
     try {
       const w = window as unknown as { adsbygoogle?: unknown[] };
       (w.adsbygoogle = w.adsbygoogle || []).push({});
     } catch { /* Werbeblocker oder Skript noch nicht da - dann eben ohne */ }
   }, []);
+  // Klein und oben rechts (Betreiber, 8.12.2026: "ein Drittel so klein, leicht mini, nicht ueber die ganze Seite"): feste 320x50 schon beim ersten
+  // Zeichnen und ohne data-ad-format - so waehlt AdSense genau diese Groesse und zieht das Feld nicht auf die volle Breite.
   return (
-    <div className="werbe-feld flex justify-center px-4 pt-3" aria-label="Advertisement">
-      <ins ref={ref} className="adsbygoogle" style={{ display: 'inline-block' }}
+    <div className="werbe-feld mx-auto flex w-full max-w-7xl justify-end px-4 pt-2" aria-label="Advertisement">
+      <ins ref={ref} className="adsbygoogle"
+        style={{ display: 'inline-block', width: 320, height: 50, maxWidth: '100%' }}
         data-ad-client="ca-pub-4448122294277507" data-ad-slot="5180292919" />
     </div>
   );
