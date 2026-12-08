@@ -335,3 +335,4 @@ html[data-modus="dunkel"] .stat-blau .bg-white\/\[0\.05\] { background-color: rg
 /* Werbefeld (app/components/WerbeBanner.tsx): hat Google keine Anzeige (data-ad-status="unfilled"), verschwindet das Feld ganz - nie ein leerer Kasten.
    Waehrend Google noch sucht, bleibt der Platz frei (durchsichtig): ein verstecktes Feld fuellt AdSense nicht. Werbeblocker blenden .adsbygoogle selbst aus. */
 .werbe-feld:has(ins[data-ad-status="unfilled"]) { display: none; }
+.werbe-feld ins:not([data-ad-status="filled"]) { opacity: 0; }
