@@ -109,6 +109,13 @@ async function jeSpielHolen(fenster: string, clutch: unknown, ids: string[]): Pr
 
 export interface ReplayWerte { kills: number | null; knocks: number | null; tode: number | null; spiele: number | null; farmHolz?: number; farmStein?: number; farmMetall?: number; samHolz?: number; samStein?: number; samMetall?: number; killsNachAus?: number; jeSpiel?: Array<Array<string | number | null>>; schussEcht?: number; editOk?: number; schildHeilEcht?: number; schildWegEcht?: number; sturmSchaden?: number; busDank?: number; lebenWeg?: number; schadenAlle?: number; schadenBoden?: number; selbstHolz?: number; selbstStein?: number; selbstMetall?: number; editZahl?: number; editSek?: number; heilHp?: number; schildWeg?: number; schuss?: number; axt?: number; bauHolz?: number; bauStein?: number; bauMetall?: number; clutch?: number; lebenSek?: number; streckeM?: number; damage?: number; damageTaken?: number; hits?: number; headshots?: number; sturmSek?: number; wiederbelebt?: number; rebootet?: number }
 
+/*
+ * Antwortet Epic gar nicht (Sperre, Drosselung, Stoerung), weiss die Seite nicht, ob jemand dabei war - dann darf sie nie "nicht dabei" sagen
+ * (Betreiber, 9.12.2026: "steht was not in the cup, obwohl ich den Cup gespielt habe"). epicStumm sagt der Seite: nicht pruefbar, kommt nach.
+ */
+const EPIC_STUMM = /blockiert|gesperrt|ruhen bis|epic_ruhe|HTTP (403|429|5\d\d)|zu viele|fetch failed|ETIMEDOUT|ECONNRESET|abort/i;
+const STUMM_TEXT = 'Epic liefert uns gerade keine Daten. Die Werte kommen automatisch, sobald Epic wieder antwortet.';
+
 export async function GET(request: Request) {
   const p = new URL(request.url).searchParams;
   const event = p.get('event') ?? '';
@@ -142,10 +149,16 @@ export async function GET(request: Request) {
           .slice(0, 10);
         return NextResponse.json({ ok: true, treffer, bekannt: treffer.length ? [] : bekannt.slice(0, 3).map((x) => x.name).filter(Boolean) }, { headers: { 'Cache-Control': 'no-store' } });
       }
-      let r = kandidaten.length
-        ? await findeSpieler(event, fenster, [], kandidaten, MAX_PAGES)
-        : { entries: [] as CupEintrag[], scannedPages: 0, totalPages: 0 };
-      if (!r.entries.length) r = await findeSpieler(event, fenster, [q], [], 60);
+      let r: { entries: CupEintrag[]; scannedPages: number; totalPages: number };
+      try {
+        r = kandidaten.length
+          ? await findeSpieler(event, fenster, [], kandidaten, MAX_PAGES)
+          : { entries: [] as CupEintrag[], scannedPages: 0, totalPages: 0 };
+        if (!r.entries.length) r = await findeSpieler(event, fenster, [q], [], 60);
+      } catch {
+        // Ohne Vorrat und ohne Epic laesst sich nichts pruefen - das sagen, statt "steht nicht in der Bestenliste".
+        return NextResponse.json({ ok: true, treffer: [], bekannt: bekannt.slice(0, 3).map((x) => x.name).filter(Boolean), epicStumm: true }, { headers: { 'Cache-Control': 'no-store' } });
+      }
       const gesucht = new Set(kandidaten.map(normId));
       const treffer = r.entries.flatMap((e) => e.players
         .filter((pl) => gesucht.has(normId(pl.id)) || pl.name.toLowerCase().includes(q.toLowerCase()))
@@ -167,7 +180,8 @@ export async function GET(request: Request) {
     const imReplay = ((clutch as unknown as { spiele?: Record<string, number> } | null)?.spiele?.[id] ?? 0) > 0;
     const sicherDraussen = !!vorrat && !vorratZeile && (imReplay || !laeuftNoch(fenster));
     let r: { entries: CupEintrag[] } = { entries: [] };
-    if (!sicherDraussen) { try { r = await findeSpieler(event, fenster, [], [id], MAX_PAGES); } catch { /* unten der Vorrat */ } }
+    let epicStumm = false;
+    if (!sicherDraussen) { try { r = await findeSpieler(event, fenster, [], [id], MAX_PAGES); } catch { epicStumm = true; /* unten der Vorrat */ } }
     /*
      * Antwortet Epic nicht oder findet nichts, obwohl der Spieler im Vorrat steht: sein Eintrag von dort - Platz, Punkte, Team (Betreiber, 8.11.2026: "sagt,
      * ich bin nicht in diesem Cup dabei, obwohl ich 70. war"). Spiele je Match fehlen dann, die Werte kommen aus den Replays.
@@ -317,6 +331,8 @@ export async function GET(request: Request) {
       ok: true, id, name: mitglieder.find((m) => m.ich)?.name || name,
       dabei: !!eintrag || ((clutch as unknown as { spiele?: Record<string, number> } | null)?.spiele?.[id] ?? 0) > 0 || !!eigene?.spieler?.[id],
       ausserhalbListe: !eintrag,
+      // Epic hat nicht geantwortet und der Vorrat kennt ihn nicht: offen, nicht "nicht dabei".
+      epicStumm: epicStumm && !eintrag,
       // Frischer Leaderboard-Schnappschuss (unter 20 Min) = der Cup laeuft gerade / ist eben vorbei. Dann ist "nicht gefunden" nicht dasselbe wie "nicht dabei" (Betreiber, 25.11.2026: "ich spiele den Cup, trotzdem steht nicht dabei").
       frischerStand: !laeuftNoch(fenster),
       rank: eintrag?.rank ?? null, gesamt,
@@ -332,6 +348,9 @@ export async function GET(request: Request) {
     };
     return zwischenspeichern(NextResponse.json(antwort, { headers: { 'Cache-Control': 'no-store' } }), 60);
   } catch (e) {
-    return NextResponse.json({ ok: false, error: (e as Error).message || 'Epic liefert gerade nichts.' }, { status: 424, headers: { 'Cache-Control': 'no-store' } });
+    const m = (e as Error).message || '';
+    const stumm = !m || EPIC_STUMM.test(m);
+    if (stumm) console.warn('Spieler-Detail ohne Epic:', m.slice(0, 160));
+    return NextResponse.json({ ok: false, error: stumm ? STUMM_TEXT : m, epicStumm: stumm }, { status: 424, headers: { 'Cache-Control': 'no-store' } });
   }
 }

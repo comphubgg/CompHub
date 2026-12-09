@@ -3084,6 +3084,10 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
        */
       if (/not found|404/i.test(meldung)) {
         setStand(t('Noch keine Ergebnisse'));
+      } else if (/blockiert|gesperrt|ruhen bis|epic_ruhe|HTTP (403|429|5\d\d)|zu viele/i.test(meldung)) {
+        // Epic antwortet uns nicht - ehrlich sagen, dass es an Epic liegt und die Liste von selbst kommt (Betreiber, 9.12.2026).
+        console.error('Bestenliste:', meldung);
+        setStand(t('Epic liefert uns gerade keine Daten. Die Bestenliste erscheint automatisch, sobald Epic wieder antwortet – du musst nichts neu laden.'));
       } else {
         console.error('Bestenliste:', meldung);
         setStand(t('Die Bestenliste ist gerade nicht erreichbar. Es wird gleich noch einmal versucht.'));

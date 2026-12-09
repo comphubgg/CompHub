@@ -465,6 +465,11 @@ export default function KontoSeite({ eingebettet = false }: { eingebettet?: bool
         + `&window=${encodeURIComponent(fenster.windowId)}`
         + `&q=${encodeURIComponent(name)}`);
       const j = await r.json();
+      // Fehler von Epic (Sperre, Drosselung): nicht pruefbar - nie "war nicht dabei" (Betreiber, 9.12.2026).
+      if (!r.ok || j?.error) {
+        setEpicStand(t('Epic liefert gerade keine Bestenliste – ob der Spieler dabei war, lässt sich im Moment nicht prüfen. Die Daten kommen automatisch nach.'));
+        return;
+      }
       const treffer = Array.isArray(j?.entries) ? j.entries : [];
       setEpicTreffer(treffer);
 
