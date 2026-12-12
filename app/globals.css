@@ -336,3 +336,9 @@ html[data-modus="dunkel"] .stat-blau .bg-white\/\[0\.05\] { background-color: rg
    Waehrend Google noch sucht, bleibt der Platz frei (durchsichtig): ein verstecktes Feld fuellt AdSense nicht. Werbeblocker blenden .adsbygoogle selbst aus. */
 .werbe-feld:has(ins[data-ad-status="unfilled"]) { display: none; }
 .werbe-feld ins:not([data-ad-status="filled"]) { opacity: 0; }
+
+/* Der Session-Ablauf im Event-Kopf (EventKopf, 12.12.2026): nur das Bild scrollt, mit schmalem, hellem Balken wie bei Osirion. */
+.ablauf-rollen { scrollbar-width: thin; scrollbar-color: rgba(226, 232, 240, 0.45) transparent; }
+.ablauf-rollen::-webkit-scrollbar { width: 6px; }
+.ablauf-rollen::-webkit-scrollbar-thumb { background: rgba(226, 232, 240, 0.45); border-radius: 999px; }
+.ablauf-rollen::-webkit-scrollbar-track { background: transparent; }

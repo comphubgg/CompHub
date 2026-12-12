@@ -5260,6 +5260,23 @@ const AUF_ENGLISCH: Record<string, string> = {
     + 'Epics Bestenliste führt Schaden, Material und Bauteile nicht.']:
     'There is no complete replay analysis for this match day yet. '
     + 'Epic’s leaderboard does not carry damage, materials or builds.',
+  // Event-Kopf (12.12.2026)
+  "Teilnahmebedingungen zeigen": "Show requirements",
+  "Teilnahmebedingungen": "Tournament requirements",
+  "Diese Beschreibung stammt von Epic Games und kann veraltet sein.": "This description is provided by Epic Games and could be outdated.",
+  "Gut platzieren, um weiterzukommen": "Place well to qualify",
+  "Offen für alle – die Punkte unten prüft das Spiel": "Open to everyone – the game checks the points below",
+  "Verifiziere dein Epic-Konto, um deine Qualifikation zu prüfen": "Verify your Epic account to check your qualification",
+  "Qualifiziert – du kannst spielen": "Qualified – you can play",
+  "Nicht qualifiziert": "Not qualified",
+  "Die Qualifikation läuft noch": "Qualification is still running",
+  "Lässt sich gerade nicht prüfen – Epic liefert keine Bestenliste": "Can't be checked right now – Epic isn't sending the leaderboard",
+  "Dein Epic-Konto": "Your Epic account",
+  "Anderes Konto verifizieren": "Verify another account",
+  "dein Platz": "your place",
+  "Steuerung": "Input",
+  "Weitere Bedingungen (Kontostufe, Zwei-Faktor, Regeln) liefert Epic gerade nicht. Sie erscheinen hier, sobald Epic wieder antwortet.": "Epic isn't sending the other requirements (account level, two-factor, rules) right now. They will appear here as soon as Epic responds again.",
+  "Blaue Punkte prüft das Spiel selbst beim Beitreten. Geprüft wird hier nur, was sich aus der Bestenliste belegen lässt.": "The game checks the blue points itself when you join. Here we only check what the leaderboard proves.",
 };
 
 /**

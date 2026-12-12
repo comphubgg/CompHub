@@ -16,6 +16,7 @@ import TeamFlagge, { flaggenPfad } from '@/components/TeamFlagge';
 import T from '@/app/components/T';
 import LadeSchirm from '@/app/components/LadeSchirm';
 import SpielerDetail from './SpielerDetail';
+import EventKopf from './EventKopf';
 import { MatchHistoryFenster, VergleichFenster, type AktionTeam } from './TeamAktionen';
 import { zielName } from '@/lib/cupTitel';
 import { regionFarbe } from '@/lib/regionFarbe';
@@ -517,6 +518,15 @@ const SpielKachel = memo(function SpielKachel({
     </button>
   );
 });
+
+/*
+ * Die Reiter (Betreiber, 12.12.2026, wie Osirion): gewaehlt voll ausgefuellt, beim Darueberfahren nur leicht getoent.
+ */
+function reiterKlasse(aktiv: boolean) {
+  return `rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${aktiv
+    ? 'bg-sky-500 text-white shadow-sm shadow-sky-500/30'
+    : 'text-slate-200 hover:bg-sky-500/15 hover:text-white'}`;
+}
 
 const REGION_TEXT: Record<string, string> = {
   GLOBAL: 'Alle Regionen', EU: 'Europe', NAC: 'NA Central', NAW: 'NA West',
@@ -3432,67 +3442,82 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
   return (
     <main className="flex-1 bg-zinc-950 text-slate-200">
       {/*
-        * Kopf mit Turnierbild (Backlog C1, 16.11.2026): ein einheitlicher Kopf auf Handy und Desktop - Zurueck-Link als kleine Pille, der Titel
-        * gross in der Anzeigeschrift und umbrechend statt abgeschnitten, darunter Untertitel und die Marken (Live, Finale) alle gleich hoch und
-        * rund. "Finale" stand vorher in Gelb/Bernstein - nicht unsere Farbe, jetzt Blau wie der Rest der Seite.
+        * Der Kopf (Betreiber, 12.12.2026): links Regionen, Titel, Session, Eckdaten, Teilnahmebedingungen und Beschreibung, rechts das Turnierbild
+        * mit dem Ablauf aller Sessions - dort wird der Spieltag gewaehlt (vorher eine Reihe Kacheln). Siehe EventKopf.
         */}
-      <div className="relative overflow-hidden border-b border-zinc-800">
-        {cup?.bild && (
-          <div aria-hidden className="absolute inset-0">
-            <img src={cup.bild} alt="" className="h-full w-full object-cover object-center opacity-30" />
-            <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/85 to-zinc-950/40" />
-            <div className="absolute inset-0 bg-gradient-to-r from-zinc-950/80 via-transparent to-transparent" />
-          </div>
-        )}
-        <div className="relative mx-auto max-w-[1400px] px-4 pb-6 pt-5 sm:pb-9 sm:pt-7">
-          <Link href="/events"
-            className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700/80 bg-zinc-950/60 px-3 py-1
-                       text-xs font-medium text-slate-300 backdrop-blur transition hover:border-sky-500/70 hover:text-sky-400">
-            <T>← Alle Events</T>
+      <EventKopf
+        titel={cup?.titel ?? id}
+        bild={cup?.bild}
+        beschreibung={cup?.beschreibung}
+        untertitel={cup?.untertitel}
+        live={cup?.live}
+        regionen={Object.keys(cup.regionen)}
+        region={region}
+        setRegion={setRegion}
+        regionText={REGION_TEXT}
+        regionLive={Object.fromEntries(Object.entries(cup.regionen).map(([r, ws]) => [r, (ws ?? []).some((w) => w.status === 'live')]))}
+        tage={tage}
+        namen={fensterNamen}
+        fenster={fenster}
+        istAktiv={(f) => (kumAktiv ? !!summenFenster?.includes(f.windowId) : fenster?.windowId === f.windowId)}
+        waehle={(f) => { const g = tage.find((x) => x.windowId === f.windowId); if (g) { setKumAktiv(false); setFenster(g); setSeite(1); } }}
+        ort={ort}
+        tag={tag}
+        uhr={uhr}
+        eckdaten={fenster ? (() => {
+          const st = spieltagAus(fenster.playlist);
+          const groesse = teamGroesseAus(fenster.playlist);
+          const format = groesse ? ({ 1: 'Solo', 2: 'Duo', 3: 'Trio', 4: 'Squad' } as Record<number, string>)[groesse] : null;
+          const kartenName = st.reload ? insel?.titel ?? null : st.insel.art === 'br' ? 'Battle Royale' : null;
+          const zeile = (titel: string, wert: React.ReactNode) => (
+            <p className="text-sm leading-relaxed text-slate-300"><span className="font-bold text-slate-100">{titel}:</span> {wert}</p>
+          );
+          const trenner = <span className="text-slate-600">  |  </span>;
+          return (
+            <>
+              {st.pbm && <p className="text-sm font-bold text-emerald-400">Points-Based Matchmaking (ELO)</p>}
+              {kartenName && zeile(t('Karte'), kartenName)}
+              {format && zeile(t('Format'), (
+                <>
+                  {format}{st.zeroBuild ? ' · Zero Build' : ''}{st.maxSpieler ? ` (max ${st.maxSpieler} ${t('Spieler')})` : ''}
+                  {fenster.matchCap ? <>{trenner}<span className="font-bold text-slate-100">Matches:</span> {fenster.matchCap}</> : null}
+                </>
+              ))}
+              {!format && !!fenster.matchCap && zeile('Matches', String(fenster.matchCap))}
+              {!!fenster.plattformen?.length && zeile(t('Plattformen'), (
+                <>
+                  {fenster.plattformen.join(', ')}
+                  {fenster.nurTouch && <>{trenner}<span className="font-bold text-slate-100">{t('Steuerung')}:</span> Touch</>}
+                </>
+              ))}
+              {zeile(t('Datum'), (
+                <>
+                  {tag(fenster.begin, ort)}, {uhr(fenster.begin, ort)}
+                  {typeof fenster.end === 'number' && (
+                    <>{trenner}<span className="font-bold text-slate-100">{t('Dauer')}:</span> {spieltagDauer(fenster.end - fenster.begin, sprache === 'en')}</>
+                  )}
+                  {trenner}
+                  {fenster.status === 'live' ? <span className="text-sky-400">{t('Läuft gerade')}</span>
+                    : fenster.status === 'vorbei' ? t('Beendet')
+                      : aboutJetzt ? startText(fenster.begin, aboutJetzt, sprache === 'en') : ''}
+                </>
+              ))}
+            </>
+          );
+        })() : null}
+        knoepfe={istAdmin && fenster?.eventId && fenster?.windowId ? (
+          <Link
+            href={`/maps?event=${encodeURIComponent(fenster.eventId)}&window=${encodeURIComponent(fenster.windowId)}`}
+            prefetch={false}
+            title={t('Karte bauen')}
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm font-semibold text-slate-300 transition hover:border-sky-500 hover:text-sky-400">
+            + <T>Karte bauen</T>
           </Link>
-
-          <h1 className="schrift-anzeige mt-3 max-w-4xl break-words text-[1.75rem] font-extrabold leading-tight tracking-tight
-                         text-slate-50 sm:mt-4 sm:text-4xl lg:text-[2.75rem]">
-            {cup?.titel ?? id}
-          </h1>
-          {(cup?.untertitel || cup?.live || fenster?.istFinale) && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-sm text-slate-400 sm:mt-3">
-              {cup?.untertitel && <span className="mr-1">{cup.untertitel}</span>}
-              {cup?.live && (
-                <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-rose-500/50 bg-rose-500/15 px-2.5
-                                 text-[11px] font-bold uppercase tracking-wider text-rose-300">
-                  <span className="relative flex h-1.5 w-1.5">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-500 opacity-75" />
-                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-rose-500" />
-                  </span>
-                  <T>Live</T>
-                </span>
-              )}
-              {fenster?.istFinale && (
-                <span className="inline-flex h-6 items-center rounded-full border border-sky-500/50 bg-sky-500/15 px-2.5
-                                 text-[11px] font-bold uppercase tracking-wider text-sky-300"><T>Finale</T></span>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
+        ) : null}
+      />
 
       <div className="mx-auto max-w-[1400px] px-4 py-5">
 
-        {/* Region - entfaellt bei Events mit gemeinsamem Leaderboard */}
-        {cup && Object.keys(cup.regionen).length > 1 && (
-          <div className="mb-4 flex flex-wrap gap-1.5">
-            {Object.keys(cup.regionen).map((r) => (
-              // Jede Region in ihrer Farbe - dieselbe wie in der Statistik.
-              <button key={r} onClick={() => setRegion(r)}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-                  region === r ? regionFarbe(r).marke
-                    : `bg-zinc-900/60 hover:brightness-125 ${regionFarbe(r).ruhig}`}`}>
-                {REGION_TEXT[r] ?? r}
-              </button>
-            ))}
-          </div>
-        )}
         {/*
           * Der Weg ins Grand Final bei den FNCS Solos (Betreiber, 20.10.2026: "die Roadmap auch unter Events"): derselbe Plan wie auf der Seite FNCS Solos, fuer die
           * gewaehlte Region - Qualifier, Fast Track, Heats, Last Chance und Finale mit Spielerzahl und Punkteschwelle. Nicht bei den Reload-Reihen: dort gilt eine andere Saison.
@@ -3503,94 +3528,13 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
           </p>
         )}
 
-        {/* Spieltage
-            Eine Reihe grosser Kacheln, waagerecht scrollbar. Der Versuch, das
-            auf Datums-Chips und eine zweite Reihe fuer die Runden einzudampfen,
-            war ein Rueckschritt: die Kachel traegt Tag, Runde, Finale, Datum,
-            Uhrzeit und Spielzahl auf einen Blick, und genau das soll sie. Der
-            stoerende weisse Rollbalken darunter war nie die Kachel, sondern der
-            Balken selbst - der ist jetzt grau (siehe globals.css). */}
-        {/*
-          * Der Weg zur Karte - auf Hoehe der Spieltage, ganz rechts.
-          *
-          * Ausdruecklich hier und nicht oben beim Turniernamen: "auf dieser
-          * Linie, wo auch der Tag steht, aber ganz rechts". Er gehoert zum
-          * gewaehlten Spieltag, und genau der steht in dieser Reihe.
-          *
-          * Klein und rund, mit "Karte bauen" im Mouseover. Der Kartenbau
-          * stellt sich ueber event und window selbst ein - anders als frueher
-          * muss das Turnier nicht mehr aus einer Liste herausgesucht werden.
-          */}
-        {tage.length > 0 && (
-          <div className="mb-5 flex items-stretch gap-2">
-            <div className="flex flex-1 gap-2 overflow-x-auto pb-1">
-            {tage.map((f, i) => {
-              // Unter Kumulativ sind alle Tage markiert, die zusammengezaehlt werden (Betreiber, 4.11.2026: "nicht einfach gar keinen mehr").
-              const aktiv = kumAktiv ? !!summenFenster?.includes(f.windowId) : fenster?.windowId === f.windowId;
-              return (
-                <button key={f.windowId}
-                  onClick={() => { setKumAktiv(false); setFenster(f); setSeite(1); }}
-                  className={`min-w-[132px] shrink-0 rounded-xl border px-3 py-2.5 text-left
-                              transition ${aktiv
-                                ? 'border-sky-500 bg-sky-950/40'
-                                : 'border-zinc-800 bg-zinc-900/40 hover:border-zinc-700'}`}>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-semibold text-slate-100">
-                      {fensterNamen[i]?.haupt ?? `${t('Tag')} ${i + 1}`}
-                    </span>
-                    {f.status === 'live' &&
-                      <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />}
-                    {!!kartenFuer(f).length && (
-                      <span title={`${t('Karten zu diesem Spieltag')}: ${kartenFuer(f).length}`}
-                        className="text-[10px] text-sky-400">◆</span>
-                    )}
-                  </div>
-                  {!!fensterNamen[i]?.neben && (
-                    <div className="mt-0.5 text-[11px] font-medium text-sky-400/80">
-                      {fensterNamen[i].neben}
-                    </div>
-                  )}
-                  <div className="mt-0.5 text-[11px] text-slate-400">
-                    {tag(f.begin, ort)}
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    {uhr(f.begin, ort)}
-                    {f.matchCap ? ` · ${f.matchCap} ${t('Spiele')}` : ''}
-                  </div>
-                </button>
-              );
-            })}
-            </div>
-
-            {istAdmin && fenster?.eventId && fenster?.windowId && (
-              <Link
-                href={`/maps?event=${encodeURIComponent(fenster.eventId)}`
-                  + `&window=${encodeURIComponent(fenster.windowId)}`}
-                prefetch={false}
-                title={t('Karte bauen')}
-                aria-label={t('Karte bauen')}
-                className="grid h-9 w-9 shrink-0 self-center place-items-center
-                           rounded-full border border-zinc-700 bg-zinc-950/80
-                           text-slate-400 transition hover:border-sky-500
-                           hover:text-sky-400">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
-                  stroke="currentColor" strokeWidth="2" strokeLinecap="round"
-                  aria-hidden>
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-              </Link>
-            )}
-          </div>
-        )}
-
-
         {/* Eventinfos */}
         {fenster && (
           /*
            * Gleich grosse, kompakte Kacheln in zwei Reihen zu vier (Betreiber, 8.11.2026: "so sieht es haesslich aus ... Map, Duration ... noch was Viertes
            * oder Fuenftes reinklatschen"): Zeit, Dauer, Spiele, Karte, Format, Region, Weiterkommen und die Punkte dafuer getrennt.
            */
-          <div className="mb-5 grid grid-cols-2 gap-2.5 sm:flex">
+          <div className="mb-5 grid grid-cols-2 gap-2.5 empty:hidden sm:flex">
             {(() => { const basis = ([
               // Gesamtwertung: von Beginn des ersten bis Ende des letzten Tages, alle Spiele beider Tage.
               [t('Zeit'), (() => {
@@ -3744,11 +3688,14 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                   ? `${t('Vorab')} ${sieg.vorab} · ${t('hochgerechnet')} ${sieg.live.hochgerechnet} (${t('zählt')} ${Math.round(sieg.live.gewicht * 100)} %)` : null,
               ].filter(Boolean).join('\n') : null;
               const istPrognose = (l: string) => l === 'CompHub Prediction' || l === SIEG;
+              /*
+               * Zeit, Dauer, Spiele und Karte stehen seit dem 12.12.2026 links im Kopf (EventKopf); hier bleibt, was nur diese Kacheln wissen:
+               * Weiterkommen, Grenzen und die Prognosen. Waehrend eines Spieltags noch die Restzeit.
+               */
+              void basis[0]; void karte;
               const kacheln: Array<[string, string, string]> = [
-                [basis[0][0], basis[0][1], 'sm:flex-[1.7]'],
-                ...(ende ? [[fenster.status === 'live' ? t('Endet in') : t('Dauer'), dauer(fenster.status === 'live' ? (ende - Date.now()) / 1000 : (ende - fenster.begin) / 1000), 'sm:flex-1'] as [string, string, string]] : []),
-                [basis[1][0], basis[1][1], 'sm:flex-[0.7]'],
-                ...(karte ? [[t('Karte'), karte, 'sm:flex-[1.5]'] as [string, string, string]] : []),
+                ...(ende && fenster.status === 'live' ? [[t('Endet in'), dauer((ende - Date.now()) / 1000), 'sm:flex-1'] as [string, string, string]] : []),
+                ...(summenFenster ? [[basis[1][0], basis[1][1], 'sm:flex-[0.7]'] as [string, string, string]] : []),
                 [qualTitel, einfach ? qualKurz : qualWert, 'sm:flex-[1.3]'],
                 // Wer knapp dahinter landet, bekommt noch eine zweite Chance (Heats: 16-25 in die Last Chance Lobby) - und wer genug Punkte holt, ist sofort durch.
                 ...(() => {
@@ -3762,7 +3709,8 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                 ...(siegWert !== null ? [[SIEG, `~${siegWert.toLocaleString(ort)} ${t('Punkte')}`, 'sm:flex-[1.4]'] as [string, string, string]] : []),
               ];
               void format; void region;
-              return kacheln.map(([l, v, breite]) => (
+              // Eine Kachel ohne Wert ("Teams –" vor dem Start) steht nicht mehr allein unter dem Kopf.
+              return kacheln.filter(([, v]) => v && v !== '–').map(([l, v, breite]) => (
               <div key={l} className={`min-w-0 rounded-xl border px-3 py-2.5 ${breite} ${istPrognose(l) ? 'border-sky-500/40 bg-sky-500/[0.07]' : 'border-zinc-800 bg-zinc-900/40'}`}
                 title={qual?.schnitt && qual.ausgaben.some((a) => typeof a.punkte === 'number') && (l === t('Qualifizieren sich') || l === t('Belohnung bis'))
                   ? `${qual.vortag ? t('Wert des Vortags') : qual.aehnlich ? t('Schnitt ähnlicher Cups') : t('Schnitt der letzten Ausgaben')} ${qual.schnitt}${qual.aehnlich ? '' : ` + ${QUAL_ZUSCHLAG}`}: ${qual.ausgaben.filter((a) => typeof a.punkte === 'number').map((a) => `${a.titel ? `${a.titel} ` : ''}${new Date(a.datum).toLocaleDateString(ort, { day: 'numeric', month: 'short' })} ${a.punkte}`).join(' · ')}`
@@ -3811,8 +3759,12 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
           * je nach Spieltag anders aussieht - und dass man sich fragt, ob es
           * die Ansicht ueberhaupt gibt.
           */}
-        <div className="mb-3 flex flex-wrap items-center gap-1 overflow-x-auto
-                        rounded-xl border border-zinc-800 bg-zinc-900/40 px-2 py-1.5">
+        <div className="mb-3 flex w-fit max-w-full flex-wrap items-center gap-1 overflow-x-auto
+                        rounded-xl border border-zinc-800 bg-zinc-900/70 p-1">
+          {/* Event Info vorn wie bei Osirion (Betreiber, 12.12.2026) - frueher "About" ganz hinten; der Inhalt ist derselbe. */}
+          <button onClick={() => setReiter('about')} className={reiterKlasse(reiter === 'about')}>
+            Event Info
+          </button>
           {/*
             * Bei einem Solo-Cup gibt es keine Teams.
             *
@@ -3854,10 +3806,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
             ]).map(([id, name]) => (
             <button key={id}
               onClick={() => setReiter(id as typeof reiter)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                reiter === id
-                  ? 'bg-sky-500/10 text-sky-400'
-                  : 'text-slate-400 hover:text-slate-200'}`}>
+              className={reiterKlasse(reiter === id)}>
               {name === 'Matches' || name === 'Streams'
                 ? name : <T>{name}</T>}
             </button>
@@ -3874,30 +3823,21 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
           {wegDa && (
             <button
               onClick={() => setReiter('weg')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                reiter === 'weg'
-                  ? 'bg-sky-500/10 text-sky-400'
-                  : 'text-slate-400 hover:text-slate-200'}`}>
+              className={reiterKlasse(reiter === 'weg')}>
               <T>Der Weg ins Grand Final</T>
             </button>
             )}
           {kartenAnzahl > 0 && (
             <button
               onClick={() => setReiter('karte')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                reiter === 'karte'
-                  ? 'bg-sky-500/10 text-sky-400'
-                  : 'text-slate-400 hover:text-slate-200'}`}>
+              className={reiterKlasse(reiter === 'karte')}>
               <T>Karte</T>
             </button>
             )}
           {preise?.vorhanden && (preise.geld.length > 0 || preise.gegenstaende.length > 0) && (
             <button
               onClick={() => setReiter('preis')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                reiter === 'preis'
-                  ? 'bg-sky-500/10 text-sky-400'
-                  : 'text-slate-400 hover:text-slate-200'}`}>
+              className={reiterKlasse(reiter === 'preis')}>
               <T>Preispool</T>
             </button>
           )}
@@ -3914,10 +3854,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
           {archivAnzahl > 0 && cup?.art !== 'ranked' && (
             <button
               onClick={() => setReiter('archiv')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                reiter === 'archiv'
-                  ? 'bg-sky-500/10 text-sky-400'
-                  : 'text-slate-400 hover:text-slate-200'}`}>
+              className={reiterKlasse(reiter === 'archiv')}>
               <T>Archiv</T>
               <span className="ml-1.5 text-slate-500">{archivAnzahl}</span>
             </button>
@@ -3932,15 +3869,6 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
             </a>
           )}
 
-          {/* About steht immer ganz hinten. */}
-          <button
-            onClick={() => setReiter('about')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-              reiter === 'about'
-                ? 'bg-sky-500/10 text-sky-400'
-                : 'text-slate-400 hover:text-slate-200'}`}>
-            About
-          </button>
 
           {/*
             * Der kurze Weg in das Beitragswerkzeug.
