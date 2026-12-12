@@ -133,8 +133,17 @@ export default function EventKopf(p: Props) {
   const [ueber, setUeber] = useState<string | null>(null);
   const ablauf = useRef<HTMLDivElement | null>(null);
 
-  const kanten = useMemo(() => kantenVon(p.tage), [p.tage]);
-  const zeilen = useMemo(() => zeilenVon(p.tage, kanten), [p.tage, kanten]);
+  /*
+   * Nur die Season des gewaehlten Spieltags (Betreiber, 12.12.2026): Epic fuehrt beim Performance Evaluation Cup die Fenster aus S43 und S44
+   * unter einem Ereignis - "Event 1 - Round 1" stand dann zweimal da, einmal vom November. Ohne Season in der Kennung bleibt alles.
+   */
+  const saisonVon = (w: string) => /^S(\d+)_/i.exec(w)?.[1] ?? null;
+  const gewaehlteSaison = p.fenster ? saisonVon(p.fenster.windowId) : null;
+  const sichtbar = useMemo(
+    () => (gewaehlteSaison ? p.tage.filter((f) => saisonVon(f.windowId) === gewaehlteSaison) : p.tage),
+    [p.tage, gewaehlteSaison]);
+  const kanten = useMemo(() => kantenVon(sichtbar), [sichtbar]);
+  const zeilen = useMemo(() => zeilenVon(sichtbar, kanten), [sichtbar, kanten]);
   const nachId = useMemo(() => new Map(p.tage.map((f, i) => [f.windowId, { f, i }])), [p.tage]);
   const mehrereRegionen = p.regionen.length > 1;
   const i = p.fenster ? p.tage.findIndex((x) => x.windowId === p.fenster?.windowId) : -1;
@@ -228,7 +237,7 @@ export default function EventKopf(p: Props) {
             )}
             <div aria-hidden className="absolute inset-0 bg-zinc-950/60" />
             <div ref={ablauf}
-              className="ablauf-rollen absolute inset-0 overflow-y-auto overscroll-contain px-4 py-6 sm:px-8">
+              className="ablauf-rollen absolute inset-0 overflow-y-auto overscroll-contain px-4 pb-12 pt-6 sm:px-8">
               <div className="relative flex min-h-full flex-col justify-center gap-7">
                 {zeilen.map((zeile) => (
                   <div key={zeile[0]} className="flex items-end justify-center">
