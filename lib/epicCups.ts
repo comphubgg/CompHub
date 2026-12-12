@@ -974,6 +974,7 @@ const CONTENT_URL =
   'https://fortnitecontent-website-prod07.ol.epicgames.com/content/api/pages/fortnite-game/tournamentinformation';
 
 export interface TurnierOptik {
+  displayId?: string;
   titel: string;
   untertitel?: string;
   /** Epics Beschreibung des Turniers ("Drop into the FNCS Solos! ..."). */
@@ -997,16 +998,17 @@ export async function turnierOptik(): Promise<Record<string, TurnierOptik>> {
   const daten: Record<string, TurnierOptik> = {};
   try {
     const roh = await req<Record<string, { tournament_info?: Record<string, string> }>>(
-      CONTENT_URL);
+      CONTENT_URL, { signal: AbortSignal.timeout(4000) });
     for (const [key, wert] of Object.entries(roh)) {
       const ti = wert?.tournament_info;
       if (!ti || !ti.title_line_1) continue;
       daten[key] = {
+        displayId: ti.tournament_display_id,
         titel: ti.title_line_1,
         untertitel: ti.title_line_2 || undefined,
         beschreibung: (ti.details_description || ti.flavor_description || '').trim() || undefined,
         kurzTitel: ti.short_format_title || undefined,
-        bild: ti.playlist_tile_image || ti.loading_screen_image || ti.poster_front_image || ti.poster_back_image || undefined,
+        bild: ti.playlist_tile_image || ti.loading_screen_image || ti.poster_front_image || ti.poster_back_image || ti.square_poster_image || ti.tournament_view_background_image || undefined,
         posterVorn: ti.poster_front_image || undefined,
         farbe: ti.primary_color ? `#${ti.primary_color}` : undefined,
       };
@@ -1014,9 +1016,10 @@ export async function turnierOptik(): Promise<Record<string, TurnierOptik>> {
   } catch {
     // Ohne Optik laeuft alles weiter, nur ohne Bilder.
   }
-  // Zwoelf Stunden reichen: Turnierkacheln aendern sich hoechstens taeglich.
-  optikCache = { daten, bis: Date.now() + 12 * 60 * 60_000 };
-  return daten;
+  // Neue Poster erscheinen oft erst kurz vor dem Cup. Bei einem Ausfall den letzten Stand behalten.
+  const ok = Object.keys(daten).length > 0;
+  optikCache = { daten: ok ? daten : optikCache?.daten ?? {}, bis: Date.now() + (ok ? 15 : 1) * 60_000 };
+  return optikCache.daten;
 }
 
 // ---------------------------------------------------------------- Cups gruppiert

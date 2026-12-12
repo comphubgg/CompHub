@@ -1498,6 +1498,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
    * die Erklaerung im Ladevorgang selbst.
    */
   const laufNr = useRef(0);
+  const tabellenQuelle = useRef('');
   /** Der neueste Stand, den die Tabelle je Spieltag schon zeigte - aeltere Antworten (Zwischenspeicher) duerfen ihn nie ueberschreiben. */
   const neuesterStand = useRef<{ w: string; t: number }>({ w: '', t: 0 });
   /**
@@ -1708,6 +1709,11 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
   const kumLetzter = useMemo(() => [...kumTage].reverse().find((x) => x.status !== 'kommt') ?? kumTage[0], [kumTage]);
   /** Die Fensterkennungen, ueber die gerechnet wird - null, solange ein einzelner Tag gewaehlt ist. */
   const summenFenster = useMemo(() => (kumAktiv && kumDa ? kumTage.filter((x) => x.status !== 'kommt').map((x) => x.windowId) : null), [kumAktiv, kumDa, kumTage]);
+  const externeWertung = lbFenster && !summenFenster && lbFenster.status !== 'kommt' && lbFenster.eventId.startsWith('epicgames_')
+    ? <a className="hover:underline" target="_blank" rel="noopener noreferrer"
+        href={`https://fortnitetracker.com/events/${encodeURIComponent(lbFenster.eventId)}?window=${encodeURIComponent(lbFenster.windowId)}`}>
+        {' · Fortnite Tracker ↗'}
+      </a> : null;
   const summenText = summenFenster ? summenFenster.map(encodeURIComponent).join(',') : '';
 
   /**
@@ -1989,6 +1995,14 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
    * mal da ist und mal nicht, ist schlechter als eine, auf die man sich
    * verlassen kann.
    */
+  // Beim Wechsel nie Zahlen einer anderen Region, Runde oder Gesamtwertung stehen lassen.
+  useEffect(() => {
+    setStatistik([]);
+    setUeberblick(null);
+    setStatistikStand(null);
+    setStatistikFehlt(false);
+  }, [lbFenster?.eventId, lbFenster?.windowId, summenText]);
+
   useEffect(() => {
     if (!lbFenster || !zeigeStatistik) { setStatistik([]); setStatistikFehlt(false); setStatistikDa(true); return; }
     let weg = false;
@@ -2006,7 +2020,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
       })
       .catch(() => {
         if (weg) return;
-        setStatistik([]); setStatistikDa(true);
+        setStatistikDa(true);
         setStatistikFehlt(true);
         nochmal = setTimeout(() => { if (!weg) setStatistikVersuch((v) => v + 1); }, 10_000);
       });
@@ -2888,6 +2902,17 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
 
   // ---- Leaderboard ---------------------------------------------------
   const laden = useCallback(async (f: Fenster, tageListe?: string[] | null) => {
+    // Auch beim Wechsel zu einem kuenftigen Cup laufende Antworten entwerten.
+    const meiner = ++laufNr.current;
+    const quelle = JSON.stringify([f.eventId, f.windowId, tageListe ?? []]);
+    if (tabellenQuelle.current !== quelle) {
+      tabellenQuelle.current = quelle;
+      ganzGeladen.current = '';
+      neuesterStand.current = { w: '', t: 0 };
+      setTabelle([]);
+      setStand('');
+      setVertieft(false);
+    }
     // Beim Nachfassen und beim Reload bleibt die Tabelle stehen (Betreiber, 7.11.2026: nach dem Reload war sie 30 s leer) - und das offene Team bleibt offen.
     if (ganzGeladen.current !== f.windowId) { setLaedt(true); setOffen(null); }
     /*
@@ -2955,8 +2980,6 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
      * die frische Tabelle eines neuen ueberschreiben - sichtbar als
      * Bestenliste des falschen Tages.
      */
-    laufNr.current += 1;
-    const meiner = laufNr.current;
     const nochMeins = () => laufNr.current === meiner;
     /*
      * Nie rueckwaerts (Betreiber, 14.11.2026: "steht 21:54, dann Reload und es geht auf 53 zurueck"). Die frische erste Seite und die ganze Liste aus dem
@@ -3102,7 +3125,12 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
         console.error('Bestenliste:', meldung);
         setStand(t('Die Bestenliste ist gerade nicht erreichbar. Es wird gleich noch einmal versucht.'));
       }
-      setTabelle([]);
+      // Ein fehlgeschlagener Abruf ist kein leeres Ergebnis. Nur Werte dieses Fensters behalten.
+      const zuletzt = neuesterStand.current;
+      if (zuletzt.w === f.windowId && zuletzt.t) {
+        setStand(t('Letzter verfügbarer Stand') + ' · ' + new Date(zuletzt.t).toLocaleString(ort));
+      }
+      setVertieft(false);
       setLaedt(false);
     }
   }, []);
@@ -4402,6 +4430,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
               </label>
               <span className="text-xs text-slate-500">
                 {stand}
+                {!laedt && !tabelle.length && externeWertung}
                 {tabelle.length > 0 && (
                   <> · {tabelle.length.toLocaleString(ort)}{' '}
                     {soloCup ? <T>Spieler</T> : <T>Teams</T>}</>
@@ -5969,6 +5998,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
             {statistikFehlt
               ? <T>Die Zahlen sind gerade nicht erreichbar. Es wird gleich noch einmal versucht.</T>
               : <T>Zu diesem Spieltag liegen noch keine Teamwerte vor.</T>}
+            {externeWertung}
           </p>
         )}
 
@@ -5993,7 +6023,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
               </span>
             </div>
             {statistikStand && Number.isFinite(Date.parse(statistikStand)) && (
-              <div className="mb-3"><AktualisierungsStand stand={statistikStand} art={statistikNachlauf ? 'laeuft' : 'fertig'} /></div>
+              <div className="mb-3">{statistikFehlt ? <span className="text-xs text-slate-500"><T>Letzter verfügbarer Stand</T> · {new Date(statistikStand).toLocaleString(ort)}{externeWertung}</span> : <AktualisierungsStand stand={statistikStand} art={statistikNachlauf ? 'laeuft' : 'fertig'} />}</div>
             )}
             {ueberblick && <EventUebersicht u={ueberblick} ort={ort} />}
             {/* Die Spitze jeder Kennzahl auf einen Blick, wie Osirion unter den Event Stats (Betreiber, 9.11.2026: "wo ist das, was rot umkreist ist"). */}

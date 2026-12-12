@@ -602,7 +602,13 @@ export default function EventsPage() {
 
   /** Der Stand jedes Cups fuer die gewaehlte Region, jetzt. */
   const lage = useMemo(() => new Map(cups.map((c) => [c.id, lageVon(c, region, jetzt)])), [cups, region, jetzt]);
-  const lageZu = (c: Cup): Lage => lage.get(c.id) ?? lageVon(c, region, jetzt);
+  const lageZu = (c: Cup): Lage => {
+    const lokal = lage.get(c.id) ?? lageVon(c, region, jetzt);
+    if (region === 'alle' || c.global || lokal.status !== 'kommt') return lokal;
+    // Der Countdown und das Klickziel bleiben regional. Die Marke nennt laufende Regionen separat.
+    const live = Object.keys(c.regionen).filter(r => r !== region && c.regionen[r].some(w => laeuft(w, jetzt)));
+    return live.length ? { ...lokal, wo: `Live ${live.join(' · ')}` } : lokal;
+  };
 
   /** Alles ausser dem Status - daraus entstehen die Abschnitte. */
   const auswahl = useMemo<Auswahl>(() => ({
@@ -659,8 +665,7 @@ export default function EventsPage() {
       ...basis.filter((c) => von(c).status === 'live').sort((a, b) => gewicht(a) - gewicht(b)),
       ...basis.filter((c) => von(c).status === 'kommt')
         .sort((a, b) => gewicht(a) - gewicht(b) || (von(a).naechster ?? 0) - (von(b).naechster ?? 0)),
-    // Ein wichtiger Cup, der bald kommt, steht vor einem unwichtigen, der gerade laeuft (stabil sortiert: sonst live vor demnaechst).
-    ].sort((a, b) => gewicht(a) - gewicht(b))
+    ]
       /*
        * Je Serie nur die naechste Stufe (31.10.2026): oben standen viermal dieselben "SOLOS"-Kacheln - Qualifiers, Heats, Last Chance Qualifier
        * und Finals von FNCS Solos Reload. Die weiteren Stufen stehen weiter unten in der Liste.

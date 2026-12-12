@@ -2573,6 +2573,7 @@ const AUF_ENGLISCH: Record<string, string> = {
     'No results yet, this match day has not started.',
   'Die Bestenliste ist gerade nicht erreichbar. Es wird gleich noch einmal versucht.':
     'The leaderboard is not reachable right now. It will be retried in a moment.',
+  'Letzter verfügbarer Stand': 'Last available results',
   'Epic liefert uns gerade keine Daten. Die Bestenliste erscheint automatisch, sobald Epic wieder antwortet – du musst nichts neu laden.':
     'Epic is not sending us any data right now. The leaderboard will appear automatically as soon as Epic responds again, no need to reload.',
   'Epic liefert gerade keine Bestenliste – ob der Spieler dabei war, lässt sich im Moment nicht prüfen. Die Daten kommen automatisch nach.':

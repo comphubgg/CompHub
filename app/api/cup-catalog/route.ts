@@ -1,11 +1,12 @@
 import { NextResponse, after } from 'next/server';
 import {
-  nameAusFenstern, gecacht, cupsGruppiert, REGIONEN, REGION_TEXT, STANDARD_ARTEN,
+  turnierOptik, nameAusFenstern, gecacht, cupsGruppiert, REGIONEN, REGION_TEXT, STANDARD_ARTEN,
   schreibeArchiv, leseArchiv, archivCups, EpicLoginNoetig,
   katalogVerschlechtert, katalogAktuell, epicKatalogErfolgStand,
   type CupArt, type CupGruppe,
 } from '@/lib/epicCups';
 import { AblageNichtErreichbar, fertigeAntwort, FRISCH_LIVE_MS } from '@/lib/antwortSpeicher';
+import { ergaenzeTurniere } from '@/lib/turnierAnzeige';
 import { globalsVereint } from '@/lib/globalsCup';
 import { groesseAus, istZeroBuild } from '@/lib/cupTitel';
 
@@ -31,7 +32,7 @@ function zustaendeJetzt(cups: CupGruppe[]): CupGruppe[] {
       regionen[r] = liste.map((w) => {
         if (typeof w.end !== 'number') return w;
         const status: typeof w.status =
-          jetzt >= w.begin && jetzt <= w.end ? 'live' : jetzt < w.begin ? 'kommt' : 'vorbei';
+          jetzt >= w.begin && jetzt < w.end ? 'live' : jetzt < w.begin ? 'kommt' : 'vorbei';
         return status === w.status ? w : { ...w, status };
       });
       for (const w of regionen[r]) {
@@ -289,7 +290,9 @@ export async function GET(request: Request) {
     let ausArchiv: Awaited<ReturnType<typeof archivCups>> = [];
     try { ausArchiv = await archivCups(new Set(alle.map((c) => c.id))); } catch { archivFehler = true; }
     // Die Globals als ein Eintrag (Kumulativ, Day 1, Day 2) - lib/globalsCup.
-    const zusammen = ohneFremdeFenster(benenne(globalsVereint([...alle, ...ausArchiv])));
+    // Auch gespeicherte Zeitplaene bekommen die aktuellen, frei verfuegbaren Epic-Bilder.
+    const { zusammen, ohneTermin } = ergaenzeTurniere(
+      ohneFremdeFenster(benenne(globalsVereint([...alle, ...ausArchiv]))), await turnierOptik());
 
     /*
      * Von den Divisionen zaehlt nur die erste.
@@ -322,11 +325,12 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       cups,
+      ohneTermin,
       proArt,
       // Wahr, wenn das Archiv der vergangenen Cups gerade nicht gelesen werden konnte - die laufenden und kommenden stehen trotzdem da.
       ...(archivFehler ? { archivFehler: true } : {}),
       regionen: Object.fromEntries(regionen.map((r) => [r, REGION_TEXT[r] ?? r])),
-      live: alle.filter((c) => c.live).length,
+      live: zusammen.filter((c) => c.live).length,
       archiv: (() => {
         // "959 Spieltage" war irrefuehrend: das Archiv haelt je Region ein
         // eigenes Fenster, ein Turniertag zaehlt also siebenmal. Was ein
