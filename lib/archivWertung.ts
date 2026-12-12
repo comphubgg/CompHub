@@ -6,14 +6,17 @@ import type { CupEintrag } from './epicCups';
 type Team = { platz: number; punkte: number; teamElims: number; matches: number; spieler: string[] };
 type Tag = { eventId: string; windowId: string; geholt: string; teams: Team[] };
 
-// Nur abgeglichene, abgeschlossene Fenster aus dem S44-Release vom 6.-8. Dezember.
+// Bekannte Fenster auch bei Ausfall des Manifests lesen. Neue Fenster nur aus der eigenen Epic-Ablage.
 // Keine neue Anmeldung, kein Schreiben, kein Rueckfluss in die Archiv-Sammler.
 const fenster = /^S44_(?:PerformanceEvaluation_Event1Round[12]_(?:EU|NAE)|(?:RankedCupReloadDuos(?:_ZB)?_Event1|ReloadDuosCashCup_Event1Round1)_OCE|(?:RankedCupSolo(?:_ZB)?_Event1|TriosCashCup_Event1Round1)_(?:EU|NAE|NAW|ASIA|BR|ME|OCE))$/;
 
 export async function archivWertung(event: string, windowId: string) {
-  if (!fenster.test(windowId)) return null;
+  const saison = /^(S[1-9]\d{1,2})_[A-Za-z0-9_-]{1,150}$/.exec(windowId)?.[1];
+  if (!saison || Number(saison.slice(1)) < 44 || !event.startsWith('epicgames_')) return null;
+  const ordner = `epic-spieltage/${saison}`;
   try {
-    const datei = await speicher.lies(`epic-spieltage/S44/${windowId}.json`);
+    if (!fenster.test(windowId) && !(await speicher.liste(ordner)).includes(`${windowId}.json`)) return null;
+    const datei = await speicher.lies(`${ordner}/${windowId}.json`);
     if (!datei) return null;
     const d: Tag = JSON.parse(datei.toString('utf8'));
     if (d.eventId !== event || d.windowId !== windowId || !Number.isFinite(Date.parse(d.geholt))

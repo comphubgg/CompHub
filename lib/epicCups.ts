@@ -1,3 +1,4 @@
+import { epicFehlerart, epicPause } from './epicFehlerart.mjs';
 // Live-Daten aus Fortnite-Turnieren direkt von Epic.
 //
 // Warum direkt und nicht ueber einen Drittanbieter: Epic ist die einzige
@@ -190,6 +191,12 @@ async function req<T = unknown>(
         headers: { ...(opts.headers as Record<string, string>), Authorization: token },
       }, false);
     }
+    if (url === `${ACCOUNT}/account/api/oauth/token` && (res.status === 403 || res.status === 429)) {
+      console.warn('Epic-Anmeldung', res.status, epicFehlerart(res.headers.get('content-type'), body));
+      SPERRE.bis = Date.now() + epicPause(res.headers.get('retry-after'));
+      SPERRE.grund = GESPERRT;
+      throw new Error(GESPERRT);
+    }
     const b = body as { errorMessage?: string; errorCode?: string };
     const msg = b?.errorMessage || b?.errorCode || String(text).slice(0, 300);
     /*
@@ -269,8 +276,7 @@ export function verwirfToken() { tokenCache = null; tokenBis = 0; }
 let tokenLaeuft: Promise<{ token: string; accountId: string; displayName?: string }> | null = null;
 /*
  * Die Pause gilt fuer den ganzen Vorgang, nicht je Routen-Bauteil (globalThis wie bei den Namen unten): sonst fragt jedes Bauteil weiter selbst.
- * Sperrt Epic den Server ganz (8.12.2026, EU Duos Reload Cash Cup: die Anmeldung antwortete stundenlang mit einer 403-Seite von Epics Vorschaltrechner,
- * und jeder Seitenaufruf fragte sofort wieder - so lief die Sperre immer weiter), wird zehn Minuten nicht neu gefragt.
+ * HTTP 403 allein belegt keine bestimmte Ursache. Die Pause gilt auch bei abgelehnten Refresh-Anfragen.
  */
 const SPERRE = ((globalThis as { __comphubEpicSperre?: { bis: number; grund?: string } }).__comphubEpicSperre ??= { bis: 0 });
 const ZU_VIELE = 'Epic lässt gerade keine weitere Anmeldung zu. In ein paar Minuten geht es wieder.';
@@ -325,6 +331,7 @@ async function tokenHolen() {
       body,
     });
   } catch (e) {
+    if ((e as Error)?.message === GESPERRT) throw e;
     if (a.mode === 'refresh') throw new EpicLoginNoetig('Die Anmeldung ist abgelaufen.');
     // Ein widerrufener Geraetezugang ist kein Ausfall, sondern ein Fall fuer npm run epic-login - als 500 machte der
     // Lastverteiler daraus eine Fehlerseite und #admin-alarm meldete "Seite gestoert" (31.10.2026).
