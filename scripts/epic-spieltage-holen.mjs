@@ -21,6 +21,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import { abdruck, doppelWache } from '../lib/bestenlisteAbdruck.mjs';
+import { nachholRang } from '../lib/nachholRang.mjs';
 
 const BASIS = process.env.WERKZEUG_URL || 'http://localhost:3000';
 const ABLAGE = path.join(process.cwd(), 'data', 'epic-spieltage');
@@ -45,12 +46,15 @@ function saisonAus(windowId, cupId) {
   return m ? m[1].toUpperCase() : null;
 }
 
+let epicPausiert = false;
 async function json(url) {
   const antwort = await fetch(url, { signal: AbortSignal.timeout(240_000) });
   if (!antwort.ok) {
     // Epics 404 kommt als 500 mit "HTTP 404 bei https://events-public-service..." (siehe epic-fenster-suchen.mjs) - fuer die Reparatur unten.
     const text = await antwort.text().catch(() => '');
-    throw new Error(`HTTP ${antwort.status}${/HTTP 404 bei https:\/\/events-public-service|not found/i.test(text) ? ' (Epic: 404)' : ''}`);
+    // Die Seite meldet Epics Anmelde-Sperre (lib/epicSperre.mjs) - dann bricht der ganze Lauf ab, statt jedes Fenster einzeln anzufragen.
+    if (/blockiert gerade die Anmeldung|lässt gerade keine weitere Anmeldung/i.test(text)) { epicPausiert = true; }
+    throw new Error(`HTTP ${antwort.status}${/HTTP 404 bei https:\/\/events-public-service|not found/i.test(text) ? ' (Epic: 404)' : ''}${epicPausiert ? ' (Epic-Sperre)' : ''}`);
   }
   const daten = await antwort.json();
   if (daten.error) throw new Error(daten.error);
@@ -72,7 +76,8 @@ async function json(url) {
  * zurueck: alles Aeltere liegt laengst als Datei, und Epic gibt es
  * ohnehin nicht mehr heraus.
  */
-const RUECKBLICK_MS = 14 * 24 * 60 * 60 * 1000;
+// 31 statt 14 Tage (12.12.2026): seit dem 8.12. sperrt Epic die Anmeldung - alles Verpasste soll nach dem Ende der Sperre nachkommen.
+const RUECKBLICK_MS = 31 * 24 * 60 * 60 * 1000;
 /** Wann eine frueh geholte Liste nach dem Ende eines Spieltags neu geholt wird. */
 const NACHHOLEN_MS = [30 * 60 * 1000, 24 * 60 * 60 * 1000];
 
@@ -99,13 +104,13 @@ async function main() {
         if (w.begin && Date.now() - w.begin > RUECKBLICK_MS) continue;
         const season = saisonAus(w.windowId, cup.id);
         if (!season) continue;
-        offen.push({ ...w, season, titel: cup.titel, cupId: cup.id });
+        offen.push({ ...w, season, titel: cup.titel, cupId: cup.id, art: cup.art });
       }
     }
   }
 
-  // Die Finals zuerst, dann die neuesten.
-  offen.sort((a, b) => Number(Boolean(b.istFinale)) - Number(Boolean(a.istFinale)) || (b.begin ?? 0) - (a.begin ?? 0));
+  // Erst die Stufe der Nachladung (lib/nachholRang.mjs: Skin-Cups, dann Cash-Cups, dann der Rest), darin die Finals zuerst, dann die neuesten.
+  offen.sort((a, b) => nachholRang(a) - nachholRang(b) || Number(Boolean(b.istFinale)) - Number(Boolean(a.istFinale)) || (b.begin ?? 0) - (a.begin ?? 0));
 
   console.log(`${offen.length} vergangene Fenster ohne Datei der Quelle`);
   let geholt = 0; let vorhanden = 0; let nachgeholt = 0; let leer = 0; let zurueck = 0; const fehler = [];
@@ -216,12 +221,12 @@ async function main() {
   let naechstes = 0;
   const arbeiter = async () => {
     while (naechstes < offen.length) {
-      if (Date.now() > ENDE) { zurueck = offen.length - naechstes; return; }
+      if (Date.now() > ENDE || epicPausiert) { zurueck = offen.length - naechstes; return; }
       await bearbeite(offen[naechstes++]);
     }
   };
   await Promise.all(Array.from({ length: GLEICHZEITIG }, arbeiter));
-  if (zurueck) console.log(`Zeitrahmen aufgebraucht - ${zurueck} Fenster kommen im naechsten Lauf dran.`);
+  if (zurueck) console.log(epicPausiert ? `Epic-Anmeldung pausiert (gemeinsame Sperre) - ${zurueck} Fenster kommen nach ihrem Ende dran.` : `Zeitrahmen aufgebraucht - ${zurueck} Fenster kommen im naechsten Lauf dran.`);
 
   console.log(`\nFertig: ${geholt} geholt (davon ${nachgeholt} als Endstand neu), ${vorhanden} lagen schon,`
     + ` ${leer} ohne Bestenliste`);

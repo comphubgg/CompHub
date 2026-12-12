@@ -43,6 +43,8 @@ import {
 import { replayRegel, endrunden, cupVorrang } from '../lib/replayRegel.mjs';
 import { nachzuegler as nachzueglerAuswahl } from '../lib/replayNachzuegler.mjs';
 import { HALTEN_TAGE, gehaltenAus, haltenBerechnen } from '../lib/replaySchnellStand.mjs';
+import { nachholRang } from '../lib/nachholRang.mjs';
+import { kurzNachSperre } from '../lib/epicSperre.mjs';
 
 /*
  * Wo antwortet das Werkzeug?
@@ -425,7 +427,7 @@ async function offeneFenster() {
         const eintrag = {
           season: m[1].toUpperCase(), windowId: w.windowId,
           eventId: w.eventId, region: w.region,
-          titel: cup.titel, datum: ende,
+          titel: cup.titel, datum: ende, art: cup.art,
           /** Endrunde? Nur dort wird das Replay tief gelesen. */
           istEndrunde: endrundeHier.has(w.windowId),
         };
@@ -761,7 +763,9 @@ async function wiederholen() {
   }
 
   // Das aelteste zuerst: dessen Frist laeuft als naechstes ab.
-  arbeit.sort((a, b) => vorrangZuerst(a, b) || (a.zustand.datum ?? 0) - (b.zustand.datum ?? 0));
+  arbeit.sort((a, b) => vorrangZuerst(a, b)
+    || nachholRang({ windowId: a.windowId, ...a.zustand, begin: 0, end: 0 }) - nachholRang({ windowId: b.windowId, ...b.zustand, begin: 0, end: 0 })
+    || (a.zustand.datum ?? 0) - (b.zustand.datum ?? 0));
 
   // Mehrere Rechner: reihum verteilt. Alle sehen denselben Stand vom
   // Release und sortieren gleich - also nimmt jeder genau seine Spieltage.
@@ -1067,7 +1071,12 @@ async function planSchreibenLauf(datei) {
     for (const f of warten) plan.splice(plan.indexOf(f), 1);
   }
   const gesamt = plan.reduce((a, f) => a + f.offen.length, 0);
-  const stuecke = gesamt ? Math.min(STUECKE_MAX, Math.max(1, Math.ceil(gesamt / (heiss.length ? JE_STUECK_HEISS : JE_STUECK)))) : 0;
+  /*
+   * Sanfter Wiederanlauf (12.12.2026): in den ersten sechs Stunden nach dem Ende einer Epic-Sperre hoechstens drei Leser zugleich, damit der Nachholberg
+   * seit dem 8.12. nicht in Minuten auf Epic einprasselt und die Sperre gleich wiederkommt.
+   */
+  const lesergrenze = kurzNachSperre() ? Math.min(3, STUECKE_MAX) : STUECKE_MAX;
+  const stuecke = gesamt ? Math.min(lesergrenze, Math.max(1, Math.ceil(gesamt / (heiss.length ? JE_STUECK_HEISS : JE_STUECK)))) : 0;
   for (const f of plan) {
     console.log(`  ${f.windowId.padEnd(52)} ${String(f.offen.length).padStart(5)} offen von ${f.alle}${f.live ? ' (live)' : ''}${f.angefragt ? ' (angefragt)' : ''}`);
   }
@@ -1239,7 +1248,8 @@ async function main() {
   const ziel = nurFenster.length
     ? fenster.filter((f) => nurFenster.includes(f.windowId))
     // Mehrere Rechner (--teil n/4) auch hier reihum (28.10.2026): bis dahin legte nur einer neue Spieltage an, 27 Minuten je Lauf - zu wenig fuer 251 offene.
-    : fenster.filter((f) => meinTeil(f.windowId)).sort(vorrangZuerst);
+    // Nach dem Vorrang die Stufe der Nachladung (lib/nachholRang.mjs: live, Skin, Cash, Rest) - innerhalb der Stufe bleibt das aelteste zuerst.
+    : fenster.filter((f) => meinTeil(f.windowId)).sort((a, b) => vorrangZuerst(a, b) || nachholRang(a) - nachholRang(b));
   if (vorrang.size) console.log(`Vorrang angefragt: ${[...vorrang].join(', ')}`);
 
   console.log(nurLive
@@ -1275,6 +1285,7 @@ async function main() {
     zustand.season = f.season; zustand.windowId = f.windowId;
     zustand.eventId = f.eventId; zustand.region = f.region;
     zustand.titel = f.titel; zustand.datum = f.datum;
+    if (f.art) zustand.art = f.art;
     zustand.matches ??= {};
 
     let ids;
