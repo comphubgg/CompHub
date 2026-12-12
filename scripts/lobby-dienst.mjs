@@ -37,10 +37,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { sperreOrt, epicGesperrt, epicAbgelehnt, epicFrei, sperreText } from '../lib/epicSperre.mjs';
 
 const ARG = process.argv.slice(2);
 const arg = (n) => { const i = ARG.indexOf(n); return i >= 0 ? ARG[i + 1] : undefined; };
 const DATEN = process.env.COMPHUB_DATEN || path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data');
+sperreOrt(DATEN); // gemeinsame Epic-Anmelde-Sperre (lib/epicSperre.mjs, 12.12.2026)
 const log = (...t) => console.log(new Date().toISOString(), ...t);
 /** Die Probe sammelt ihr Protokoll auch hier - mit --ergebnis <datei> landet es als JSON auf der Platte (der Server laedt es ins Archiv). */
 const probeProtokoll = [];
@@ -1256,11 +1258,18 @@ async function dienst() {
   const BACKOFF = [30_000, 120_000, 300_000, 900_000, 1_800_000, 3_600_000];
   async function anmelden(b) {
     if (b.anmeldenLaeuft || b.zustand === 'probe') return;
+    // Steht die gemeinsame Epic-Sperre (Sperrseite/429 bei irgendeinem Dienst dieses Rechners), gar nicht erst anmelden - erst nach ihrem Ende.
+    const sperre = epicGesperrt();
+    if (sperre) {
+      b.zustand = 'fehler'; b.fehler = sperreText(sperre);
+      if (!b.sperrUhr) b.sperrUhr = setTimeout(() => { b.sperrUhr = null; void anmelden(b); }, Math.max(60_000, Date.parse(sperre.bis) - Date.now() + 1_000));
+      return;
+    }
     b.anmeldenLaeuft = true;
     b.zustand = 'anmelden';
     try {
       if (b.c) { try { b.c.removeAllListeners(); await b.c.logout(); } catch { /* egal */ } }
-      const { c } = await botClient(b.zugang, { protokoll: (e) => { if (e.s >= 400 || e.s === 0) log(`[bot ${b.nr}] HTTP ${e.m} ${e.p} -> ${e.s}${e.code ? ` ${e.code}` : ''}${e.fehler ? ` ${e.fehler}` : ''}`); } });
+      const { c } = await botClient(b.zugang, { protokoll: (e) => { if ((e.s === 429 || (e.s === 403 && !e.code)) && /oauth\/token/.test(String(e.p ?? ''))) epicAbgelehnt(e.s, 'fnbr'); if (e.s >= 400 || e.s === 0) log(`[bot ${b.nr}] HTTP ${e.m} ${e.p} -> ${e.s}${e.code ? ` ${e.code}` : ''}${e.fehler ? ` ${e.fehler}` : ''}`); } });
       b.c = c;
       c.on('friend:added', (f) => { b.freunde.add(f.id); const e = vorfreunde[f.id]; if (e?.bot === b.nr) vorSetzen(e, 'ja'); freundMerken(b, f.id); weiter(); });
       c.on('friend:removed', (f) => {
@@ -1289,6 +1298,7 @@ async function dienst() {
         if (a?.zustand === 'beitritt' && a.mitglieder.some((m) => m.epicId === inv?.sender?.id)) { b.einladung = inv; log(`[auftrag ${a.id}] Einladung von ${kurz(inv.sender.id)}`); }
       });
       await c.login();
+      epicFrei();
       b.name = c.user.self.displayName; b.konto = c.user.self.id;
       b.freunde = new Set([...c.friend.list.keys()]);
       b.zustand = 'bereit'; b.fehler = null; b.versuche = 0; b.seit = new Date().toISOString(); b.frei = true; b.ohneVerbindung = 0;

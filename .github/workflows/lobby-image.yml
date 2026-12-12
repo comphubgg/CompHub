@@ -9,6 +9,7 @@ on:
       - 'scripts/lobby-dienst.mjs'
       - 'lib/lobbyAuftraege.mjs'
       - 'lib/lobbyFreunde.mjs'
+      - 'lib/epicSperre.mjs'
       - 'Dockerfile.lobby'
       - '.github/workflows/lobby-image.yml'
   workflow_dispatch:
