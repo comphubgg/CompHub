@@ -36,12 +36,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { client, xml } from '@xmpp/client';
 import { annahmeDurchgang, anfrageErgebnis, freigabenAus, zielStand } from '../lib/freundAnnahme.mjs';
+import { sperreOrt, epicGesperrt, epicAbgelehnt, epicFrei, sperreText } from '../lib/epicSperre.mjs';
 
 const PORT = Number(process.env.XMPP_DIENST_PORT || 3210);
 const HOST = process.env.XMPP_DIENST_HOST || '0.0.0.0';
 const GEHEIM = (process.env.XMPP_DIENST_GEHEIM || '').trim();
 const DATEN = process.env.COMPHUB_DATEN || path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data');
 const ACCOUNT = process.env.EPIC_ACCOUNT_URL || 'https://account-public-service-prod.ol.epicgames.com';
+sperreOrt(DATEN);
 const XMPP_URL = process.env.EPIC_XMPP_URL || 'wss://xmpp-service-prod.ol.epicgames.com';
 const FRIENDS = process.env.EPIC_FRIENDS_URL || 'https://friends-public-service-prod.ol.epicgames.com';
 const STILLE_MS = Number(process.env.XMPP_STILLE_S || 150) * 1000;
@@ -92,13 +94,25 @@ async function zugangVon(name) {
   return a;
 }
 
+/*
+ * Bis 12.12.2026 fragte jedes Konto nach einer Ablehnung hoechstens 60 s spaeter erneut - zwei Konten, rund 2 900 Anmeldungen am Tag gegen eine
+ * Sperrseite von Epic (seit 8.12.2026 HTTP 403 mit HTML). Jetzt die gemeinsame Sperre (lib/epicSperre.mjs): 15 Min, dann 30, 60, 120, hoechstens 240.
+ */
 async function anmelden(a) {
+  const s = epicGesperrt();
+  if (s) { const e = new Error(sperreText(s)); e.bis = Date.parse(s.bis); throw e; }
   const r = await fetch(`${ACCOUNT}/account/api/oauth/token`, {
     method: 'POST', signal: AbortSignal.timeout(15_000),
     headers: { Authorization: BASIC, 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'device_auth', account_id: a.accountId, device_id: a.deviceId, secret: a.secret }),
   });
-  if (!r.ok) throw new Error(`Anmeldung HTTP ${r.status}`);
+  if (!r.ok) {
+    const html = /html/i.test(r.headers.get('content-type') ?? '');
+    const e = new Error(`Anmeldung HTTP ${r.status}${html ? ' · HTML' : ''}`);
+    if (r.status === 429 || (r.status === 403 && html)) e.bis = Date.parse(epicAbgelehnt(r.status, html ? 'HTML' : '', r.headers.get('retry-after')).bis);
+    throw e;
+  }
+  epicFrei();
   const j = await r.json();
   return { token: j.access_token, accountId: String(j.account_id).toLowerCase() };
 }
@@ -147,11 +161,11 @@ function aufraeumen(k) {
   if (alt) { try { alt.removeAllListeners?.(); } catch { /* egal */ } alt.on?.('error', () => {}); alt.stop?.().catch(() => {}); }
 }
 
-function spaeterNeu(k, grund) {
+function spaeterNeu(k, grund, bis = 0) {
   if (k.aus) return;
   if (k.neuUhr) return;
-  // Erst nach 1 s (eine einzelne Trennung soll kaum auffallen), dann 5, 10, 20, 40, hoechstens 60 s.
-  const warte = k.versuche === 0 ? 1_000 : Math.min(60_000, 5_000 * 2 ** Math.min(k.versuche - 1, 4));
+  // Erst nach 1 s (eine einzelne Trennung soll kaum auffallen), dann 5, 10, 20, 40, hoechstens 60 s - bei einer Epic-Sperre erst nach ihrem Ende.
+  const warte = Math.max(k.versuche === 0 ? 1_000 : Math.min(60_000, 5_000 * 2 ** Math.min(k.versuche - 1, 4)), (bis || 0) - Date.now() + 1_000);
   k.versuche += 1;
   log(`[${k.name}] neu verbinden in ${warte / 1000} s (${grund})`);
   k.neuUhr = setTimeout(() => { k.neuUhr = null; void verbinde(k); }, warte);
@@ -178,7 +192,7 @@ async function verbinde(k) {
     k.versuche = 5; spaeterNeu(k, 'kein Zugang'); return;
   }
   let zugang;
-  try { zugang = await anmelden(a); } catch (e) { k.fehler = e.message; log(`[${k.name}] ${e.message}`); spaeterNeu(k, 'Anmeldung'); return; }
+  try { zugang = await anmelden(a); } catch (e) { k.fehler = e.message; log(`[${k.name}] ${e.message}`); spaeterNeu(k, 'Anmeldung', e.bis); return; }
   if (gen !== k.gen) return;
   // Der REST-Schluessel haengt am alten Live-Schluessel, wenn er noch nie erneuert wurde - dann bekommt er den neuen mit.
   const restAlt = k.rest === k.token || !k.rest;

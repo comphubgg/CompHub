@@ -70,6 +70,8 @@ jobs:
         env:
           WERKZEUG_URL: https://www.thecomphub.com
           FENSTER: ${{ inputs.fenster }}
+          # 12.12.2026: der einzige GitHub-Vorgang, der nach einer Epic-Ablehnung den Probeversuch macht (lib/epicSperre.mjs). Alle anderen warten.
+          EPIC_PROBE: 'ja'
           # 30.10.2026, der Betreiber: spaetestens eine Stunde nach Cup-Ende alles ausgewertet, auch bei mehreren Cups zugleich - zehn Leser statt fuenf.
           # Den Platz machen die Nacharbeiter frei (Signal unten, scripts/schnell-vorrang.mjs).
           SCHNELL_STUECKE: '10'
@@ -88,7 +90,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release view signale -R "${{ github.repository }}" >/dev/null 2>&1 || gh release create signale -R "${{ github.repository }}" --title "Signale" --notes "Kleine Steuerdateien der Ablaeufe." >/dev/null
-          for f in data/schnell-status.json data/schnell-halten.json; do
+          for f in data/schnell-status.json data/schnell-halten.json data/epic-sperre.json; do
             if [ -s "$f" ]; then gh release upload signale "$f" --clobber -R "${{ github.repository }}" && echo "$f hochgeladen"; fi
           done
           if [ -s data/schnell-status.json ]; then cat data/schnell-status.json; fi

@@ -1252,7 +1252,8 @@ async function dienst() {
 
   /* ---------------------------------------------- Bots */
 
-  const BACKOFF = [30_000, 120_000, 300_000, 900_000];
+  // 12.12.2026: bei anhaltender Ablehnung (Epic sperrt seit 8.12. die Server-Adresse) nicht dauerhaft alle 15 Min je Bot, sondern bis 60 Min.
+  const BACKOFF = [30_000, 120_000, 300_000, 900_000, 1_800_000, 3_600_000];
   async function anmelden(b) {
     if (b.anmeldenLaeuft || b.zustand === 'probe') return;
     b.anmeldenLaeuft = true;

@@ -1,4 +1,5 @@
 import { epicFehlerart, epicPause } from './epicFehlerart.mjs';
+import { sperreOrt, epicGesperrt, epicAbgelehnt, epicFrei, gemeinsameSperreLaden } from './epicSperre.mjs';
 // Live-Daten aus Fortnite-Turnieren direkt von Epic.
 //
 // Warum direkt und nicht ueber einen Drittanbieter: Epic ist die einzige
@@ -14,6 +15,7 @@ import { epicFehlerart, epicPause } from './epicFehlerart.mjs';
 import fs from '@/lib/ablageFs';
 import path from 'path';
 import { DATEN_ORT } from './datenOrt';
+sperreOrt(DATEN_ORT);
 import { epicNamen } from './epicNamenVorrat';
 
 import { spielerbildGross, spielerbilderFrei } from './spielerbildKlein';
@@ -192,7 +194,10 @@ async function req<T = unknown>(
       }, false);
     }
     if (url === `${ACCOUNT}/account/api/oauth/token` && (res.status === 403 || res.status === 429)) {
-      console.warn('Epic-Anmeldung', res.status, epicFehlerart(res.headers.get('content-type'), body));
+      const art = epicFehlerart(res.headers.get('content-type'), body);
+      console.warn('Epic-Anmeldung', res.status, art);
+      // Gemeinsame Sperre fuer alle Vorgaenge dieses Rechners (lib/epicSperre.mjs) - nur bei Epics Sperrseite oder 429.
+      if (res.status === 429 || art === 'HTML') epicAbgelehnt(res.status, art, res.headers.get('retry-after'));
       SPERRE.bis = Date.now() + epicPause(res.headers.get('retry-after'));
       SPERRE.grund = GESPERRT;
       throw new Error(GESPERRT);
@@ -298,6 +303,8 @@ export function lebenOhneUeberlappung(spiele: Array<{ endTime?: string; timeAliv
 export async function getToken() {
   if (tokenCache && Date.now() < tokenBis) return tokenCache;
   if (Date.now() < SPERRE.bis) throw new Error(SPERRE.grund ?? ZU_VIELE);
+  await gemeinsameSperreLaden();
+  if (!tokenLaeuft && epicGesperrt()) throw new Error(GESPERRT);
   tokenLaeuft ??= tokenHolen().catch((e) => {
     const m = String((e as Error)?.message);
     if (/too many sessions/i.test(m)) { SPERRE.bis = Date.now() + 120_000; SPERRE.grund = ZU_VIELE; throw new Error(ZU_VIELE); }
@@ -345,6 +352,7 @@ async function tokenHolen() {
     await speichereAuth({ ...a, refreshToken: tok.refresh_token });
   }
 
+  epicFrei();
   tokenCache = {
     token: 'bearer ' + tok.access_token,
     accountId: tok.account_id,

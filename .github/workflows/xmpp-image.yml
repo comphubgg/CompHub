@@ -9,6 +9,7 @@ on:
     paths:
       - 'scripts/xmpp-dienst.mjs'
       - 'lib/freundAnnahme.mjs'
+      - 'lib/epicSperre.mjs'
       - 'Dockerfile.xmpp'
       - '.github/workflows/xmpp-image.yml'
   workflow_dispatch:

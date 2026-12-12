@@ -6,6 +6,7 @@ import path from 'path';
 import { DATEN_ORT } from '@/lib/datenOrt';
 import { melde } from '@/lib/liveStrom';
 import { freigabenSenden } from '@/lib/matchIdFreigaben';
+import { sperreOrt, epicGesperrt, epicAbgelehnt, epicFrei, sperreText } from '@/lib/epicSperre.mjs';
 
 /*
  * Der Online-Status der Epic-Freunde des CompHub-Kontos - fuer den Match-ID-Finder (Betreiber, 29.10.2026: "irgendwie muss das moeglich sein ...
@@ -59,12 +60,21 @@ async function botToken(): Promise<{ token: string; accountId: string } | null> 
   const roh = await fs.readFile(path.join(DATEN_ORT, 'epic-auth-bot.json'), 'utf8').catch(() => null);
   if (!roh) return null;
   const a = JSON.parse(roh) as { accountId: string; deviceId: string; secret: string };
+  // Gemeinsame Anmelde-Sperre des Rechners (lib/epicSperre.mjs): bei einer Epic-Sperrseite nicht alle 15 s neu fragen.
+  sperreOrt(DATEN_ORT);
+  const s = epicGesperrt();
+  if (s) throw new Error(`Bot-Anmeldung: ${sperreText(s)}`);
   const r = await fetch(`${process.env.EPIC_ACCOUNT_URL || 'https://account-public-service-prod.ol.epicgames.com'}/account/api/oauth/token`, {
     method: 'POST',
     headers: { Authorization: 'basic ' + Buffer.from('3f69e56c7649492c8cc29f1af08a8a12:b51ee9cb12234f50a69efa67ef53812e').toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'device_auth', account_id: a.accountId, device_id: a.deviceId, secret: a.secret }),
   });
-  if (!r.ok) throw new Error(`Bot-Anmeldung: HTTP ${r.status}`);
+  if (!r.ok) {
+    const html = /html/i.test(r.headers.get('content-type') ?? '');
+    if (r.status === 429 || (r.status === 403 && html)) epicAbgelehnt(r.status, html ? 'HTML' : '', r.headers.get('retry-after'));
+    throw new Error(`Bot-Anmeldung: HTTP ${r.status}`);
+  }
+  epicFrei();
   const j = await r.json() as { access_token: string; account_id: string };
   return { token: `bearer ${j.access_token}`, accountId: j.account_id };
 }
