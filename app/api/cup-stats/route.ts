@@ -1,3 +1,4 @@
+import { archivWertung } from '@/lib/archivWertung';
 import { istZeroBuild } from '@/lib/zeroBuild';
 import { NextResponse } from 'next/server';
 import { gecacht, holeTop, EpicLoginNoetig, frischeFuer, lebenOhneUeberlappung, type CupEintrag } from '@/lib/epicCups';
@@ -185,9 +186,11 @@ async function holeRoh(request: Request) {
     const tageDaten = summe ? await Promise.all(tageListe.map((w) => gecacht(`stats|${event}|${w}|${limit}`, TTL, () => holeTop(event, w, limit)))) : null;
     // Ein einzelner Spieltag: das ganze Feld aus dem Vorrat der Bestenliste, wenn er schon gebaut ist.
     const vorgebaut = finale || summe || !window_ ? null : await ganzeListe(window_);
-    const einzeln = finale || summe || !window_ ? null : vorgebaut ? { entries: vorgebaut.entries, totalPages: 1, updated: vorgebaut.updated }
-      : await gecacht(`stats|${event}|${window_}|${limit}`, TTL, () => holeTop(event, window_, limit));
-    const extraVon = window_ && !summe && !finale ? await extraFuer(window_) : () => null;
+    const archiv = !vorgebaut && !finale && !summe && window_ && searchParams.get('archiv') === '1' && !searchParams.has('frisch')
+      ? await archivWertung(event, window_) : null;
+    const einzeln = archiv ?? (finale || summe || !window_ ? null : vorgebaut ? { entries: vorgebaut.entries, totalPages: 1, updated: vorgebaut.updated }
+      : await gecacht(`stats|${event}|${window_}|${limit}`, TTL, () => holeTop(event, window_, limit)));
+    const extraVon = !archiv && window_ && !summe && !finale ? await extraFuer(window_) : () => null;
     const extra = new Map<CupEintrag, Extra | null>();
     const ex = (e: CupEintrag) => { if (!extra.has(e)) extra.set(e, extraVon(e)); return extra.get(e) ?? null; };
     const eintraege = tageDaten
@@ -200,7 +203,7 @@ async function holeRoh(request: Request) {
     // Solo Clutch Points sind ein Wert je Spieler: bei Team-Cups gehoeren sie unter Player Stats, nicht unter Team Stats (Betreiber, 9.11.2026).
     const teamCup = eintraege.some((e) => (e.players?.length ?? 0) > 1);
     const bestenlisten = KATEGORIEN.filter((k) =>
-      (!nurListe || k.schluessel === nurListe) && !(teamCup && k.schluessel === 'clutch')).map((k) => {
+      (!archiv || ['points', 'elims'].includes(k.schluessel)) && (!nurListe || k.schluessel === nurListe) && !(teamCup && k.schluessel === 'clutch')).map((k) => {
       const mindestSpiele = k.jeSpiel ? Math.max(1, Math.ceil(eintraege.reduce((m, e) => Math.max(m, e.games || 0), 0) / 2)) : 0;
       // Fuehrt das Turnier diese Kennzahl ueberhaupt? Erst wenn mindestens einer einen echten Wert > 0 hat, gibt es die Kategorie - sonst entfaellt sie ganz.
       const hatKennzahl = eintraege.some((e) => { const v = k.wert(e, ex(e)); return Number.isFinite(v) && v > 0; });
@@ -320,6 +323,7 @@ async function holeRoh(request: Request) {
 
     return NextResponse.json({
       ueberblick,
+      ...(archiv ? { archiv: true } : {}),
       aktualisiert: aktualisiert || null,
       teams: eintraege.length,
       spiele: eintraege[0]?.games ?? 0,

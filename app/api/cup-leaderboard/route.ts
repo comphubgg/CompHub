@@ -1,3 +1,4 @@
+import { archivWertung } from '@/lib/archivWertung';
 import { NextResponse } from 'next/server';
 import {
   gecacht, holeTop, holeBereich, findeSpieler, ergaenzeBilder, EpicLoginNoetig, frischeFuer,
@@ -200,6 +201,11 @@ async function holeRoh(request: Request) {
       const ab = Number(searchParams.get('ab')) || 0;
       const laeuft = searchParams.get('live') === '1';
       let vorrat = searchParams.get('frisch') === '1' ? null : await ganzLesen(window_);
+      if (!vorrat?.entries?.length && searchParams.get('archiv') === '1' && !laeuft
+        && !searchParams.has('vorbauen') && !searchParams.has('frisch')) {
+        const tag = await archivWertung(event, window_);
+        if (tag) return NextResponse.json(tag);
+      }
       const veraltet = !vorrat || (vorrat.gebaut ?? 0) < ab;
       // Vom Server selbst (instrumentation.ts, vorbauen): nur sicherstellen, dass der Vorrat frisch ist - ohne die Liste zu schicken.
       if (searchParams.get('vorbauen') === '1') {

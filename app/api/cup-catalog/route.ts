@@ -6,6 +6,7 @@ import {
   type CupArt, type CupGruppe,
 } from '@/lib/epicCups';
 import { AblageNichtErreichbar, fertigeAntwort, FRISCH_LIVE_MS } from '@/lib/antwortSpeicher';
+import { mitDezemberCups } from '@/lib/dezemberCups';
 import { ergaenzeTurniere } from '@/lib/turnierAnzeige';
 import { globalsVereint } from '@/lib/globalsCup';
 import { groesseAus, istZeroBuild } from '@/lib/cupTitel';
@@ -292,7 +293,7 @@ export async function GET(request: Request) {
     // Die Globals als ein Eintrag (Kumulativ, Day 1, Day 2) - lib/globalsCup.
     // Auch gespeicherte Zeitplaene bekommen die aktuellen, frei verfuegbaren Epic-Bilder.
     const { zusammen, ohneTermin } = ergaenzeTurniere(
-      ohneFremdeFenster(benenne(globalsVereint([...alle, ...ausArchiv]))), await turnierOptik());
+      mitDezemberCups(ohneFremdeFenster(benenne(globalsVereint([...alle, ...ausArchiv]))), regionen), await turnierOptik());
 
     /*
      * Von den Divisionen zaehlt nur die erste.
@@ -341,7 +342,7 @@ export async function GET(request: Request) {
           eintraege: archiv.length,
           neu: neuImArchiv,
           cups: ausArchiv.length,
-          turniere: new Set(archiv.map((e) => e.id)).size,
+          turniere: new Set([...archiv.map(e => e.id), ...zusammen.filter(c => c.vorbei).map(c => c.id)]).size,
           tage: new Set(archiv.filter((e) => e.begin).map((e) => tag(e.begin))).size,
         };
       })(),

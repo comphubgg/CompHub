@@ -320,6 +320,7 @@ interface Match {
   punktePlatz?: number; punkteElim?: number;
 }
 interface Eintrag {
+  archiv?: boolean;
   rank: number; points: number; elims: number; games: number; wins: number;
   avgPlace: number; avgPoints: number; avgElims: number; kd: number;
   bestPlace: number | null; timeAlive: number; damage: number;
@@ -947,6 +948,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
   const [mehrKacheln, setMehrKacheln] = useState(false);
   const [ueberblick, setUeberblick] = useState<Ueberblick | null>(null);
   /** Wann Epic die Bestenliste zuletzt fortgeschrieben hat - "zuletzt aktualisiert". */
+  const [statistikArchiv, setStatistikArchiv] = useState(false);
   const [statistikStand, setStatistikStand] = useState<string | null>(null);
   /** Die Teamwerte waren nicht zu holen: dann steht ein Hinweis da statt "leer", und nach 10 Sekunden geht es noch einmal los. */
   const [statistikFehlt, setStatistikFehlt] = useState(false);
@@ -1434,7 +1436,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
      * nur hundert da, auch unter "Alle" - der Betreiber: "wirklich alle ...
      * nicht nur 100".
      */
-    const hole = (limit: number) => fetch(`/api/cup-stats?event=${encodeURIComponent(lbFenster.eventId)}`
+    const hole = (limit: number) => fetch(`/api/cup-stats?archiv=1&event=${encodeURIComponent(lbFenster.eventId)}`
       + `&window=${encodeURIComponent(lbFenster.windowId)}`
       + `&liste=${encodeURIComponent(b.schluessel)}&limit=${limit}&top=5`)
       .then((r) => r.json())
@@ -2007,7 +2009,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
     if (!lbFenster || !zeigeStatistik) { setStatistik([]); setStatistikFehlt(false); setStatistikDa(true); return; }
     let weg = false;
     let nochmal: ReturnType<typeof setTimeout> | null = null;
-    fetch(`/api/cup-stats?event=${encodeURIComponent(lbFenster.eventId)}`
+    fetch(`/api/cup-stats?archiv=1&event=${encodeURIComponent(lbFenster.eventId)}`
         + `&window=${encodeURIComponent(lbFenster.windowId)}&top=10${summenFenster ? `&windows=${summenText}` : ''}${Date.now() < handFrischBis.current ? '&frisch=1' : ''}`)
       .then((r) => r.json())
       .then((d) => {
@@ -2016,6 +2018,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
         setStatistikFehlt(false); setStatistikDa(true);
         setStatistik(statNamenFlicken(d.bestenlisten));
         setUeberblick(d.ueberblick ?? null);
+        setStatistikArchiv(!!d.archiv);
         setStatistikStand(d.aktualisiert ?? null);
       })
       .catch(() => {
@@ -3033,7 +3036,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
           setTabelleRoh((alt) => [...(e.entries ?? []), ...alt.filter((x) => x.rank > Math.max(...(e.entries ?? []).map((y) => y.rank)))]);
           setStand(`${t('Stand')} ${new Date(e.updated ?? Date.now()).toLocaleTimeString(ort)}`);
         }).catch(() => {});
-        const g = await fetch(`/api/cup-leaderboard?event=${encodeURIComponent(f.eventId)}&window=${encodeURIComponent(f.windowId)}&ganz=1&ab=${Math.round(ab)}${laeuftJetzt || hand ? '&live=1' : ''}${frischHand}`)
+        const g = await fetch(`/api/cup-leaderboard?event=${encodeURIComponent(f.eventId)}&window=${encodeURIComponent(f.windowId)}&ganz=1&archiv=1&ab=${Math.round(ab)}${laeuftJetzt || hand ? '&live=1' : ''}${frischHand}`)
           .then((r) => r.json()).catch(() => null) as { entries?: Eintrag[]; updated?: string } | null;
         if (!nochMeins()) return;
         if (g?.entries?.length && !nichtAelter(g.updated)) {
@@ -3054,7 +3057,9 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
           ganzGeladen.current = f.windowId;
           setTabelle(g.entries);
           schnellMerken(f.windowId, g.entries);
-          setStand(`${t('Stand')} ${new Date(g.updated ?? Date.now()).toLocaleTimeString(ort)}`);
+          setStand(g.entries[0].archiv
+            ? t('Archiv') + ' · ' + new Date(g.updated!).toLocaleString(ort)
+            : `${t('Stand')} ${new Date(g.updated ?? Date.now()).toLocaleTimeString(ort)}`);
           setLaedt(false);
           return;
         }
@@ -4581,13 +4586,13 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                   <div className="grid grid-cols-3 gap-3 border-t border-zinc-800 pt-4">
                     {kachel('Punkte', e.points, true)}
                     {kachel('Spiele', e.games, true)}
-                    {kachel('Siege', e.wins, true)}
+                    {kachel('Siege', e.archiv ? '—' : e.wins, true)}
                     {(() => { const v = lbFenster ? teamSchaden[`${lbFenster.windowId}|${e.rank}`] : undefined; return typeof v === 'number' && Number.isFinite(v) ? kachel('Schaden an Spielern', Math.round(v).toLocaleString(ort)) : kachel('Ø Punkte', schnitt(e.avgPoints, ort)); })()}
-                    {kachel('Ø Platz', schnitt(e.avgPlace, ort))}
-                    {kachel('Ø Überlebenszeit', dauer(e.games ? e.timeAlive / e.games : 0))}
+                    {kachel('Ø Platz', e.archiv ? '—' : schnitt(e.avgPlace, ort))}
+                    {kachel('Ø Überlebenszeit', e.archiv ? '—' : dauer(e.games ? e.timeAlive / e.games : 0))}
                     {kachel('Elims', e.elims)}
                     {kachel('Ø Elims', schnitt(e.avgElims, ort))}
-                    {kachel('K/D', schnitt(kdVon(e), ort))}
+                    {kachel('K/D', e.archiv ? '—' : schnitt(kdVon(e), ort))}
                   </div>
                   {/* Betreiber, 7.11.2026: Spielverlauf und Vergleich als Fenster in der Mitte, daneben Stats. */}
                   <div className="space-y-2 border-t border-zinc-800 pt-4">
@@ -4739,12 +4744,12 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
                         {lbSpalten.avgPunkte && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{schnitt(e.avgPoints, ort)}</td>}
                         {lbSpalten.elims && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{e.elims}</td>}
                         {lbSpalten.avgElims && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{schnitt(e.avgElims, ort)}</td>}
-                        {lbSpalten.kd && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{schnitt(kdVon(e), ort)}</td>}
-                        {lbSpalten.siege && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{e.wins}</td>}
+                        {lbSpalten.kd && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{e.archiv ? '—' : schnitt(kdVon(e), ort)}</td>}
+                        {lbSpalten.siege && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{e.archiv ? '—' : e.wins}</td>}
                         {lbSpalten.avgPlatz && <td className="px-3 py-2 text-right tabular-nums text-slate-400">
-                          {schnitt(e.avgPlace, ort)}
+                          {e.archiv ? '—' : schnitt(e.avgPlace, ort)}
                         </td>}
-                        {lbSpalten.avgTimeAlive && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{dauer(e.games ? e.timeAlive / e.games : 0)}</td>}
+                        {lbSpalten.avgTimeAlive && <td className="px-3 py-2 text-right tabular-nums text-slate-400">{e.archiv ? '—' : dauer(e.games ? e.timeAlive / e.games : 0)}</td>}
                         {lbSpalten.spiele && <td className="px-4 py-2 text-right tabular-nums text-slate-400">{e.games}</td>}
                         {lbSpalten.verdienst && mitPreis && (() => {
                           const betrag = preisFuer(e.rank, e.points);
@@ -6023,7 +6028,7 @@ export default function CupSeite({ params }: { params: Promise<{ id: string }> }
               </span>
             </div>
             {statistikStand && Number.isFinite(Date.parse(statistikStand)) && (
-              <div className="mb-3">{statistikFehlt ? <span className="text-xs text-slate-500"><T>Letzter verfügbarer Stand</T> · {new Date(statistikStand).toLocaleString(ort)}{externeWertung}</span> : <AktualisierungsStand stand={statistikStand} art={statistikNachlauf ? 'laeuft' : 'fertig'} />}</div>
+              <div className="mb-3">{statistikFehlt || statistikArchiv ? <span className="text-xs text-slate-500">{statistikArchiv ? t('Archiv') : t('Letzter verfügbarer Stand')} · {new Date(statistikStand).toLocaleString(ort)}{externeWertung}</span> : <AktualisierungsStand stand={statistikStand} art={statistikNachlauf ? 'laeuft' : 'fertig'} />}</div>
             )}
             {ueberblick && <EventUebersicht u={ueberblick} ort={ort} />}
             {/* Die Spitze jeder Kennzahl auf einen Blick, wie Osirion unter den Event Stats (Betreiber, 9.11.2026: "wo ist das, was rot umkreist ist"). */}
