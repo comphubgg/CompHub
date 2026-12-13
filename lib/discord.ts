@@ -3643,11 +3643,13 @@ export async function befehleEinrichten(): Promise<{ ok: boolean; text: string }
 }
 
 /** Eine Nachricht als CompHub in einen Kanal. */
-export async function alsCompHub(kanal: string, text: string, erwaehnen: string[] = []): Promise<boolean> {
-  const inhalt = erwaehnen.length ? `${erwaehnen.map((u) => `<@${u}>`).join(' ')}\n${text}` : text;
+export async function alsCompHub(kanal: string, text: string, erwaehnen: string[] = [], ping: 'everyone' | 'here' | null = null): Promise<boolean> {
+  // ping (13.12.2026, "Post in a channel"): @everyone / @here vor die Nachricht - nur wenn der Admin es im Fenster ausdruecklich eintraegt.
+  const vorne = [ping ? `@${ping}` : '', ...erwaehnen.map((u) => `<@${u}>`)].filter(Boolean).join(' ');
+  const inhalt = vorne ? `${vorne}\n${text}` : text;
   const antwort = await ruf(`/channels/${kanal}/messages`, 'POST', {
     content: inhalt.slice(0, 2000),
-    allowed_mentions: { users: erwaehnen },
+    allowed_mentions: { users: erwaehnen, parse: ping ? ['everyone'] : [] },
   });
   return Boolean(idAus(antwort));
 }
@@ -3892,6 +3894,7 @@ export async function werkzeugEinrichten(): Promise<{ ok: boolean; text: string 
       description: [
         '💬 **Create chat** - pick one or more members; they get a private channel under *Chats* with you.',
         '✉️ **Message as CompHub** - pick a member and write, or use a template; it is posted in their chat as CompHub.',
+        '📣 **Post in a channel** - pick any channel (e.g. #announcements) and write; it is posted there as CompHub, optionally with @everyone or @here.',
         '📥 **DM inbox** - mirror what people answered to the bot in direct messages into #admin-dms.',
         '🎮 **Create pro account** - type the pro\'s name and get their link: opening it creates the Pro account (no sign-up), the pro joins this Discord from their dashboard.',
         '',
@@ -3904,6 +3907,7 @@ export async function werkzeugEinrichten(): Promise<{ ok: boolean; text: string 
       components: [
         { type: 2, style: 1, label: 'Create chat', custom_id: 'werkzeug:chat', emoji: { name: '💬' } },
         { type: 2, style: 2, label: 'Message as CompHub', custom_id: 'werkzeug:nachricht', emoji: { name: '✉️' } },
+        { type: 2, style: 2, label: 'Post in a channel', custom_id: 'werkzeug:kanal', emoji: { name: '📣' } },
         { type: 2, style: 2, label: 'DM inbox', custom_id: 'werkzeug:dms', emoji: { name: '📥' } },
         { type: 2, style: 3, label: 'Create pro account', custom_id: 'werkzeug:pro', emoji: { name: '🎮' } },
       ],

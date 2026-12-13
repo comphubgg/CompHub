@@ -777,18 +777,96 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ type: 5, data: { flags: 64 } });
     }
 
-    // Message as CompHub: wer ...
+    // Message as CompHub: wer (Mitglied, in seinem Chat) - oder seit 13.12.2026 auch ein Kanal (dann wie "Post in a channel") ...
+    const kanalWahl = { type: 1, components: [{
+      type: 8, custom_id: 'werkzeug:kanal:wo', placeholder: 'Pick a channel (posted there as CompHub)', min_values: 1, max_values: 1,
+      channel_types: [0, 5],
+    }] };
     if (id === 'werkzeug:nachricht') {
       return NextResponse.json({
         type: 4,
         data: {
           flags: 64,
-          content: 'Who should get the message? It is posted in their chat as CompHub.',
+          content: 'Who should get the message? A member gets it in their chat - or pick a channel and it is posted there. Always as CompHub.',
           components: [{ type: 1, components: [{
             type: 5, custom_id: 'werkzeug:nachricht:wer', placeholder: 'Pick a member', min_values: 1, max_values: 1,
-          }] }],
+          }] }, kanalWahl],
         },
       });
+    }
+    // Post in a channel (13.12.2026, Betreiber: "egal in welchen Channel, als CompHub reinschreiben"): erst der Kanal ...
+    if (id === 'werkzeug:kanal') {
+      return NextResponse.json({
+        type: 4,
+        data: { flags: 64, content: 'Which channel? The message is posted there as CompHub.', components: [kanalWahl] },
+      });
+    }
+    // ... eigener Text oder Vorlage ...
+    if (id === 'werkzeug:kanal:wo') {
+      const kanal = werte[0];
+      if (!kanal || !/^\d{5,25}$/.test(kanal)) return nurFuerIhn('No channel picked.');
+      return NextResponse.json({
+        type: 7,
+        data: {
+          content: `Post in <#${kanal}> as CompHub - write your own or start from a template:`,
+          allowed_mentions: { parse: [] },
+          components: [{ type: 1, components: [
+            { type: 2, style: 1, label: 'Write a message', custom_id: `werkzeug:kanal:frei:${kanal}` },
+            ...Object.entries(VORLAGEN).slice(0, 4).map(([k, v]) => ({
+              type: 2, style: 2, label: v.name, custom_id: `werkzeug:kanal:vorlage:${k}:${kanal}`,
+            })),
+          ] }],
+        },
+      });
+    }
+    // ... das Fenster: Text (bei einer Vorlage vorausgefuellt), Zeitraum der Vorlage, auf Wunsch ein Ping ...
+    if ((id.startsWith('werkzeug:kanal:frei:') || id.startsWith('werkzeug:kanal:vorlage:')) && d.type === 3) {
+      const teile = id.split(':');
+      const vorlage = teile[2] === 'vorlage' ? teile[3] : '';
+      const kanal = teile[teile.length - 1];
+      const v = vorlage ? VORLAGEN[vorlage] : null;
+      return NextResponse.json({
+        type: 9,
+        data: {
+          custom_id: `werkzeug:kanal:senden:${vorlage || '-'}:${kanal}`,
+          title: v ? v.name : 'Post as CompHub',
+          components: [
+            { type: 1, components: [{
+              type: 4, custom_id: 'text', style: 2, label: 'Message (posted as CompHub)',
+              min_length: 2, max_length: 1800, required: true, ...(v ? { value: v.text } : {}),
+            }] },
+            ...(v?.zeitraum ? [{ type: 1, components: [{
+              type: 4, custom_id: 'zeitraum', style: 1, required: true, max_length: 30,
+              label: 'Period (shown in bold below)', placeholder: '25.10.2026  or  1 month',
+            }] }] : []),
+            { type: 1, components: [{
+              type: 4, custom_id: 'ping', style: 1, required: false, max_length: 10,
+              label: 'Ping (optional)', placeholder: 'everyone  or  here  - leave empty for no ping',
+            }] },
+          ],
+        },
+      });
+    }
+    // ... und abschicken.
+    if (id.startsWith('werkzeug:kanal:senden:')) {
+      const teile = id.split(':');
+      const vorlage = teile[3] === '-' ? '' : teile[3];
+      const kanal = teile[4];
+      const f = felderAus();
+      let text = (f.text ?? '').trim();
+      if (vorlage && VORLAGEN[vorlage]?.zeitraum) {
+        const z = zeitraumVon(f.zeitraum ?? '');
+        if (!z) return nurFuerIhn(`"${f.zeitraum ?? ''}" is not a date in the future or a duration - nothing was sent.`);
+        text = `${text}\n\n${z.zeile}`;
+      }
+      if (!text) return nurFuerIhn('The message is empty.');
+      const p = (f.ping ?? '').trim().toLowerCase().replace(/^@/, '');
+      if (p && p !== 'everyone' && p !== 'here') return nurFuerIhn(`Ping must be "everyone", "here" or empty - nothing was sent.`);
+      const ping = p === 'everyone' || p === 'here' ? p : null;
+      danach(async () => ((await alsCompHub(kanal, text, [], ping))
+        ? `Posted in <#${kanal}> as CompHub${ping ? ` (with @${ping})` : ''}.`
+        : `That did not go through - can CompHub see and write in <#${kanal}>?`));
+      return NextResponse.json({ type: 5, data: { flags: 64 } });
     }
     // ... eigener Text oder Vorlage ...
     if (id === 'werkzeug:nachricht:wer') {
