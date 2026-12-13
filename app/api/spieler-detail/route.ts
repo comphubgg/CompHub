@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { promises as nodeFs } from 'fs';
 import path from 'path';
 import { gunzipSync } from 'zlib';
-import { DATEN_ORT } from '@/lib/datenOrt';
+import { GANZ_VORRAT_ORDNER } from '@/lib/datenOrt';
 import { findeSpieler, holeSeite, getToken, loeseNamenAuf, MAX_PAGES, type CupEintrag } from '@/lib/epicCups';
 import { szeneFenster } from '@/lib/szeneStats';
 import { zwischenspeichern } from '@/lib/zwischenspeicher';
@@ -50,7 +50,7 @@ async function ganzeListe(w: string): Promise<GanzeZeile[] | null> {
   const da = LISTEN.get(w);
   if (da && da.bis > Date.now()) return da.zeilen;
   try {
-    const datei = path.join(DATEN_ORT, 'vorrat', 'bestenliste-ganz', `${w.replace(/[^\w.-]/g, '_')}.json.gz`);
+    const datei = path.join(GANZ_VORRAT_ORDNER, `${w.replace(/[^\w.-]/g, '_')}.json.gz`);
     const d = JSON.parse(gunzipSync(await nodeFs.readFile(datei)).toString('utf8')) as { entries?: GanzeZeile[] };
     try { VORRAT_ZEIT.set(w, (await nodeFs.stat(datei)).mtimeMs); } catch { /* ohne Zeit gilt er als alt */ }
     if (!d.entries?.length) return null;

@@ -124,3 +124,27 @@ function bestimmeOrt(): string {
  * ein Dateizugriff fuer eine Antwort, die sich nicht mehr aendert.
  */
 export const DATEN_ORT: string = bestimmeOrt();
+
+/*
+ * Der Ordner, der ein neues Image ueberdauert (13.12.2026).
+ *
+ * Auf dem Server laeuft die Seite in zwei Farben (deploy/server-compose-web.yml). Ihr /app/data liegt IM Container und ist nach jedem Aufspielen leer -
+ * eingehaengt ist dort nur data/.zuletzt (Host: /opt/comphub/web-zuletzt, beide Farben gemeinsam). Was ein Aufspielen ueberstehen muss (der Vorrat der
+ * ganzen Bestenlisten, die Epic-Sperre), gehoert deshalb dorthin. Erkannt wird der Ordner daran, dass er auf einem anderen Geraet liegt als der
+ * Datenordner (eingehaengt) oder dass der gemeinsame Sperrordner "epic" darin steht (deploy/server-compose.yml haengt ./web-zuletzt/epic bei den
+ * anderen Diensten ein). Sonst (Rechner daheim, GitHub, "hintergrund" mit ./daten als Ganzes) null: dann bleibt alles im Datenordner wie bisher.
+ * Dieselbe Erkennung steht in lib/epicSperre.mjs (reines JavaScript, auch in den Images von xmpp und lobby).
+ */
+export function dauerOrdner(daten: string = DATEN_ORT): string | null {
+  if (process.env.GITHUB_ACTIONS) return null;
+  try {
+    const z = path.join(daten, '.zuletzt');
+    const s = fs.statSync(z);
+    if (!s.isDirectory()) return null;
+    return s.dev !== fs.statSync(daten).dev || fs.existsSync(path.join(z, 'epic')) ? z : null;
+  } catch { return null; }
+}
+
+/** Der Vorrat der ganzen Bestenlisten (lib/bestenlisteVorrat) - auf dem Server im dauerhaften Ordner, damit er ein Aufspielen uebersteht. */
+export const GANZ_VORRAT_DAUERHAFT = dauerOrdner() !== null;
+export const GANZ_VORRAT_ORDNER: string = path.join(dauerOrdner() ?? DATEN_ORT, 'vorrat', 'bestenliste-ganz');

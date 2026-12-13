@@ -7,7 +7,7 @@ import { istGlobalsFinale, globalsTage, globalsStand, summiereTage } from '@/lib
 import { abgesagtFuer, ohneAbgesagte } from '@/lib/abgesagt';
 import { holeKatalog, regionAus, wertungVon } from '@/lib/cupWertung';
 import { liesClutch } from '@/lib/clutchLive';
-import { DATEN_ORT } from '@/lib/datenOrt';
+import { GANZ_VORRAT_ORDNER } from '@/lib/datenOrt';
 import nodeFs from 'fs/promises';
 import path from 'path';
 import { gunzipSync } from 'zlib';
@@ -103,7 +103,7 @@ const KATEGORIEN: Kategorie[] = [
 /** Die ganze Bestenliste, wie sie app/api/cup-leaderboard vorgebaut ablegt - sonst zaehlten die Kacheln nur die ersten hundert (BasCB statt fa wiver bei Distance). */
 // Mit dem Stand der Liste: ohne ihn stand bei Solo-Cups kein "Last update / Next update" ueber den Player Stats (Betreiber, 8.11.2026).
 async function ganzeListe(w: string): Promise<{ entries: CupEintrag[]; updated?: string } | null> {
-  const datei = path.join(DATEN_ORT, 'vorrat', 'bestenliste-ganz', `${w.replace(/[^\w.-]/g, '_')}.json`);
+  const datei = path.join(GANZ_VORRAT_ORDNER, `${w.replace(/[^\w.-]/g, '_')}.json`);
   for (const p of [`${datei}.gz`, datei]) {
     try {
       const roh = await nodeFs.readFile(p);

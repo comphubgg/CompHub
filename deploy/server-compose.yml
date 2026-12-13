@@ -25,6 +25,9 @@ services:
       # Sofortspur (17.11.2026): app/api/sofort/match legt die auf GitHub gelesenen Matches (.github/workflows/sofortspur.yml) hier ab - der Dienst "live"
       # nimmt sie als ./live/eingang und baut daraus den Live-Stand. Braucht SOFORT_SECRET in web.env (derselbe Wert wie das GitHub-Secret SOFORT_SECRET).
       - ./live/eingang:/app/live-eingang
+      # Wie in deploy/server-compose-web.yml: die letzten guten Antworten, der Vorrat der ganzen Bestenlisten und die Epic-Sperre (.zuletzt/epic)
+      # ueberstehen so ein neues Image (lib/datenOrt, dauerOrdner).
+      - ./web-zuletzt:/app/data/.zuletzt
 
   # Die XMPP-Verbindung zu Epic (Status der Freunde = Match-IDs) als eigener Dienst (scripts/xmpp-dienst.mjs, Dockerfile.xmpp): ein Update der Seite
   # startet nur "web" neu, dieser Dienst laeuft weiter (sein Image :xmpp aendert sich nur mit dem Dienst selbst, .github/workflows/xmpp-image.yml).
@@ -39,12 +42,15 @@ services:
       XMPP_DIENST_PORT: "3210"
       COMPHUB_DATEN: /app/data
       TZ: Europe/Berlin
+      # Eine Epic-Sperre fuer den ganzen Rechner (lib/epicSperre.mjs, 13.12.2026) - dieselbe Datei wie "web" (dort data/.zuletzt/epic).
+      EPIC_SPERRE_DATEI: /app/epic-sperre/epic-sperre.json
     mem_limit: 256m
     volumes:
       - ./daten:/app/daten-hintergrund:ro
       # Eigener Datenordner (01.12.2026): bot-anfragen.json (wem der Bot schon eine Anfrage schickte - sonst fragt er nach jedem neuen Image
       # Abgelehnte erneut an), Freigaben und Verlauf ueberleben so auch ein neues Image. Die Epic-Zugaenge werden beim Start wie bisher frisch geholt.
       - ./xmpp-daten:/app/data
+      - ./web-zuletzt/epic:/app/epic-sperre
     entrypoint: ["sh", "-c"]
     command: ["mkdir -p data; rm -f data/epic-auth.json data/epic-auth-bot.json; node scripts/daten-sync.mjs --herunterladen --nur epic-auth.json,epic-auth-bot.json 2>&1 | tail -2; for f in epic-auth.json epic-auth-bot.json; do [ -s data/$$f ] || cp /app/daten-hintergrund/$$f data/ 2>/dev/null; done; exec node scripts/xmpp-dienst.mjs"]
 
@@ -62,9 +68,12 @@ services:
       LOBBY_DIENST_PORT: "3220"
       COMPHUB_DATEN: /app/data
       TZ: Europe/Berlin
+      # Eine Epic-Sperre fuer den ganzen Rechner (lib/epicSperre.mjs, 13.12.2026) - dieselbe Datei wie "web" (dort data/.zuletzt/epic).
+      EPIC_SPERRE_DATEI: /app/epic-sperre/epic-sperre.json
     mem_limit: 384m
     volumes:
       - ./lobby:/app/data
+      - ./web-zuletzt/epic:/app/epic-sperre
 
   # Die Hintergrundlaeufe wie frueher auf dem PC (instrumentation.node.ts):
   # Live-Takt alle 5 Minuten, Replays stuendlich, Spieltage, Rangliste, Nachtlauf.
@@ -83,8 +92,11 @@ services:
       # Den Bot-Takt macht schon "web" - nicht doppelt.
       DISCORD_BOT_TOKEN: ""
       NODE_OPTIONS: --max-old-space-size=6144
+      # Eine Epic-Sperre fuer den ganzen Rechner (lib/epicSperre.mjs, 13.12.2026) - dieselbe Datei wie "web" (dort data/.zuletzt/epic).
+      EPIC_SPERRE_DATEI: /app/epic-sperre/epic-sperre.json
     volumes:
       - ./daten:/app/data
+      - ./web-zuletzt/epic:/app/epic-sperre
 
   # Einmalig (17.11.2026): das Archiv der gesperrten Quelle und alles daraus Gerechnete aus dem Datenordner von "hintergrund" loeschen
   # (scripts/fremdquellen-sperre.mjs). Laeuft einmal und endet; die Marke verhindert eine Wiederholung. Die Statistik rechnet aus eigenen Daten neu.
@@ -186,6 +198,8 @@ services:
       LIVE_LADEN: "6"
       COMPHUB_LIVE_ORT: /app/live
       TZ: Europe/Berlin
+      # Eine Epic-Sperre fuer den ganzen Rechner (lib/epicSperre.mjs, 13.12.2026) - dieselbe Datei wie "web" (dort data/.zuletzt/epic).
+      EPIC_SPERRE_DATEI: /app/epic-sperre/epic-sperre.json
       NODE_OPTIONS: --max-old-space-size=3072
     cpus: 3.5
     cpu_shares: 256
@@ -193,6 +207,7 @@ services:
     volumes:
       - ./live:/app/live
       - ./daten:/app/daten-hintergrund:ro
+      - ./web-zuletzt/epic:/app/epic-sperre
     entrypoint: ["sh", "-c"]
     command: ["node scripts/daten-sync.mjs --herunterladen --nur epic-auth.json 2>&1 | tail -2; [ -s data/epic-auth.json ] || cp /app/daten-hintergrund/epic-auth.json data/ 2>/dev/null; exec nice -n 10 node scripts/live-spur.mjs"]
 

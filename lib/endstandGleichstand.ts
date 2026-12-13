@@ -1,7 +1,7 @@
 import nodeFs from 'fs/promises';
 import { gunzipSync } from 'zlib';
 import path from 'path';
-import { DATEN_ORT } from '@/lib/datenOrt';
+import { DATEN_ORT, GANZ_VORRAT_ORDNER } from '@/lib/datenOrt';
 import { gecacht, holeBereich, type CupEintrag } from '@/lib/epicCups';
 
 /*
@@ -25,7 +25,7 @@ import { gecacht, holeBereich, type CupEintrag } from '@/lib/epicCups';
 
 export interface GleichstandWerte { punkte: number; siege: number; elims: number; spiele: number; plaetze: number[] }
 
-const GANZ_ORDNER = path.join(DATEN_ORT, 'vorrat', 'bestenliste-ganz');
+const GANZ_ORDNER = GANZ_VORRAT_ORDNER;
 const MERK_ORDNER = path.join(DATEN_ORT, 'vorrat', 'gleichstand');
 const sicher = (w: string) => w.replace(/[^\w.-]/g, '_');
 const teamSchluessel = (ids: string[]) => [...ids].sort().join(',');

@@ -9,7 +9,7 @@ import { promisify } from 'util';
  */
 const packen = promisify(gzip);
 const entpacken = promisify(gunzip);
-import { DATEN_ORT } from '@/lib/datenOrt';
+import { GANZ_VORRAT_ORDNER, GANZ_VORRAT_DAUERHAFT } from '@/lib/datenOrt';
 import { holeBereich, type CupEintrag } from '@/lib/epicCups';
 
 /*
@@ -21,7 +21,9 @@ import { holeBereich, type CupEintrag } from '@/lib/epicCups';
  */
 const MERKER = new Map<string, { bis: number; entries: CupEintrag[] }>();
 
-export const GANZ_ORDNER = path.join(DATEN_ORT, 'vorrat', 'bestenliste-ganz');
+// Auf dem Server im dauerhaften Ordner (lib/datenOrt, dauerOrdner, 13.12.2026): bis dahin lag er im Container der Seite und war nach jedem Aufspielen
+// weg - danach baute das Vorbauen alles neu (hundert Seiten bei Epic je Spieltag), und waehrend Epic sperrte, war gar nichts mehr da.
+export const GANZ_ORDNER = GANZ_VORRAT_ORDNER;
 export const ganzDatei = (w: string) => path.join(GANZ_ORDNER, `${w.replace(/[^\w.-]/g, '_')}.json`);
 
 export async function bestenlisteVorrat(windowId: string): Promise<CupEintrag[] | null> {
@@ -63,6 +65,24 @@ export async function ganzSchreiben(w: string, d: GanzVorrat): Promise<void> {
   await nodeFs.rename(tmp, ziel);
   await nodeFs.rm(ganzDatei(w), { force: true });
   vergissVorrat(w);
+  void alteWeg();
+}
+
+/*
+ * Im dauerhaften Ordner raeumt niemand mehr auf (vorher tat es jedes Aufspielen, weil der Container neu war): Spieltage, deren Vorrat seit 45 Tagen nicht
+ * neu geschrieben wurde, fallen weg - Epic fuehrt die Spieltage ohnehin nur rund 31 Tage, aeltere kommen aus dem Archiv. Hoechstens alle sechs Stunden.
+ */
+let zuletztGeraeumt = 0;
+async function alteWeg() {
+  if (!GANZ_VORRAT_DAUERHAFT || Date.now() - zuletztGeraeumt < 6 * 3600_000) return;
+  zuletztGeraeumt = Date.now();
+  const grenze = Date.now() - 45 * 24 * 3600_000;
+  try {
+    for (const name of await nodeFs.readdir(GANZ_ORDNER)) {
+      const p = path.join(GANZ_ORDNER, name);
+      try { if ((await nodeFs.stat(p)).mtimeMs < grenze) await nodeFs.rm(p, { force: true }); } catch { /* weg oder gerade ersetzt */ }
+    }
+  } catch { /* Ordner fehlt noch */ }
 }
 
 /*

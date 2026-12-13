@@ -2466,9 +2466,17 @@ export async function gecacht<T>(key: string, ttl: number, hole: () => Promise<T
       cache.set(key, { data, bis: Date.now() + ttl }); return data;
     })
     .catch((err) => {
-      cache.delete(key);
-      // Alte Daten sind besser als gar keine, falls Epic kurz zickt.
-      if (hit?.data) return hit.data as T;
+      /*
+       * Alte Daten sind besser als gar keine, falls Epic zickt oder sperrt. Bis 13.12.2026 wurde der Eintrag hier geloescht: der alte Stand half genau
+       * einer Anfrage, die naechste bekam schon den Fehler. Jetzt bleibt er stehen (15 Sekunden als gueltig, damit nicht jede Anfrage sofort neu fragt;
+       * danach wird wieder versucht, und scheitert es, bleibt er weiter stehen). Ohne alten Stand bleibt es beim Fehler.
+       */
+      if (hit?.data != null) {
+        // Nur, wenn der Eintrag noch dieser Abfrage gehoert - hat ein VIP den Spieltag inzwischen verworfen (frischeFuer), bleibt er verworfen.
+        if (cache.get(key)?.pending === pending) cache.set(key, { data: hit.data, bis: Date.now() + Math.min(ttl, 15_000) });
+        return hit.data as T;
+      }
+      if (cache.get(key)?.pending === pending) cache.delete(key);
       throw err;
     });
   cache.set(key, { ...(hit ?? { data: null, bis: 0 }), pending });
