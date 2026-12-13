@@ -65,6 +65,21 @@ jobs:
       - name: Epic-Anmeldung und Anfragen der Seite
         run: node scripts/daten-sync.mjs --herunterladen --nur epic-auth.json,replay-vorrang 2>&1 | tail -2
 
+      # Das gueltige Epic-Token des vorigen Laufs (lib/epicToken, verschluesselt mit dem Secret EPIC_TOKEN_SCHLUESSEL) - damit sich nicht jeder Lauf neu
+      # anmeldet. Nur dieser Planer-Job cacht es (der einzige, der alle 15 Minuten laeuft und den Probeversuch macht). restore-keys nimmt den neuesten.
+      - name: Token-Cache holen
+        uses: actions/cache/restore@v4
+        with:
+          path: .epic-token
+          key: epic-token-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            epic-token-
+
+      # Zufaelliger Versatz, nur beim Zeitplan (13.12.2026): die Laeufe liegen sonst alle genau auf der Viertelstunde - ungleichmaessig faellt weniger auf.
+      - name: Zufaelliger Versatz
+        if: github.event_name == 'schedule'
+        run: sleep $((RANDOM % 75))
+
       - name: Planen
         id: plan
         env:
@@ -72,6 +87,9 @@ jobs:
           FENSTER: ${{ inputs.fenster }}
           # 12.12.2026: der einzige GitHub-Vorgang, der nach einer Epic-Ablehnung den Probeversuch macht (lib/epicSperre.mjs). Alle anderen warten.
           EPIC_PROBE: 'ja'
+          # Das Token ueber Laeufe hinweg (lib/epicToken, 13.12.2026). Ohne das Secret EPIC_TOKEN_SCHLUESSEL wird nichts aufgehoben und es laeuft wie bisher.
+          EPIC_TOKEN_SCHLUESSEL: ${{ secrets.EPIC_TOKEN_SCHLUESSEL }}
+          EPIC_TOKEN_DATEI: ${{ github.workspace }}/.epic-token/epic-token.enc
           # 30.10.2026, der Betreiber: spaetestens eine Stunde nach Cup-Ende alles ausgewertet, auch bei mehreren Cups zugleich - zehn Leser statt fuenf.
           # Den Platz machen die Nacharbeiter frei (Signal unten, scripts/schnell-vorrang.mjs).
           SCHNELL_STUECKE: '10'
@@ -80,6 +98,15 @@ jobs:
           set -o pipefail
           WAHL=$(printf '%s' "$FENSTER" | tr -c 'A-Za-z0-9_.,-' ' ' | tr ',' ' ')
           node scripts/replays-holen.mjs --plan-schreiben data/schnell-plan.json --stunden 36 $WAHL 2>&1 | tail -60
+
+      # Das (ggf. erneuerte) Token fuer den naechsten Lauf sichern - auch nach einem Fehlschlag, damit ein noch gueltiges Token nicht verloren geht.
+      - name: Token-Cache sichern
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .epic-token
+          key: epic-token-${{ github.run_id }}-${{ github.run_attempt }}
 
       # Der Stand fuer /admin/replays (ok / Quelle nicht erreichbar seit ...) und die Spieltage, die die Schnellspur ueber 36 Stunden hinaus behaelt
       # (lib/replaySchnellStand.mjs; die Nacharbeiter lesen dieselbe Datei). Auch nach einem Fehlschlag - gerade dann.

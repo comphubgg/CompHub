@@ -1032,7 +1032,9 @@ async function planSchreibenLauf(datei) {
       plan.push({ ...f, offen, neu, vorher, idsStand, ...(idsStand ? { idsAlle: idsStand } : {}), alle: ids.length, standDatum: zustand.datum ?? null });
     }
   };
-  await Promise.all(Array.from({ length: 4 }, arbeiter));
+  // 2 statt 4 Leser der Bestenliste (13.12.2026): weniger Anfragen an Epic zugleich - die Last zu senken ist wichtiger als die paar Sekunden, die der
+  // Plan schneller stuende. Mit dem wiederverwendeten Token (lib/epicToken) kostet das ohnehin keine zusaetzliche Anmeldung.
+  await Promise.all(Array.from({ length: 2 }, arbeiter));
 
   /*
    * Halten oder abgeben (#12). Jeder Plan schreibt die Liste neu (data/schnell-halten.json, der Ablauf legt sie an den Release "signale"). Was abgegeben

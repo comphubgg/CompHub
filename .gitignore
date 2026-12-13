@@ -119,3 +119,7 @@ tools/posts/karte.png
 
 # Arbeitskopien der Hintergrund-Agenten
 .claude/worktrees/
+
+# Verschluesseltes Epic-Token (lib/epicToken) - nie ins Repo
+.epic-token/
+epic-token.enc
