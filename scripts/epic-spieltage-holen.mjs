@@ -21,6 +21,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import { abdruck, doppelWache } from '../lib/bestenlisteAbdruck.mjs';
+import { sessionIdsAus } from '../lib/sessionVorrat.mjs';
 import { nachholRang } from '../lib/nachholRang.mjs';
 
 const BASIS = process.env.WERKZEUG_URL || 'http://localhost:3000';
@@ -181,7 +182,7 @@ async function main() {
       istFinale: Boolean(w.istFinale),
       datum,
       geholt: new Date().toISOString(),
-      teams,
+      sessionIds: sessionIdsAus(eintraege), teams,
     }, null, 1), 'utf8');
 
     geholt++;
@@ -210,7 +211,7 @@ async function main() {
     const andere = [...(abdrucke.get(a) ?? [])].filter((x) => x !== w.windowId);
     if (andere.length || wache.pruefe(w.windowId, teams)) { nochKopie++; return; }
     await fs.mkdir(ordner, { recursive: true });
-    await fs.writeFile(datei, JSON.stringify({ ...w.kopf, datum, geholt: new Date().toISOString(), teams }, null, 1), 'utf8');
+    await fs.writeFile(datei, JSON.stringify({ ...w.kopf, datum, geholt: new Date().toISOString(), sessionIds: sessionIdsAus(eintraege), teams }, null, 1), 'utf8');
     vergiss(w.windowId);
     abdrucke.set(a, new Set([w.windowId]));
     repariert++;
@@ -275,7 +276,7 @@ async function kopienFinden() {
       if (!a || !d.windowId) continue;
       (abdrucke.get(a) ?? abdrucke.set(a, new Set()).get(a)).add(d.windowId);
       const kopf = { ...d };
-      delete kopf.teams;
+      delete kopf.teams; delete kopf.sessionIds;
       koepfe.set(d.windowId, { kopf, season: d.season || saison, datum: d.datum ?? 0 });
     }
   }

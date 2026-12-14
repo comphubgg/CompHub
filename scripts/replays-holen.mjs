@@ -43,6 +43,7 @@ import {
 import { replayRegel, endrunden, cupVorrang } from '../lib/replayRegel.mjs';
 import { nachzuegler as nachzueglerAuswahl } from '../lib/replayNachzuegler.mjs';
 import { HALTEN_TAGE, gehaltenAus, haltenBerechnen } from '../lib/replaySchnellStand.mjs';
+import { ausVorrat, verbindeIds } from '../lib/sessionVorrat.mjs';
 import { nachholRang } from '../lib/nachholRang.mjs';
 import { kurzNachSperre } from '../lib/epicSperre.mjs';
 
@@ -725,6 +726,7 @@ async function wiederholen() {
     if (Date.now() >= schluss - 10 * 60_000) break;
     try {
       const ids = await matchIds(zustand.eventId, windowId);
+      if (!ids.length) continue;
       zustand.matches ??= {};
       let neu = 0;
       for (const id of ids) if (!zustand.matches[id]) { zustand.matches[id] = { stand: ZUSTAND.OFFEN }; neu += 1; }
@@ -881,7 +883,7 @@ async function liveIds(windowId) {
     const r = await fetch(`https://github.com/${repo}/releases/download/signale/live-ids-${encodeURIComponent(windowId)}.json`, { signal: AbortSignal.timeout(20_000) });
     if (!r.ok) return [];
     const j = await r.json();
-    return Array.isArray(j.ids) ? j.ids.filter((id) => typeof id === 'string' && /^[0-9a-f]{32}$/i.test(id)) : [];
+    return j.windowId === windowId && Array.isArray(j.ids) ? j.ids.filter((id) => typeof id === 'string' && /^[0-9a-f]{32}$/i.test(id)) : [];
   } catch { return []; }
 }
 
@@ -992,13 +994,17 @@ async function planSchreibenLauf(datei) {
   }
   const nGehalten = kandidaten.filter((f) => f.gehalten).length;
   console.log(`${kandidaten.length} Spieltage frisch, angefragt oder gehalten${nGehalten ? ` (${nGehalten} aelter als ${SCHNELL_STUNDEN} h, noch offen)` : ''}${vorrang.size ? ` (Vorrang: ${[...vorrang].join(', ')})` : ''}.`);
-  vomRelease(kandidaten.map((f) => `replays/${f.season}/${f.windowId}/_zustand.json`));
+  vomRelease(kandidaten.flatMap(f => [
+    `replays/${f.season}/${f.windowId}/_zustand.json`,
+    ...(!f.live ? [`epic-spieltage/${f.season}/${f.windowId}.json`] : []),
+  ]));
 
   // Je Spieltag die offenen Matches. Die Bestenliste wird nur gefragt, solange neue Matches kommen koennen: waehrend des Cups und bis eine halbe Stunde
   // nach seinem Ende (danach steht die Liste der Matches im Stand, "idsStand").
   const plan = [];
   /** Je Spieltag der Stand (fuer das Halten ueber 36 Stunden). */
   const staende = new Map();
+  const matchStatus = [];
   let naechster = 0;
   const arbeiter = async () => {
     while (naechster < kandidaten.length) {
@@ -1010,15 +1016,19 @@ async function planSchreibenLauf(datei) {
       const listeFertig = !f.live && !!zustand.idsAlle && (Date.parse(zustand.idsStand ?? '') || 0) > f.datum + 30 * 60_000;
       if (!listeFertig) {
         try {
-          ids = [...new Set([...bekannt, ...await matchIds(f.eventId, f.windowId)])];
-          idsStand = new Date().toISOString();
+          const aktuell = await matchIds(f.eventId, f.windowId);
+          ids = [...new Set([...bekannt, ...aktuell])];
+          if (aktuell.length) idsStand = new Date().toISOString();
         } catch (e) {
           console.log(`  ${f.windowId}: Bestenliste - ${e.message}`);
-          if (!ids.length) continue;
         }
       }
-      const gesehen = await liveIds(f.windowId);
-      if (gesehen.length) ids = [...new Set([...ids, ...gesehen])];
+      // Auch ohne Bestenliste kennen Live-Sammler und Spieltagsarchiv manchmal echte Sessions.
+      ids = verbindeIds(ids, await liveIds(f.windowId), await ausVorrat(ABLAGE, f));
+      matchStatus.push({ windowId: f.windowId, anzahl: ids.length, neu: ids.filter(id => !zustand.matches?.[id]).length,
+        ausgewertet: Object.values(zustand.matches ?? {}).filter(m => m.stand === ZUSTAND.FERTIG).length,
+        quelle: listeFertig ? 'Stand' : idsStand ? 'Epic' : ids.length ? 'Teilstand' : 'Keine IDs' });
+      if (!ids.length) continue;
       const offen = ids.filter((id) => {
         const m = zustand.matches?.[id];
         if (!m) return true;
@@ -1029,12 +1039,21 @@ async function planSchreibenLauf(datei) {
       if (!offen.length && !neu.length && !idsStand) continue;
       // Die bisherigen Eintraege der offenen Matches (seit wann "nicht da", wie viele Versuche) - die Leser brauchen sie fuer nochmalFragen.
       const vorher = Object.fromEntries(offen.filter((id) => zustand.matches?.[id]).map((id) => [id, zustand.matches[id]]));
-      plan.push({ ...f, offen, neu, vorher, idsStand, ...(idsStand ? { idsAlle: idsStand } : {}), alle: ids.length, standDatum: zustand.datum ?? null });
+      plan.push({ ...f, offen, neu, vorher, idsStand, ...(idsStand && !f.live && Date.now() > f.datum + 30 * 60_000 ? { idsAlle: idsStand } : {}), alle: ids.length, standDatum: zustand.datum ?? null });
     }
   };
   // 2 statt 4 Leser der Bestenliste (13.12.2026): weniger Anfragen an Epic zugleich - die Last zu senken ist wichtiger als die paar Sekunden, die der
   // Plan schneller stuende. Mit dem wiederverwendeten Token (lib/epicToken) kostet das ohnehin keine zusaetzliche Anmeldung.
   await Promise.all(Array.from({ length: 2 }, arbeiter));
+  matchStatus.sort((a, b) => a.windowId.localeCompare(b.windowId));
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const zeilen = matchStatus.map(m => '| ' + m.windowId.replace(/[^a-zA-Z0-9_-]/g, '') + ' | ' +
+      [m.anzahl, m.neu, m.ausgewertet, m.quelle].join(' | ') + ' |');
+    await fs.appendFile(process.env.GITHUB_STEP_SUMMARY, [
+      '### Match-IDs vor der Replay-Auswertung', '', '| Fenster | Bekannt | Neu | Ausgewertet | Abruf |',
+      '|---|---:|---:|---:|---|', ...zeilen, ''
+    ].join('\n')).catch(() => {});
+  }
 
   /*
    * Halten oder abgeben (#12). Jeder Plan schreibt die Liste neu (data/schnell-halten.json, der Ablauf legt sie an den Release "signale"). Was abgegeben
@@ -1091,7 +1110,7 @@ async function planSchreibenLauf(datei) {
   await fs.mkdir(path.dirname(datei), { recursive: true });
   await fs.writeFile(datei, JSON.stringify({ erstellt: new Date().toISOString(), stuecke, fenster: plan }), 'utf8');
   await schnellStatus({
-    ok: true, spieltage: plan.length, offen: gesamt, gehalten: nHalten,
+    ok: true, matchStatus, spieltage: plan.length, offen: gesamt, gehalten: nHalten,
     abgegeben: abgabe.map((a) => ({ windowId: a.windowId, teuer: a.teuer, fragen: a.fragen, grund: a.grund })),
   });
   if (process.env.GITHUB_OUTPUT) {
@@ -1292,7 +1311,9 @@ async function main() {
 
     let ids;
     try { ids = await matchIds(f.eventId, f.windowId); }
-    catch (e) { console.warn(`  ${f.windowId}: Bestenliste - ${e.message}`); continue; }
+    catch (e) { console.warn(`  ${f.windowId}: Bestenliste - ${e.message}`); ids = []; }
+    ids = verbindeIds(ids, Object.keys(zustand.matches), await ausVorrat(ABLAGE, f));
+    if (!ids.length) continue;
 
     /*
      * Ein Aggregat aelterer Fassung, das schon alle Matches der Bestenliste
