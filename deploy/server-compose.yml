@@ -94,6 +94,9 @@ services:
       NODE_OPTIONS: --max-old-space-size=6144
       # Eine Epic-Sperre fuer den ganzen Rechner (lib/epicSperre.mjs, 13.12.2026) - dieselbe Datei wie "web" (dort data/.zuletzt/epic).
       EPIC_SPERRE_DATEI: /app/epic-sperre/epic-sperre.json
+      # 48-Stunden-Funkstille-Test (17.12.2026): bis dahin KEIN Epic-Abruf. Dieser Dienst schreibt den Stand in die gemeinsame Sperrdatei, darum
+      # schweigen auch die Dienste ohne diese Variable (Seite blau/gruen, xmpp, lobby). Laeuft die Zeit ab, geht alles von selbst wieder an. Danach raus.
+      EPIC_RUHE_BIS: "2026-12-19T20:00:00Z"
     volumes:
       - ./daten:/app/data
       - ./web-zuletzt/epic:/app/epic-sperre
@@ -200,6 +203,8 @@ services:
       TZ: Europe/Berlin
       # Eine Epic-Sperre fuer den ganzen Rechner (lib/epicSperre.mjs, 13.12.2026) - dieselbe Datei wie "web" (dort data/.zuletzt/epic).
       EPIC_SPERRE_DATEI: /app/epic-sperre/epic-sperre.json
+      # 48-Stunden-Funkstille-Test (17.12.2026): siehe "hintergrund". Auch dieser Laeufer schreibt den Stand in die gemeinsame Sperrdatei.
+      EPIC_RUHE_BIS: "2026-12-19T20:00:00Z"
       NODE_OPTIONS: --max-old-space-size=3072
     cpus: 3.5
     cpu_shares: 256

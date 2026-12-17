@@ -87,6 +87,9 @@ jobs:
           FENSTER: ${{ inputs.fenster }}
           # 12.12.2026: der einzige GitHub-Vorgang, der nach einer Epic-Ablehnung den Probeversuch macht (lib/epicSperre.mjs). Alle anderen warten.
           EPIC_PROBE: 'ja'
+          # 48-Stunden-Funkstille-Test (17.12.2026): bis dahin KEIN Probeversuch. Der Stand geht an den Release (Schritt unten), darum schweigen auch
+          # alle anderen GitHub-Vorgaenge. Laeuft die Zeit ab, probiert dieser Job von selbst wieder. Danach wieder raus.
+          EPIC_RUHE_BIS: '2026-12-19T20:00:00Z'
           # Das Token ueber Laeufe hinweg (lib/epicToken, 13.12.2026). Ohne das Secret EPIC_TOKEN_SCHLUESSEL wird nichts aufgehoben und es laeuft wie bisher.
           EPIC_TOKEN_SCHLUESSEL: ${{ secrets.EPIC_TOKEN_SCHLUESSEL }}
           EPIC_TOKEN_DATEI: ${{ github.workspace }}/.epic-token/epic-token.enc
