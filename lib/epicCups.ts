@@ -1,6 +1,6 @@
 import { epicFehlerart, epicPause } from './epicFehlerart.mjs';
 import { sperreOrt, epicGesperrt, epicAbgelehnt, epicFrei, gemeinsameSperreLaden } from './epicSperre.mjs';
-import { osirionAn, osirionErzwungen, holeSeiteOsirion } from './osirionCups';
+import { osirionAn, osirionErzwungen, holeSeiteOsirion, holeKatalogOsirion } from './osirionCups';
 // Live-Daten aus Fortnite-Turnieren direkt von Epic.
 //
 // Warum direkt und nicht ueber einen Drittanbieter: Epic ist die einzige
@@ -1331,9 +1331,11 @@ export const STANDARD_ARTEN: CupArt[] = [
   'championship', 'division', 'finals', 'cash', 'reload', 'victory', 'solo',
 ];
 
-interface RohEvent {
+export interface RohEvent {
   eventId: string;
   displayDataId?: string;
+  /** Von Osirion mitgelieferter Anzeigetitel (displayData.titleLine1), als Rueckfall wenn Epics Content-Optik wegen der Sperre fehlt. */
+  titelHint?: string;
   regions?: string[];
   /** Epics Plattformkennungen: Windows, PS5, XSX, Switch2, Helios ... */
   platforms?: string[];
@@ -1574,7 +1576,7 @@ export async function holeMarken(ids: string[]): Promise<Map<string, string[]>> 
   return raus;
 }
 
-type RohEvents = { events?: RohEvent[];
+export type RohEvents = { events?: RohEvent[];
                templates?: Array<{ eventTemplateId: string; matchCap?: number; playlistId?: string }>;
                payoutTables?: Record<string, RohAuszahlung[]>;
                resolvedWindowLocations?: Record<string, string[]> };
@@ -1594,14 +1596,23 @@ type RohEvents = { events?: RohEvent[];
  * Alle Listen werden zusammengelegt; ein leeres "All"-Fenster faellt in cupsGruppiert weg.
  */
 async function rohEvents(region: string): Promise<RohEvents> {
+  // COMPHUB_OSIRION=an: Katalog fest ueber Osirion (kein Epic-Versuch).
+  if (osirionErzwungen()) return holeKatalogOsirion(region);
   const leer = () => ({} as RohEvents);
-  const [pc, handy, konsole] = await Promise.all([
-    rohEventsFuer(region, 'Windows'),
-    rohEventsFuer(region, 'Android').catch(leer),
-    // PS5 deckt denselben PlayStation-Cup ab wie PS4 (Epic fuehrt beide identisch) - ein Abruf genuegt.
-    rohEventsFuer(region, 'PS5').catch(leer),
-  ]);
-  return mischeRohEvents([pc, handy, konsole]);
+  try {
+    const [pc, handy, konsole] = await Promise.all([
+      rohEventsFuer(region, 'Windows'),
+      rohEventsFuer(region, 'Android').catch(leer),
+      // PS5 deckt denselben PlayStation-Cup ab wie PS4 (Epic fuehrt beide identisch) - ein Abruf genuegt.
+      rohEventsFuer(region, 'PS5').catch(leer),
+    ]);
+    return mischeRohEvents([pc, handy, konsole]);
+  } catch (e) {
+    // Bei Epic-Sperre (403/IP-Block) auf Osirion ausweichen, damit neue/Live-Cups
+    // weiter im Katalog erscheinen. 'Windows' faengt .catch nicht ab -> GESPERRT landet hier.
+    if (osirionAn() && (e as Error)?.message === GESPERRT) return holeKatalogOsirion(region);
+    throw e;
+  }
 }
 
 /*
@@ -1749,7 +1760,7 @@ export async function cupsGruppiert(regionen: readonly string[] = REGIONEN) {
         const titel = titelBrauchbar(ausEpic, id)
           ? ausEpic
           : (nameAusFenstern((ev.eventWindows ?? []).map((w) => w.eventWindowId))
-            ?? (ausEpic || id));
+            ?? (titelBrauchbar(ev.titelHint ?? '', id) ? (ev.titelHint as string) : (ausEpic || id)));
         /*
          * FNCS Solos Reload: Epic nennt dafuer noch weder Bild noch ordentlichen Titel ("FNCSSolo Reload Qualifiers Cup").
          * Der Betreiber (19.10.2026): das Bild des Reload-EWC-Pokals nehmen, bis ein eigenes da ist, und den Namen mit Leerzeichen schreiben.
