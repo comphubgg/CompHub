@@ -157,6 +157,73 @@ def analyse(path):
     return {"spotlight": True, "modus": modus, "koepfe": out}
 
 
+def _groesster_blob(zellen):
+    """Groesste 8-zusammenhaengende True-Komponente in einem 2D-Bool-Gitter.
+    Liefert (r0, c0, r1, c1) der umschliessenden Box in Zellkoordinaten, oder None."""
+    gh, gw = zellen.shape
+    gesehen = np.zeros((gh, gw), bool)
+    best = None
+    best_n = 0
+    for sr in range(gh):
+        for sc in range(gw):
+            if not zellen[sr, sc] or gesehen[sr, sc]:
+                continue
+            stack = [(sr, sc)]
+            gesehen[sr, sc] = True
+            r0 = r1 = sr
+            c0 = c1 = sc
+            n = 0
+            while stack:
+                r, c = stack.pop()
+                n += 1
+                if r < r0: r0 = r
+                if r > r1: r1 = r
+                if c < c0: c0 = c
+                if c > c1: c1 = c
+                for dr in (-1, 0, 1):
+                    for dc in (-1, 0, 1):
+                        nr, nc = r + dr, c + dc
+                        if 0 <= nr < gh and 0 <= nc < gw and zellen[nr, nc] and not gesehen[nr, nc]:
+                            gesehen[nr, nc] = True
+                            stack.append((nr, nc))
+            if n > best_n:
+                best_n = n
+                best = (r0, c0, r1, c1)
+    return best
+
+
+def _foto_block(teal, white, W, H):
+    """Umschliessende Box des Blaetter-Fotos als (gx0, ty0, gx1, ty1) in Pixeln.
+
+    Das Foto ist tuerkise Blaetter AUF Weiss (mittlere Tuerkis-Dichte je Zelle + viel
+    Weiss) - das unterscheidet es von soliden tuerkisen Flaechen (Polygone unten,
+    SOLO-Pille: sehr hohe Dichte, wenig Weiss) und von Schwarz/Studio (keine Dichte).
+    Gesucht: groesster zusammenhaengender Block solcher 'Blatt'-Zellen.
+    """
+    b = max(6, W // 120)
+    gh, gw = H // b, W // b
+    if gh < 4 or gw < 4:
+        return None
+    tb = teal[:gh * b, :gw * b].reshape(gh, b, gw, b).mean(axis=(1, 3))
+    wb = white[:gh * b, :gw * b].reshape(gh, b, gw, b).mean(axis=(1, 3))
+    leaf = (tb > 0.06) & (tb < 0.62) & (wb > 0.12)
+    comp = _groesster_blob(leaf)
+    if comp is None:
+        return None
+    r0, c0, r1, c1 = comp
+    # Innerhalb des vertikalen Bands die horizontale Ausdehnung der Blattzellen nehmen,
+    # aber nur den um den Blob zusammenhaengenden Lauf (so bleiben ferne Polygon-Raender
+    # draussen) - der Spieler verdeckt mittig, Blaetter stehen links und rechts.
+    band = leaf[r0:r1 + 1].any(axis=0)
+    lauf = _laengster_lauf(band, gap=max(1, gw // 40))
+    if lauf is None:
+        cc0, cc1 = c0, c1
+    else:
+        cc0, cc1 = lauf
+        cc0 = min(cc0, c0); cc1 = max(cc1, c1)
+    return (cc0 * b, r0 * b, min(W - 1, (cc1 + 1) * b - 1), min(H - 1, (r1 + 1) * b - 1))
+
+
 def _laengster_lauf(maske, gap=0):
     """Laengster zusammenhaengender True-Lauf in einer Bool-Maske; Luecken bis 'gap'
     Elemente werden ueberbrueckt. Liefert (start, ende) inklusive, oder None."""
@@ -195,48 +262,59 @@ def crop_boxes(im, a, erwartet=None):
     """
     W, H = im.size
     teal = _teal(a)
+    white = _white(a)
 
-    # Vertikaler Block: laengster Zeilen-Lauf mit nennenswert Tuerkis (absolute Schwelle),
-    # kleine Luecken ueberbrueckt. So faellt die duenne SOLO-Pille / der Regenbogenstreifen
-    # oben weg (durch die titellose Luecke abgesetzt), und das ganze Foto bleibt drin
-    # (relative Schwellen wuerden Kopf/Koerper als teal-arme Zeilen abschneiden).
-    trow = teal.sum(axis=1).astype(float)
-    vb = _laengster_lauf(trow > W * 0.012, gap=max(6, H // 25))
-    if vb is None:
+    # Das Blaetter-Foto als groessten zusammenhaengenden 'Blatt-auf-Weiss'-Block finden
+    # (robust gegen Streu-Tuerkis im Vollbild: SOLO-Pille, Polygone unten, FNCS-Logo).
+    blk = _foto_block(teal, white, W, H)
+    if blk is None:
         return []
-    ty0, ty1 = vb
-    if ty1 - ty0 < H * 0.12:          # zu duenn -> keine echte Foto-Karte
-        return []
-
-    # Horizontale Ausdehnung: Spalten, die im Block in >=10% der Hoehe Tuerkis zeigen.
-    # Min/Max ueberspannt den Spieler (verdeckt die Blaetter mittig), endet aber vor der
-    # schwarzen Statistik-Tabelle rechts (dort kein Tuerkis).
-    bh = ty1 - ty0 + 1
-    pres = teal[ty0:ty1 + 1].sum(axis=0).astype(float)
-    cols = np.where(pres > bh * 0.10)[0]
-    if len(cols) == 0:
-        return []
-    gx0, gx1 = int(cols.min()), int(cols.max())
-    if gx1 - gx0 < W * 0.08:
+    gx0, ty0, gx1, ty1 = blk
+    if ty1 - ty0 < H * 0.15 or gx1 - gx0 < W * 0.08:
         return []
     bw = gx1 - gx0 + 1
 
-    # Namensleiste: dichteste weisse Zeile direkt UNTER dem Foto-Block, nur ueber der
-    # Foto-Breite gemessen (die Tabelle rechts hat auch weisse Zellen).
-    band0, band1 = ty1, min(H, ty1 + int(H * 0.22))
-    wln = _white(a[:, gx0:gx1 + 1])
-    roww = wln[band0:band1].sum(axis=1).astype(float)
-    if roww.size and roww.max() > bw * 0.25:
-        peak = band0 + int(np.argmax(roww))
-        top = peak
-        while top > band0 and roww[top - band0] > roww[peak - band0] * 0.4:
-            top -= 1
-        bot = peak
-        while bot < band1 - 1 and roww[bot - band0] > roww[peak - band0] * 0.4:
-            bot += 1
-        nb0, nb1 = top, min(H, bot + 4)
-    else:
+    # Namensleiste: solide weisse, BLATTFREIE Querleiste unter dem Foto. Sie markiert die
+    # Unterkante des Fotos (ty1 := ihre Oberkante). Der Spieler verdeckt mittig die
+    # Blaetter, daher ist die Unterkante nicht aus der Blatt-Dichte ablesbar - die Leiste
+    # schon: im Foto hat jede Zeile etwas Tuerkis (Blaetter), erst in der Leiste faellt es
+    # auf 0 und Weiss springt hoch.
+    wrow = white[:, gx0:gx1 + 1].mean(axis=1)
+    trow = teal[:, gx0:gx1 + 1].mean(axis=1)
+    # Schwellen aus echten Zeilenprofilen: die Namensleiste hat ~0,7-1,0 Weiss und ~0
+    # Tuerkis; ein weisses Spieler-Trikot kommt nur auf ~0,5 Weiss und hat noch Blaetter
+    # an den Seiten (Tuerkis ~0,02-0,04) - deshalb Weiss>0,62 UND Tuerkis<0,02.
+    bar = (wrow > 0.62) & (trow < 0.02)
+    unten = min(H - 1, ty0 + int(H * 0.12))
+    minh = max(5, int(H * 0.012))
+    nb0 = nb1 = None
+    st = None
+    for y in range(unten, H):
+        if bar[y]:
+            if st is None:
+                st = y
+        elif st is not None:
+            if y - st >= minh:
+                nb0, nb1 = st, y
+                break
+            st = None
+    if nb0 is None and st is not None and H - st >= minh:
+        nb0, nb1 = st, H - 1
+    if nb0 is None:                      # Rueckfall: Blob-Unterkante
         nb0, nb1 = ty1, min(H, ty1 + int(H * 0.06))
+    ty1 = nb0                            # Foto-Unterkante = Oberkante der Namensleiste
+    nb1 = min(H, nb1 + 4)
+
+    # gx0/gx1 ueber die Namensleiste praezisieren: ihr weisser Balken ist exakt so breit
+    # wie das Foto - zuverlaessiger als die asymmetrische Blatt-Dichte (sonst wird eine
+    # Seite des Kopfes angeschnitten). Der laengste Weiss-Lauf in der Leiste = der Balken
+    # (die Statistik-Tabelle rechts ist schmaler und durch den schwarzen Rand abgesetzt).
+    if nb1 > nb0 + 1:
+        wcol = white[nb0:nb1, :].mean(axis=0)
+        lauf = _laengster_lauf(wcol > 0.35, gap=max(4, W // 60))
+        if lauf and (lauf[1] - lauf[0]) > W * 0.08 and lauf[0] <= gx1 and lauf[1] >= gx0:
+            gx0, gx1 = int(lauf[0]), int(lauf[1])
+            bw = gx1 - gx0 + 1
 
     # Gesichter nur INNERHALB des Foto-Blocks zaehlen (dunkle Silhouetten-Humps).
     seg = _silhouette(a[ty0:ty1 + 1, gx0:gx1 + 1]).sum(axis=0).astype(float)
@@ -244,7 +322,7 @@ def crop_boxes(im, a, erwartet=None):
     seg = np.convolve(seg, np.ones(k) / k, mode="same")
     mx = seg.max() if seg.size else 0
     minw = max(40, bw // 8)
-    humps = []
+    humps = []                            # je (start, ende, masse)
     st = None
     for x in range(bw):
         on = mx > 0 and seg[x] > mx * 0.35
@@ -252,22 +330,43 @@ def crop_boxes(im, a, erwartet=None):
             st = x
         elif not on and st is not None:
             if x - st > minw:
-                humps.append([gx0 + st, gx0 + x])
+                humps.append([gx0 + st, gx0 + x, float(seg[st:x].sum())])
             st = None
     if st is not None and bw - st > minw:
-        humps.append([gx0 + st, gx1])
+        humps.append([gx0 + st, gx1, float(seg[st:bw].sum())])
+
+    # Benachbarte Humps nur bei TIEFEM Tal getrennt lassen (zwei echte Spieler stossen
+    # mit einem weissen Rand/Spalt aneinander -> Silhouette faellt fast auf 0). Ein
+    # flaches Tal (ein Solo-Spieler, nur Schulter/Blattschatten) wird verschmolzen.
+    if mx > 0 and len(humps) > 1:
+        verschmolzen = [humps[0]]
+        for h in humps[1:]:
+            a0 = verschmolzen[-1][1] - gx0
+            a1 = h[0] - gx0
+            tal = seg[min(a0, a1):max(a0, a1) + 1].min() if a1 > a0 else mx
+            if tal > mx * 0.18:
+                verschmolzen[-1][1] = h[1]
+                verschmolzen[-1][2] += h[2]
+            else:
+                verschmolzen.append(h)
+        humps = verschmolzen
+
+    # Modus-Vorgabe hat Vorrang: die 'erwartet' massereichsten Humps behalten (bei SOLO
+    # genau einen = ganzes Foto), sonst gleichmaessig teilen, wenn zu wenige gefunden.
+    if erwartet:
+        if len(humps) > erwartet:
+            humps = sorted(sorted(humps, key=lambda h: -h[2])[:erwartet], key=lambda h: h[0])
+        elif len(humps) < erwartet:
+            humps = [[gx0 + i * bw // erwartet, gx0 + (i + 1) * bw // erwartet, 0.0]
+                     for i in range(erwartet)]
 
     if not humps:
-        if erwartet and erwartet > 1:        # gleichmaessig teilen, falls Humps fehlen
-            humps = [[gx0 + i * bw // erwartet, gx0 + (i + 1) * bw // erwartet]
-                     for i in range(erwartet)]
-        else:
-            return [(gx0, ty0, gx1, ty1, nb0, nb1)]
+        return [(gx0, ty0, gx1, ty1, nb0, nb1)]
 
     # Grenzen zwischen benachbarten Koepfen = Mitte zwischen den Humps
     boxes = []
     n = len(humps)
-    for i, (hx0, hx1) in enumerate(humps):
+    for i, (hx0, hx1, _m) in enumerate(humps):
         left = gx0 if i == 0 else (humps[i - 1][1] + hx0) // 2
         right = gx1 if i == n - 1 else (hx1 + humps[i + 1][0]) // 2
         left = max(gx0, left); right = min(gx1, right)
