@@ -102,13 +102,17 @@ def ordnername(name):
     return s if len(s) >= 2 else "unbekannt"
 
 
-def verarbeite_vod(node, res, sektion, jede_sek):
+def verarbeite_vod(node, res, sektion, jede_sek, debug=False):
     vod_id = node["id"]
     datum = (node.get("publishedAt") or "")[:10]
     print(f"\n=== VOD {vod_id} | {datum} | {node.get('title','')[:60]} ===")
     arbeits = Path(tempfile.mkdtemp(prefix=f"spot_{vod_id}_"))
     treffer = 0
     gesehen = {}  # name -> (flaeche, PIL-Bild)
+    import numpy as np
+    from PIL import Image
+    dbg_dir = DATEN / "_debug" / str(vod_id)
+    n_cand = n_gate = n_saved = n_sample = 0
     try:
         video = hole_video(vod_id, arbeits, res, sektion)
         if not video:
@@ -121,6 +125,35 @@ def verarbeite_vod(node, res, sektion, jede_sek):
         except OSError:
             pass
         for i, f in enumerate(fr):
+            # Diagnose: welche Frames haben ueberhaupt tuerkise Karten, und was liest die
+            # Titel-OCR dort? So sehen wir, ob SPOTLIGHT-Karten vorkommen und warum das Gate greift/nicht.
+            if debug:
+                try:
+                    a0 = np.asarray(Image.open(str(f)).convert("RGB"))
+                    cand = D.quick_candidate(a0)
+                    if i % 120 == 0 and n_sample < 20:
+                        dbg_dir.mkdir(parents=True, exist_ok=True)
+                        im0 = Image.open(str(f)).convert("RGB")
+                        im0.thumbnail((640, 640)); im0.save(dbg_dir / f"sample_{i:05d}.jpg"); n_sample += 1
+                    if cand:
+                        n_cand += 1
+                        W = a0.shape[1]; H = a0.shape[0]
+                        im0 = Image.open(str(f)).convert("RGB")
+                        titel = im0.crop((int(W*0.25), 0, int(W*0.80), int(H*0.22)))
+                        ttxt = ""
+                        for psm in (6, 7):
+                            ttxt += " " + D.ocr(titel, whitelist="ABCDEFGHIJKLMNOPQRSTUVWXYZ ", psm=psm).upper()
+                        hit = any(s in ttxt.replace(" ", "") for s in ("SPOTLIGHT", "SPOTLIGH", "POTLIGHT", "SPOTLI"))
+                        if hit:
+                            n_gate += 1
+                        if n_saved < 80:
+                            dbg_dir.mkdir(parents=True, exist_ok=True)
+                            tag = re.sub(r"[^A-Z]", "", ttxt)[:16] or "none"
+                            thumb = im0.copy(); thumb.thumbnail((720, 720))
+                            thumb.save(dbg_dir / f"cand_{i:05d}_{'GATE' if hit else 'nogate'}_{tag}.jpg")
+                            n_saved += 1
+                except Exception:
+                    pass
             try:
                 res_d = D.analyse(str(f))
             except Exception as e:
@@ -142,6 +175,9 @@ def verarbeite_vod(node, res, sektion, jede_sek):
                 # je Spieler den groessten/schaersten Zuschnitt behalten
                 if key not in gesehen or flaeche > gesehen[key][0]:
                     gesehen[key] = (flaeche, h, kopf.get("name"), res_d.get("modus"))
+        if debug:
+            print(f"  [debug] Kandidaten (tuerkis): {n_cand} | davon SPOTLIGHT-Gate bestanden: {n_gate}"
+                  f" | gespeicherte Debug-Frames: {n_saved} (+{n_sample} Stichproben)")
         # ablegen
         for key, (flaeche, h, rohname, modus) in gesehen.items():
             d = ZIEL / key
@@ -176,6 +212,7 @@ def main():
     ap.add_argument("--res", type=int, default=480, help="max. Hoehe des Videos (480/720/1080)")
     ap.add_argument("--takt", type=int, default=2, help="alle wie viele Sekunden ein Frame")
     ap.add_argument("--minuten", type=int, default=0, help="Zeitbudget; 0 = unbegrenzt")
+    ap.add_argument("--debug", action="store_true", help="Diagnose-Frames (Kandidaten/Stichproben) ablegen")
     args = ap.parse_args()
 
     if args.vod:
@@ -194,7 +231,7 @@ def main():
         if ende and time.time() > ende:
             print("Zeitbudget aufgebraucht - Rest kommt im naechsten Lauf.")
             break
-        anz, ok = verarbeite_vod(node, args.res, args.sektion, args.takt)
+        anz, ok = verarbeite_vod(node, args.res, args.sektion, args.takt, debug=args.debug)
         gesamt += anz
         if ok and not args.vod:
             erledigt.add(node["id"])
