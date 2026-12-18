@@ -157,78 +157,112 @@ def analyse(path):
     return {"spotlight": True, "modus": modus, "koepfe": out}
 
 
-def crop_boxes(im, a, erwartet=None):
-    """Liefert je Kopf (x0,y0,x1,y1, namensleiste_y0, namensleiste_y1). y1==Oberkante der Namensleiste."""
-    W, H = im.size
-    L = int(W * 0.60)
-    t = _teal(a[:, :L])
-    trows = np.where(t.sum(axis=1) > W * 0.012)[0]
-    if len(trows) == 0:
-        return []
-    ty0, ty1 = int(trows.min()), int(trows.max())
+def _laengster_lauf(maske, gap=0):
+    """Laengster zusammenhaengender True-Lauf in einer Bool-Maske; Luecken bis 'gap'
+    Elemente werden ueberbrueckt. Liefert (start, ende) inklusive, oder None."""
+    if maske.size == 0 or not maske.any():
+        return None
+    best = None
+    st = None
+    luecke = 0
+    for i, v in enumerate(maske):
+        if v:
+            if st is None:
+                st = i
+            luecke = 0
+        elif st is not None:
+            luecke += 1
+            if luecke > gap:
+                ende = i - luecke
+                if best is None or (ende - st) > (best[1] - best[0]):
+                    best = (st, ende)
+                st = None
+                luecke = 0
+    if st is not None:
+        ende = len(maske) - 1 - luecke
+        if best is None or (ende - st) > (best[1] - best[0]):
+            best = (st, ende)
+    return best
 
-    # Namensleiste: dichteste weisse Zeile im unteren Drittel der Kartenspanne
-    lo = int(ty0 + 0.5 * (ty1 - ty0))
-    w = _white(a[:, :L])
-    roww = w[lo:ty1 + 1].sum(axis=1)
-    if roww.size and roww.max() > L * 0.22:
-        peak = lo + int(np.argmax(roww))
+
+def crop_boxes(im, a, erwartet=None):
+    """Liefert je Kopf (x0,y0,x1,y1, namensleiste_y0, namensleiste_y1).
+
+    Anker ist der dichte tuerkise Blaetter-Block = das eigentliche Spielerfoto. Zeilen-
+    und Spaltendichte des Tuerkis grenzen ihn sauber ab: der Titel 'SPOTLIGHT' sitzt
+    darueber auf Weiss (kein Tuerkis), die 'SOLO'-Pille/der Regenbogenstreifen sind
+    duenn und abgesetzt, die Statistik-Tabelle rechts ist schwarz (kein Tuerkis).
+    """
+    W, H = im.size
+    teal = _teal(a)
+
+    # Vertikaler Block: laengster Zeilen-Lauf mit nennenswert Tuerkis (absolute Schwelle),
+    # kleine Luecken ueberbrueckt. So faellt die duenne SOLO-Pille / der Regenbogenstreifen
+    # oben weg (durch die titellose Luecke abgesetzt), und das ganze Foto bleibt drin
+    # (relative Schwellen wuerden Kopf/Koerper als teal-arme Zeilen abschneiden).
+    trow = teal.sum(axis=1).astype(float)
+    vb = _laengster_lauf(trow > W * 0.012, gap=max(6, H // 25))
+    if vb is None:
+        return []
+    ty0, ty1 = vb
+    if ty1 - ty0 < H * 0.12:          # zu duenn -> keine echte Foto-Karte
+        return []
+
+    # Horizontale Ausdehnung: Spalten, die im Block in >=10% der Hoehe Tuerkis zeigen.
+    # Min/Max ueberspannt den Spieler (verdeckt die Blaetter mittig), endet aber vor der
+    # schwarzen Statistik-Tabelle rechts (dort kein Tuerkis).
+    bh = ty1 - ty0 + 1
+    pres = teal[ty0:ty1 + 1].sum(axis=0).astype(float)
+    cols = np.where(pres > bh * 0.10)[0]
+    if len(cols) == 0:
+        return []
+    gx0, gx1 = int(cols.min()), int(cols.max())
+    if gx1 - gx0 < W * 0.08:
+        return []
+    bw = gx1 - gx0 + 1
+
+    # Namensleiste: dichteste weisse Zeile direkt UNTER dem Foto-Block, nur ueber der
+    # Foto-Breite gemessen (die Tabelle rechts hat auch weisse Zellen).
+    band0, band1 = ty1, min(H, ty1 + int(H * 0.22))
+    wln = _white(a[:, gx0:gx1 + 1])
+    roww = wln[band0:band1].sum(axis=1).astype(float)
+    if roww.size and roww.max() > bw * 0.25:
+        peak = band0 + int(np.argmax(roww))
         top = peak
-        while top > lo and roww[top - lo] > roww[peak - lo] * 0.4:
+        while top > band0 and roww[top - band0] > roww[peak - band0] * 0.4:
             top -= 1
         bot = peak
-        while bot < ty1 and roww[bot - lo] > roww[peak - lo] * 0.4:
+        while bot < band1 - 1 and roww[bot - band0] > roww[peak - band0] * 0.4:
             bot += 1
-        nb0, nb1 = top, bot
+        nb0, nb1 = top, min(H, bot + 4)
     else:
-        nb0, nb1 = ty1, ty1
+        nb0, nb1 = ty1, min(H, ty1 + int(H * 0.06))
 
-    # Namensleisten-Bereich (weisse Balken), nur links (die Statistik-Tabelle rechts
-    # hat ebenfalls weisse Zellen und darf nicht mitzaehlen). Ergibt die x-Spanne, in
-    # der ueberhaupt Namen/Koepfe stehen.
-    Ln = int(W * 0.55)
-    nbw = _white(a[nb0:nb1 + 1, :Ln]).sum(axis=0)
-    thr = max(1, (nb1 - nb0 + 1)) * 0.30
-    labelcols = np.where(nbw > thr)[0]
-    if len(labelcols):
-        lab0, lab1 = int(labelcols.min()), int(labelcols.max())
-    else:
-        lab0, lab1 = 0, Ln
-
-    # Tuerkiser Kartenbereich (zum Begrenzen der Zuschnitte), aber an die Namensleiste
-    # geklemmt: die links sitzende FNCS-Logo-Grafik ist ebenfalls tuerkis und wuerde
-    # den Zuschnitt sonst nach links aufziehen.
-    tcol = t[ty0:nb0].sum(axis=0)
-    xa = np.where(tcol > max(1, (nb0 - ty0)) * 0.03)[0]
-    gx0, gx1 = (int(xa.min()), int(xa.max())) if len(xa) else (0, L)
-    gx0 = max(gx0, lab0 - 15)
-    gx1 = min(gx1, lab1 + 15)
-
-    # Gesichter zaehlen: dunkle Silhouetten-Humps im Kopfbereich, aber nur die, deren
-    # Mitte unter der Namensleiste liegt (so faellt die linke FNCS-Logo-Grafik weg).
-    sil = _silhouette(a[ty0:nb0, :L]).sum(axis=0).astype(float)
-    k = 21
-    sil = np.convolve(sil, np.ones(k) / k, mode="same")
-    mx = sil.max() if sil.size else 0
+    # Gesichter nur INNERHALB des Foto-Blocks zaehlen (dunkle Silhouetten-Humps).
+    seg = _silhouette(a[ty0:ty1 + 1, gx0:gx1 + 1]).sum(axis=0).astype(float)
+    k = max(9, bw // 20)
+    seg = np.convolve(seg, np.ones(k) / k, mode="same")
+    mx = seg.max() if seg.size else 0
+    minw = max(40, bw // 8)
     humps = []
     st = None
-    for x in range(L):
-        on = mx > 0 and sil[x] > mx * 0.33
+    for x in range(bw):
+        on = mx > 0 and seg[x] > mx * 0.35
         if on and st is None:
             st = x
         elif not on and st is not None:
-            if x - st > 45:
-                humps.append([st, x])
+            if x - st > minw:
+                humps.append([gx0 + st, gx0 + x])
             st = None
-    if st is not None and L - st > 45:
-        humps.append([st, L])
-    # nur Humps mit Mitte innerhalb des Namensleisten-Bereichs
-    pad = 30
-    humps = [h for h in humps if lab0 - pad <= (h[0] + h[1]) / 2 <= lab1 + pad]
+    if st is not None and bw - st > minw:
+        humps.append([gx0 + st, gx1])
 
     if not humps:
-        # Rueckfall: ganze Namensleiste als ein Kopf
-        return [(max(gx0, lab0 - 10), ty0, min(gx1, lab1 + 10), nb0, nb0, min(nb1 + 4, H))]
+        if erwartet and erwartet > 1:        # gleichmaessig teilen, falls Humps fehlen
+            humps = [[gx0 + i * bw // erwartet, gx0 + (i + 1) * bw // erwartet]
+                     for i in range(erwartet)]
+        else:
+            return [(gx0, ty0, gx1, ty1, nb0, nb1)]
 
     # Grenzen zwischen benachbarten Koepfen = Mitte zwischen den Humps
     boxes = []
@@ -237,9 +271,9 @@ def crop_boxes(im, a, erwartet=None):
         left = gx0 if i == 0 else (humps[i - 1][1] + hx0) // 2
         right = gx1 if i == n - 1 else (hx1 + humps[i + 1][0]) // 2
         left = max(gx0, left); right = min(gx1, right)
-        if right - left < 40:
+        if right - left < max(40, bw // 10):
             continue
-        boxes.append((left, ty0, right, nb0, nb0, min(nb1 + 4, H)))
+        boxes.append((left, ty0, right, ty1, nb0, nb1))
     return boxes
 
 

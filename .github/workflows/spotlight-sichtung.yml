@@ -52,9 +52,11 @@ jobs:
 
       - name: Auf Zweig spotlight-sichtung pushen
         run: |
-          WT=/tmp/sichtung; rm -rf "$WT"; mkdir -p "$WT/boegen"
+          WT=/tmp/sichtung; rm -rf "$WT"; mkdir -p "$WT/boegen" "$WT/frames"
           cp /tmp/bogen/*.png "$WT/boegen/" 2>/dev/null || true
           cp -r pics "$WT/player-pictures" 2>/dev/null || true
+          # GATE-Vollframes mitnehmen (zum Nachpruefen des Zuschnitts auf echten Bildern)
+          find dbg -iname 'cand_*gate*' ! -iname '*nogate*' -exec cp {} "$WT/frames/" \; 2>/dev/null || true
           cd "$WT"
           git init -q
           git config user.email "noreply@anthropic.com"

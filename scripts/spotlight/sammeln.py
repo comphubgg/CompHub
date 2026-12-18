@@ -165,6 +165,7 @@ def verarbeite_vod(node, res, sektion, jede_sek, debug=False):
             im = Image.open(str(f)).convert("RGB")
             boxes = D.crop_boxes(im, np.asarray(im))
             heads = D.crop_heads(str(f), boxes)
+            namen_hier = []   # je Kopf der normalisierte Schluessel (oder None), fuer das Kombi-Bild
             for idx, kopf in enumerate(res_d["koepfe"]):
                 if idx >= len(heads):
                     continue
@@ -176,20 +177,46 @@ def verarbeite_vod(node, res, sektion, jede_sek, debug=False):
                     # werden zusammengefuehrt, indem verwechselte Ziffern/Buchstaben vereinheitlicht werden.
                     key = re.sub(r"[^A-Z0-9]", "", roh.upper())
                     key = key.replace("0", "O").replace("1", "I").replace("5", "S").replace("8", "B").replace("3", "E")
+                    namen_hier.append(key)
                     if key not in gesehen or flaeche > gesehen[key][0]:
                         gesehen[key] = (flaeche, h, roh, res_d.get("modus"))
                 else:
                     # unleserlich -> zur Sichtung behalten (nie verwerfen), jedes Vorkommen einzeln
+                    namen_hier.append(None)
                     gesehen[f"_u::{i}::{idx}"] = (flaeche, h, "_unsortiert", res_d.get("modus"))
+
+            # Kombiniertes Bild fuer Duos/Trios: Vereinigung der Kopf-Boxen (die beiden/drei
+            # Spieler zusammen auf dem Blaetter-Grund), wie vom Betreiber gewuenscht.
+            if len(boxes) >= 2:
+                lx = min(b[0] for b in boxes); rx = max(b[2] for b in boxes)
+                ty = min(b[1] for b in boxes); by = max(b[3] for b in boxes)
+                if rx - lx > 60 and by - ty > 60:
+                    kombi = im.crop((lx, ty, rx, by))
+                    gnamen = [k for k in namen_hier if k]
+                    if len(gnamen) >= 2:
+                        tkey = "_team::" + "+".join(sorted(gnamen))
+                        label = " & ".join(sorted(gnamen))
+                    else:
+                        tkey = f"_team::_u::{i}"          # Namen unklar -> trotzdem behalten
+                        label = "_team (Namen unklar)"
+                    fl = kombi.width * kombi.height
+                    if tkey not in gesehen or fl > gesehen[tkey][0]:
+                        gesehen[tkey] = (fl, kombi, label, res_d.get("modus"))
         if debug:
             print(f"  [debug] Kandidaten (tuerkis): {n_cand} | davon SPOTLIGHT-Gate bestanden: {n_gate}"
                   f" | gespeicherte Debug-Frames: {n_saved} (+{n_sample} Stichproben)")
         # ablegen
         for key, (flaeche, h, folder, modus) in gesehen.items():
-            d = ZIEL / ordnername(folder)
-            d.mkdir(parents=True, exist_ok=True)
-            stamp = re.sub(r"[^A-Za-z0-9_]", "_", key) if folder == "_unsortiert" else f"{datum}_{vod_id}"
-            p = d / f"{stamp}.png"
+            if key.startswith("_team::"):
+                d = ZIEL / "_teams"
+                d.mkdir(parents=True, exist_ok=True)
+                safe = re.sub(r"[^A-Za-z0-9]+", "-", folder).strip("-")[:48] or "team"
+                p = d / f"{datum}_{vod_id}__{safe}.png"
+            else:
+                d = ZIEL / ordnername(folder)
+                d.mkdir(parents=True, exist_ok=True)
+                stamp = re.sub(r"[^A-Za-z0-9_]", "_", key) if folder == "_unsortiert" else f"{datum}_{vod_id}"
+                p = d / f"{stamp}.png"
             h.save(p)
             treffer += 1
             print(f"  + {folder:22s} ({modus or '?'}) -> {p.relative_to(DATEN)}")
