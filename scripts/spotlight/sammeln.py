@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""
+SPOTLIGHT-Spielerfotos aus den offiziellen Fortnite-Twitch-VODs sammeln.
+
+Ablauf je VOD:
+  1. kurzes, niedrig aufgeloestes Stueck (oder den ganzen VOD) mit yt-dlp holen,
+  2. mit ffmpeg sparsam Frames abtasten (1 Bild / N Sekunden),
+  3. jeden Frame durch den Detektor (detektor.py) schicken: SPOTLIGHT? Modus? Koepfe?
+  4. je Spieler den besten Zuschnitt behalten und nach player-pictures/<Name>/ ablegen,
+  5. das Video sofort loeschen (nie behalten - nur die kleinen Fotos bleiben).
+
+Nichts wird dauerhaft heruntergeladen: das Video liegt nur waehrend der Verarbeitung
+im Arbeitsverzeichnis des Laeufers und wird danach geloescht.
+
+Aufrufe:
+  python3 sammeln.py --vod 2960695465 --sektion 0-50:00 --res 480   # Testlauf, 1 VOD
+  python3 sammeln.py --neueste 3                                     # die 3 neuesten VODs
+  python3 sammeln.py --alle                                          # alle, wiederaufnehmbar
+
+Zustand (welche VODs schon fertig): data/spotlight/erledigt.json
+Ausgabe:                            data/spotlight/player-pictures/<NAME>/<vod>_<zeit>.png
+"""
+import argparse, json, os, re, shutil, subprocess, sys, tempfile, time
+from pathlib import Path
+
+HIER = Path(__file__).resolve().parent
+sys.path.insert(0, str(HIER))
+import detektor as D  # noqa: E402
+
+CID = "kimne78kx3ncx6brgo4mv6wki5h1ko"  # oeffentliche Twitch-Web-Client-ID (kein Geheimnis)
+PROJEKT = Path(os.environ.get("COMPHUB_PROJEKT", HIER.parent.parent))
+DATEN = Path(os.environ.get("COMPHUB_DATEN", PROJEKT / "data")) / "spotlight"
+ZIEL = DATEN / "player-pictures"
+ERLEDIGT = DATEN / "erledigt.json"
+
+
+def gql(body):
+    import urllib.request
+    req = urllib.request.Request(
+        "https://gql.twitch.tv/gql",
+        data=json.dumps(body).encode(),
+        headers={"Client-ID": CID, "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode())
+
+
+def vods(limit):
+    """Liste der ARCHIVE-VODs des fortnite-Kanals, neueste zuerst: [{id,title,publishedAt,lengthSeconds}]."""
+    q = ("query($l:String!,$n:Int!,$c:Cursor){user(login:$l){videos(first:$n,type:ARCHIVE,sort:TIME,after:$c)"
+         "{pageInfo{hasNextPage} edges{cursor node{id title lengthSeconds publishedAt}}}}}")
+    out, cursor = [], None
+    while len(out) < limit:
+        d = gql({"query": q, "variables": {"l": "fortnite", "n": min(30, limit - len(out)), "c": cursor}})
+        v = (((d.get("data") or {}).get("user") or {}).get("videos") or {})
+        edges = v.get("edges") or []
+        if not edges:
+            break
+        for e in edges:
+            out.append(e["node"])
+        cursor = edges[-1]["cursor"]
+        if not (v.get("pageInfo") or {}).get("hasNextPage"):
+            break
+    return out[:limit]
+
+
+def lauf(cmd, timeout=None):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+
+def hole_video(vod_id, arbeits, res, sektion):
+    """Video (Teil) mit yt-dlp holen. Gibt Pfad oder None."""
+    url = f"https://www.twitch.tv/videos/{vod_id}"
+    ziel = arbeits / f"{vod_id}.mp4"
+    fmt = f"best[height<={res}]/worst"
+    cmd = ["yt-dlp", "-f", fmt, "--no-part", "--retries", "5", "-o", str(ziel)]
+    if sektion:
+        cmd += ["--download-sections", f"*{sektion}", "--force-keyframes-at-cuts"]
+    cmd += [url]
+    r = lauf(cmd, timeout=60 * 60)
+    if r.returncode != 0 or not ziel.exists():
+        print(f"  yt-dlp Fehler: {r.stderr.strip()[-300:]}")
+        return None
+    return ziel
+
+
+def frames(video, arbeits, jede_sek):
+    """Mit ffmpeg alle jede_sek Sekunden ein Bild ziehen. Gibt Ordner der Frames."""
+    fdir = arbeits / "frames"
+    fdir.mkdir(exist_ok=True)
+    r = lauf(["ffmpeg", "-nostdin", "-i", str(video), "-vf", f"fps=1/{jede_sek}",
+              "-q:v", "3", str(fdir / "f_%06d.jpg")], timeout=60 * 60)
+    if r.returncode != 0:
+        print(f"  ffmpeg Fehler: {r.stderr.strip()[-300:]}")
+    return sorted(fdir.glob("f_*.jpg"))
+
+
+def ordnername(name):
+    """Namensleisten-Text -> Ordnername. Leer -> 'unbekannt' (zum spaeteren Nachsehen, nie verwerfen)."""
+    s = re.sub(r"[^A-Za-z0-9 ._-]", "", name or "").strip()
+    s = re.sub(r"\s+", " ", s)
+    return s if len(s) >= 2 else "unbekannt"
+
+
+def verarbeite_vod(node, res, sektion, jede_sek):
+    vod_id = node["id"]
+    datum = (node.get("publishedAt") or "")[:10]
+    print(f"\n=== VOD {vod_id} | {datum} | {node.get('title','')[:60]} ===")
+    arbeits = Path(tempfile.mkdtemp(prefix=f"spot_{vod_id}_"))
+    treffer = 0
+    gesehen = {}  # name -> (flaeche, PIL-Bild)
+    try:
+        video = hole_video(vod_id, arbeits, res, sektion)
+        if not video:
+            return 0, False
+        fr = frames(video, arbeits, jede_sek)
+        print(f"  {len(fr)} Frames abgetastet")
+        # Video jetzt schon weg - ab hier nur noch Bilder
+        try:
+            video.unlink()
+        except OSError:
+            pass
+        for i, f in enumerate(fr):
+            try:
+                res_d = D.analyse(str(f))
+            except Exception as e:
+                continue
+            if not res_d.get("spotlight") or not res_d.get("koepfe"):
+                continue
+            from PIL import Image
+            import numpy as np
+            im = Image.open(str(f)).convert("RGB")
+            boxes = D.crop_boxes(im, np.asarray(im))
+            heads = D.crop_heads(str(f), boxes)
+            for kopf, box in zip(res_d["koepfe"], boxes):
+                idx = res_d["koepfe"].index(kopf)
+                if idx >= len(heads):
+                    continue
+                h = heads[idx]
+                flaeche = h.width * h.height
+                key = ordnername(kopf.get("name"))
+                # je Spieler den groessten/schaersten Zuschnitt behalten
+                if key not in gesehen or flaeche > gesehen[key][0]:
+                    gesehen[key] = (flaeche, h, kopf.get("name"), res_d.get("modus"))
+        # ablegen
+        for key, (flaeche, h, rohname, modus) in gesehen.items():
+            d = ZIEL / key
+            d.mkdir(parents=True, exist_ok=True)
+            p = d / f"{datum}_{vod_id}.png"
+            h.save(p)
+            treffer += 1
+            print(f"  + {key:22s} ({modus or '?'}) -> {p.relative_to(DATEN)}")
+        return treffer, True
+    finally:
+        shutil.rmtree(arbeits, ignore_errors=True)
+
+
+def lies_erledigt():
+    try:
+        return set(json.loads(ERLEDIGT.read_text()))
+    except Exception:
+        return set()
+
+
+def schreib_erledigt(s):
+    ERLEDIGT.parent.mkdir(parents=True, exist_ok=True)
+    ERLEDIGT.write_text(json.dumps(sorted(s)))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--vod", help="genau dieser VOD (Testlauf)")
+    ap.add_argument("--neueste", type=int, help="die N neuesten VODs")
+    ap.add_argument("--alle", action="store_true", help="alle VODs, wiederaufnehmbar")
+    ap.add_argument("--sektion", default=None, help="z. B. 0-50:00 (nur dieses Stueck); leer = ganzer VOD")
+    ap.add_argument("--res", type=int, default=480, help="max. Hoehe des Videos (480/720/1080)")
+    ap.add_argument("--takt", type=int, default=2, help="alle wie viele Sekunden ein Frame")
+    ap.add_argument("--minuten", type=int, default=0, help="Zeitbudget; 0 = unbegrenzt")
+    args = ap.parse_args()
+
+    if args.vod:
+        liste = [{"id": args.vod, "title": "(Testlauf)", "publishedAt": time.strftime("%Y-%m-%d")}]
+    else:
+        n = args.neueste or (540 if args.alle else 1)
+        liste = vods(n)
+    print(f"{len(liste)} VOD(s) zu verarbeiten")
+
+    erledigt = lies_erledigt()
+    ende = time.time() + args.minuten * 60 if args.minuten else None
+    gesamt = 0
+    for node in liste:
+        if not args.vod and node["id"] in erledigt:
+            continue
+        if ende and time.time() > ende:
+            print("Zeitbudget aufgebraucht - Rest kommt im naechsten Lauf.")
+            break
+        anz, ok = verarbeite_vod(node, args.res, args.sektion, args.takt)
+        gesamt += anz
+        if ok and not args.vod:
+            erledigt.add(node["id"])
+            schreib_erledigt(erledigt)
+    print(f"\nFertig: {gesamt} Spielerfotos abgelegt unter {ZIEL}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,92 @@
+# SPOTLIGHT-Spielerfotos aus den offiziellen Fortnite-Twitch-VODs sammeln.
+#
+# Die Uebertragung blendet vor den Spielen Spieler-Karten ein (Kopffoto auf
+# tuerkisem Blaetter-Grund, darunter der E-Sport-Name). Dieser Ablauf holt je
+# VOD ein niedrig aufgeloestes Stueck, tastet Frames ab, erkennt die Karten
+# (scripts/spotlight/detektor.py), schneidet die Koepfe aus, liest die Namen und
+# legt die Fotos nach data/spotlight/player-pictures/<Name>/ ab. Das Video wird
+# waehrend der Verarbeitung nur voruebergehend geladen und sofort geloescht -
+# nichts Grosses bleibt liegen.
+#
+# Erst als Handstart (workflow_dispatch) zum Testen an einem VOD. Der Lauf ueber
+# alle 540 VODs (wiederaufnehmbar) kommt erst, wenn der Testzuschnitt stimmt.
+
+name: Spotlight-Fotos
+
+on:
+  workflow_dispatch:
+    inputs:
+      vod:
+        description: 'Genau dieser VOD (leer = neuesten nehmen)'
+        required: false
+        default: ''
+      neueste:
+        description: 'Die N neuesten VODs (statt eines einzelnen)'
+        required: false
+        default: ''
+      sektion:
+        description: 'Nur dieses Stueck, z. B. 0-50:00 (leer = ganzer VOD)'
+        required: false
+        default: '0-50:00'
+      res:
+        description: 'Max. Videohoehe (480/720/1080)'
+        required: false
+        default: '480'
+      takt:
+        description: 'Alle wie viele Sekunden ein Frame'
+        required: false
+        default: '2'
+
+concurrency:
+  group: spotlight-fotos
+  cancel-in-progress: false
+
+jobs:
+  sammeln:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Werkzeuge (ffmpeg, tesseract, PIL/numpy, yt-dlp)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg tesseract-ocr python3-pil python3-numpy
+          sudo curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
+          sudo chmod +x /usr/local/bin/yt-dlp
+          yt-dlp --version; tesseract --version | head -1; ffmpeg -version | head -1
+
+      - name: Sammeln
+        run: |
+          set -o pipefail
+          ARGS=""
+          if [ -n "${{ github.event.inputs.neueste }}" ]; then
+            ARGS="--neueste ${{ github.event.inputs.neueste }}"
+          elif [ -n "${{ github.event.inputs.vod }}" ]; then
+            ARGS="--vod ${{ github.event.inputs.vod }}"
+          else
+            ARGS="--neueste 1"
+          fi
+          SEK="${{ github.event.inputs.sektion }}"
+          [ -n "$SEK" ] && ARGS="$ARGS --sektion $SEK"
+          python3 scripts/spotlight/sammeln.py $ARGS \
+            --res "${{ github.event.inputs.res }}" --takt "${{ github.event.inputs.takt }}" \
+            2>&1 | tee /tmp/spotlight.log
+
+      - name: Fotos als Artefakt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotlight-player-pictures
+          path: data/spotlight/player-pictures
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Protokoll als Artefakt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotlight-log
+          path: /tmp/spotlight.log
+          if-no-files-found: warn
+          retention-days: 14
