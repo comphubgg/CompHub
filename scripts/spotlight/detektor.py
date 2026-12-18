@@ -88,7 +88,8 @@ def _saeubere_name(roh):
 
 def name_gueltig(name):
     """Sieht der Name nach einem echten Spieler aus? Sonst -> zur Sichtung, nicht als Spieler."""
-    s = re.sub(r"[^A-Za-z0-9]", "", name or "")
+    name = (name or "").strip()
+    s = re.sub(r"[^A-Za-z0-9]", "", name)
     if len(s) < 3:
         return False
     buchst = re.sub(r"[^A-Za-z]", "", s)
@@ -96,6 +97,10 @@ def name_gueltig(name):
         return False
     # von einem einzigen Buchstaben dominiert (EEEEEEE, AAAA) -> Rauschen
     if len(set(buchst.upper())) <= 2 and len(buchst) >= 4:
+        return False
+    # Echte E-Sport-Namen sind kurz (Org-Tag + Name): zu lang / zu viele Tokens = OCR-Muell
+    # (z. B. "AC ESE EELC RR EE BEET EE HUMURLLUCURCUCULUCURE EL URE ELCUE").
+    if len(s) > 20 or len(name.split()) > 4:
         return False
     return True
 
