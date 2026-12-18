@@ -78,6 +78,25 @@ jobs:
             --res "${{ github.event.inputs.res }}" --takt "${{ github.event.inputs.takt }}" \
             2>&1 | tee /tmp/spotlight.log
 
+      - name: Kontaktbogen ans Release (zum Ansehen)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/bogen
+          python3 scripts/spotlight/kontaktbogen.py data/spotlight/player-pictures /tmp/bogen/fotos.png --limit 200 || true
+          if [ -d data/spotlight/_debug ]; then
+            # nur die Gate-Treffer in einen Ordner, fuer einen eigenen Bogen
+            mkdir -p /tmp/gate; find data/spotlight/_debug -name 'cand_*GATE*' -exec cp {} /tmp/gate/ \; 2>/dev/null || true
+            mkdir -p /tmp/nogate; find data/spotlight/_debug -name 'cand_*nogate*' -exec cp {} /tmp/nogate/ \; 2>/dev/null || true
+            python3 scripts/spotlight/kontaktbogen.py /tmp/gate /tmp/bogen/gate.png --kachel 240 --spalten 5 --limit 80 || true
+            python3 scripts/spotlight/kontaktbogen.py /tmp/nogate /tmp/bogen/nogate.png --kachel 240 --spalten 5 --limit 40 || true
+            python3 scripts/spotlight/kontaktbogen.py data/spotlight/_debug /tmp/bogen/stichproben.png --kachel 200 --spalten 6 --limit 40 || true
+          fi
+          ls -la /tmp/bogen || true
+          gh release create spotlight-sichtung -R "${{ github.repository }}" -t "Spotlight Sichtung" -n "Kontaktboegen zur Sichtkontrolle" 2>/dev/null || true
+          for f in /tmp/bogen/*.png; do [ -f "$f" ] && gh release upload spotlight-sichtung -R "${{ github.repository }}" "$f" --clobber || true; done
+
       - name: Fotos als Artefakt
         if: always()
         uses: actions/upload-artifact@v4

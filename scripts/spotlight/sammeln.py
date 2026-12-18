@@ -165,27 +165,34 @@ def verarbeite_vod(node, res, sektion, jede_sek, debug=False):
             im = Image.open(str(f)).convert("RGB")
             boxes = D.crop_boxes(im, np.asarray(im))
             heads = D.crop_heads(str(f), boxes)
-            for kopf, box in zip(res_d["koepfe"], boxes):
-                idx = res_d["koepfe"].index(kopf)
+            for idx, kopf in enumerate(res_d["koepfe"]):
                 if idx >= len(heads):
                     continue
                 h = heads[idx]
                 flaeche = h.width * h.height
-                key = ordnername(kopf.get("name"))
-                # je Spieler den groessten/schaersten Zuschnitt behalten
-                if key not in gesehen or flaeche > gesehen[key][0]:
-                    gesehen[key] = (flaeche, h, kopf.get("name"), res_d.get("modus"))
+                roh = (kopf.get("name") or "").strip()
+                if D.name_gueltig(roh):
+                    # normalisierter Schluessel: OCR-Varianten desselben Namens (AURT3ENY/AURTSENY)
+                    # werden zusammengefuehrt, indem verwechselte Ziffern/Buchstaben vereinheitlicht werden.
+                    key = re.sub(r"[^A-Z0-9]", "", roh.upper())
+                    key = key.replace("0", "O").replace("1", "I").replace("5", "S").replace("8", "B").replace("3", "E")
+                    if key not in gesehen or flaeche > gesehen[key][0]:
+                        gesehen[key] = (flaeche, h, roh, res_d.get("modus"))
+                else:
+                    # unleserlich -> zur Sichtung behalten (nie verwerfen), jedes Vorkommen einzeln
+                    gesehen[f"_u::{i}::{idx}"] = (flaeche, h, "_unsortiert", res_d.get("modus"))
         if debug:
             print(f"  [debug] Kandidaten (tuerkis): {n_cand} | davon SPOTLIGHT-Gate bestanden: {n_gate}"
                   f" | gespeicherte Debug-Frames: {n_saved} (+{n_sample} Stichproben)")
         # ablegen
-        for key, (flaeche, h, rohname, modus) in gesehen.items():
-            d = ZIEL / key
+        for key, (flaeche, h, folder, modus) in gesehen.items():
+            d = ZIEL / ordnername(folder)
             d.mkdir(parents=True, exist_ok=True)
-            p = d / f"{datum}_{vod_id}.png"
+            stamp = re.sub(r"[^A-Za-z0-9_]", "_", key) if folder == "_unsortiert" else f"{datum}_{vod_id}"
+            p = d / f"{stamp}.png"
             h.save(p)
             treffer += 1
-            print(f"  + {key:22s} ({modus or '?'}) -> {p.relative_to(DATEN)}")
+            print(f"  + {folder:22s} ({modus or '?'}) -> {p.relative_to(DATEN)}")
         return treffer, True
     finally:
         shutil.rmtree(arbeits, ignore_errors=True)

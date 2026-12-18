@@ -63,21 +63,41 @@ def ocr(im, whitelist=None, psm=7):
 
 
 def _saeubere_name(roh):
-    """OCR-Rohtext einer Namensleiste zu einem brauchbaren Namen (z. B. 'AUR T3ENY')."""
+    """OCR-Rohtext einer Namensleiste zu einem brauchbaren Namen (z. B. 'AUR T3ENY').
+
+    Die Overlay-Schrift liest tesseract am Rand oft mit Zusatz-Rauschen ('AURT3ENY AA',
+    '-ROCKAM AA'). Darum: fuehrendes Nicht-Alnum weg, und kurze Rausch-Tokens am Rand
+    (<=3 Zeichen aus wenigen gleichen Buchstaben) streichen, sobald ein echtes Token da ist.
+    """
     roh = re.sub(r"[^A-Za-z0-9 ._-]", " ", roh or "")
-    toks = [tok for tok in roh.split() if tok]
-    # vorne/hinten Ein-/Zwei-Zeichen-Rauschen ohne Buchstaben weg (OCR-Artefakte)
-    def ok(tok, rand):
-        if not rand:
-            return True
-        if len(tok) <= 2 and not re.search(r"[A-Za-z]{2,}", tok):
-            return False
-        return True
-    while toks and not ok(toks[0], True):
-        toks.pop(0)
-    while toks and not ok(toks[-1], True):
+    toks = [t.strip("-._") for t in roh.split()]
+    toks = [t for t in toks if t]
+    if not toks:
+        return ""
+
+    def rausch(t):
+        # kurze Tokens mit hoechstens zwei verschiedenen Buchstaben = Artefakt (AA, SOO, HAA, EEE)
+        return len(t) <= 3 and len(set(t.upper())) <= 2
+
+    haupt = max(len(t) for t in toks)
+    # Nur HINTEN entrauschen (Org-Tag steht vorne und ist oft kurz: AUR, AG, M8).
+    while len(toks) > 1 and rausch(toks[-1]) and haupt >= 3:
         toks.pop()
     return " ".join(toks).strip().upper()
+
+
+def name_gueltig(name):
+    """Sieht der Name nach einem echten Spieler aus? Sonst -> zur Sichtung, nicht als Spieler."""
+    s = re.sub(r"[^A-Za-z0-9]", "", name or "")
+    if len(s) < 3:
+        return False
+    buchst = re.sub(r"[^A-Za-z]", "", s)
+    if len(buchst) < 2:
+        return False
+    # von einem einzigen Buchstaben dominiert (EEEEEEE, AAAA) -> Rauschen
+    if len(set(buchst.upper())) <= 2 and len(buchst) >= 4:
+        return False
+    return True
 
 
 # ---- Pre-Filter (billig, ohne OCR) ----------------------------------------
