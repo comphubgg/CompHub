@@ -49,6 +49,8 @@ jobs:
   sammeln:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -78,24 +80,30 @@ jobs:
             --res "${{ github.event.inputs.res }}" --takt "${{ github.event.inputs.takt }}" \
             2>&1 | tee /tmp/spotlight.log
 
-      - name: Kontaktbogen ans Release (zum Ansehen)
+      - name: Sichtung auf Zweig pushen (zum Ansehen)
         if: always()
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p /tmp/bogen
-          python3 scripts/spotlight/kontaktbogen.py data/spotlight/player-pictures /tmp/bogen/fotos.png --limit 200 || true
+          python3 scripts/spotlight/kontaktbogen.py data/spotlight/player-pictures /tmp/bogen/fotos.png --limit 240 || true
           if [ -d data/spotlight/_debug ]; then
-            # nur die Gate-Treffer in einen Ordner, fuer einen eigenen Bogen
-            mkdir -p /tmp/gate; find data/spotlight/_debug -name 'cand_*GATE*' -exec cp {} /tmp/gate/ \; 2>/dev/null || true
-            mkdir -p /tmp/nogate; find data/spotlight/_debug -name 'cand_*nogate*' -exec cp {} /tmp/nogate/ \; 2>/dev/null || true
-            python3 scripts/spotlight/kontaktbogen.py /tmp/gate /tmp/bogen/gate.png --kachel 240 --spalten 5 --limit 80 || true
+            mkdir -p /tmp/gate;   find data/spotlight/_debug -iname 'cand_*gate*' ! -iname '*nogate*' -exec cp {} /tmp/gate/ \; 2>/dev/null || true
+            mkdir -p /tmp/nogate; find data/spotlight/_debug -iname '*nogate*' -exec cp {} /tmp/nogate/ \; 2>/dev/null || true
+            python3 scripts/spotlight/kontaktbogen.py /tmp/gate   /tmp/bogen/gate.png   --kachel 260 --spalten 5 --limit 90 || true
             python3 scripts/spotlight/kontaktbogen.py /tmp/nogate /tmp/bogen/nogate.png --kachel 240 --spalten 5 --limit 40 || true
-            python3 scripts/spotlight/kontaktbogen.py data/spotlight/_debug /tmp/bogen/stichproben.png --kachel 200 --spalten 6 --limit 40 || true
           fi
           ls -la /tmp/bogen || true
-          gh release create spotlight-sichtung -R "${{ github.repository }}" -t "Spotlight Sichtung" -n "Kontaktboegen zur Sichtkontrolle" 2>/dev/null || true
-          for f in /tmp/bogen/*.png; do [ -f "$f" ] && gh release upload spotlight-sichtung -R "${{ github.repository }}" "$f" --clobber || true; done
+          # Orphan-Zweig nur mit den Sicht-Dateien, klein halten, hart ueberschreiben
+          WT=/tmp/sichtung; rm -rf "$WT"; mkdir -p "$WT/boegen"
+          cp /tmp/bogen/*.png "$WT/boegen/" 2>/dev/null || true
+          cp -r data/spotlight/player-pictures "$WT/player-pictures" 2>/dev/null || true
+          cd "$WT"
+          git init -q
+          git config user.email "noreply@anthropic.com"
+          git config user.name "spotlight-sichtung"
+          git checkout -q --orphan spotlight-sichtung
+          git add -A
+          git commit -q -m "Spotlight-Sichtung Lauf ${{ github.run_id }}"
+          git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" spotlight-sichtung
 
       - name: Fotos als Artefakt
         if: always()

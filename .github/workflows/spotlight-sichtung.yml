@@ -1,0 +1,66 @@
+# Veroeffentlicht die Sicht-Dateien eines bereits gelaufenen Spotlight-Laufs auf den
+# Zweig "spotlight-sichtung" - ohne erneutes (langes) Sammeln. Laedt das fertige
+# Artefakt des angegebenen Laufs, baut die Kontaktboegen und pusht alles per git
+# (github.com ist von aussen erreichbar, die Azure-Artefakte nicht).
+name: Spotlight-Sichtung veroeffentlichen
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Lauf-ID des Spotlight-Laufs, dessen Artefakt veroeffentlicht wird'
+        required: true
+
+concurrency:
+  group: spotlight-sichtung
+  cancel-in-progress: false
+
+jobs:
+  veroeffentlichen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Werkzeuge
+        run: sudo apt-get update -q && sudo apt-get install -y -q python3-pil
+
+      - name: Artefakte des Laufs laden
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p pics dbg
+          gh run download "${{ github.event.inputs.run_id }}" -R "${{ github.repository }}" -n spotlight-player-pictures -D pics || true
+          gh run download "${{ github.event.inputs.run_id }}" -R "${{ github.repository }}" -n spotlight-debug -D dbg || true
+          echo "--- Fotos ---"; find pics -type f | head -40; echo "Fotos gesamt: $(find pics -type f | wc -l)"
+          echo "--- Debug ---"; find dbg -type f | wc -l
+
+      - name: Kontaktboegen bauen
+        run: |
+          mkdir -p /tmp/bogen
+          python3 scripts/spotlight/kontaktbogen.py pics /tmp/bogen/fotos.png --limit 240 || true
+          if [ -d dbg ]; then
+            mkdir -p /tmp/gate;   find dbg -iname 'cand_*gate*' ! -iname '*nogate*' -exec cp {} /tmp/gate/ \; 2>/dev/null || true
+            mkdir -p /tmp/nogate; find dbg -iname '*nogate*' -exec cp {} /tmp/nogate/ \; 2>/dev/null || true
+            python3 scripts/spotlight/kontaktbogen.py /tmp/gate   /tmp/bogen/gate.png   --kachel 260 --spalten 5 --limit 90 || true
+            python3 scripts/spotlight/kontaktbogen.py /tmp/nogate /tmp/bogen/nogate.png --kachel 240 --spalten 5 --limit 40 || true
+          fi
+          ls -la /tmp/bogen
+
+      - name: Auf Zweig spotlight-sichtung pushen
+        run: |
+          WT=/tmp/sichtung; rm -rf "$WT"; mkdir -p "$WT/boegen"
+          cp /tmp/bogen/*.png "$WT/boegen/" 2>/dev/null || true
+          cp -r pics "$WT/player-pictures" 2>/dev/null || true
+          cd "$WT"
+          git init -q
+          git config user.email "noreply@anthropic.com"
+          git config user.name "spotlight-sichtung"
+          git checkout -q --orphan spotlight-sichtung
+          git add -A
+          git commit -q -m "Spotlight-Sichtung aus Lauf ${{ github.event.inputs.run_id }}"
+          git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" spotlight-sichtung
+          echo "gepusht auf Zweig spotlight-sichtung"
