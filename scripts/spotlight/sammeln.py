@@ -112,7 +112,7 @@ def verarbeite_vod(node, res, sektion, jede_sek, debug=False):
     import numpy as np
     from PIL import Image
     dbg_dir = DATEN / "_debug" / str(vod_id)
-    n_cand = n_gate = n_saved = n_sample = 0
+    n_cand = n_gate = n_saved = n_sample = n_nogate = 0
     try:
         video = hole_video(vod_id, arbeits, res, sektion)
         if not video:
@@ -146,12 +146,16 @@ def verarbeite_vod(node, res, sektion, jede_sek, debug=False):
                         hit = any(s in ttxt.replace(" ", "") for s in ("SPOTLIGHT", "SPOTLIGH", "POTLIGHT", "SPOTLI"))
                         if hit:
                             n_gate += 1
-                        if n_saved < 80:
+                        # GATE-Treffer immer sichern (sie sind selten und die eigentliche
+                        # Kontrolle); Nicht-Treffer nur bis zu einer kleinen Grenze.
+                        if hit or n_nogate < 40:
                             dbg_dir.mkdir(parents=True, exist_ok=True)
                             tag = re.sub(r"[^A-Z]", "", ttxt)[:16] or "none"
                             thumb = im0.copy(); thumb.thumbnail((720, 720))
                             thumb.save(dbg_dir / f"cand_{i:05d}_{'GATE' if hit else 'nogate'}_{tag}.jpg")
                             n_saved += 1
+                            if not hit:
+                                n_nogate += 1
                 except Exception:
                     pass
             try:
