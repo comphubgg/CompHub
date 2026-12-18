@@ -1,5 +1,6 @@
 import { epicFehlerart, epicPause } from './epicFehlerart.mjs';
 import { sperreOrt, epicGesperrt, epicAbgelehnt, epicFrei, gemeinsameSperreLaden } from './epicSperre.mjs';
+import { osirionAn, osirionErzwungen, holeSeiteOsirion } from './osirionCups';
 // Live-Daten aus Fortnite-Turnieren direkt von Epic.
 //
 // Warum direkt und nicht ueber einen Drittanbieter: Epic ist die einzige
@@ -784,25 +785,48 @@ export async function holeSeite(eventId: string, windowId: string, page = 0, ohn
 }
 
 async function holeSeiteRoh(eventId: string, windowId: string, page = 0, ohneNamen = false) {
-  const { token, accountId } = await getToken();
-  const url = `${EVENTS}/api/v1/leaderboards/Fortnite/${encodeURIComponent(eventId)}` +
-    `/${encodeURIComponent(windowId)}/${accountId}?page=${page}&rank=0&teamAccountIds=`;
-  const data = await req<{ page: number; totalPages: number; updatedTime: string;
-                           entries?: RohEintrag[]; liveSessions?: unknown }>(
-    url, { headers: { Authorization: token } });
+  // Osirion erzwungen (COMPHUB_OSIRION="an", z. B. zum Nachladen der Sperrzeit) - ohne erst Epic zu fragen.
+  if (osirionErzwungen()) return ausOsirion(eventId, windowId, page, ohneNamen);
+  try {
+    const { token, accountId } = await getToken();
+    const url = `${EVENTS}/api/v1/leaderboards/Fortnite/${encodeURIComponent(eventId)}` +
+      `/${encodeURIComponent(windowId)}/${accountId}?page=${page}&rank=0&teamAccountIds=`;
+    const data = await req<{ page: number; totalPages: number; updatedTime: string;
+                             entries?: RohEintrag[]; liveSessions?: unknown }>(
+      url, { headers: { Authorization: token } });
 
-  const entries = data.entries ?? [];
-  const namen = ohneNamen ? {}
-    : await loeseNamenAuf(entries.flatMap((e) => e.teamAccountIds ?? []), token);
+    const entries = data.entries ?? [];
+    const namen = ohneNamen ? {}
+      : await loeseNamenAuf(entries.flatMap((e) => e.teamAccountIds ?? []), token);
 
+    return {
+      eventId, windowId,
+      page: data.page,
+      totalPages: data.totalPages,
+      updated: data.updatedTime,
+      liveSessions: data.liveSessions ?? null,
+      wertung: wertungAus(entries),
+      entries: entries.map((e) => formeEintrag(e, namen)),
+    };
+  } catch (e) {
+    // Epic sperrt die Anmeldung unseres Servers: dieselbe Rangliste von Osirion holen (echte Epic-Werte, nur ueber die offene Osirion-API).
+    if (osirionAn() && (e as Error)?.message === GESPERRT) return ausOsirion(eventId, windowId, page, ohneNamen);
+    throw e;
+  }
+}
+
+/** Eine Ranglisten-Seite von Osirion, in dieselbe Form wie holeSeiteRoh gebracht (RohEintrag -> formeEintrag, Namen von Osirion). */
+async function ausOsirion(eventId: string, windowId: string, page: number, ohneNamen: boolean) {
+  const o = await holeSeiteOsirion(eventId, windowId, page);
+  if (!o) throw new Error(`Osirion kennt das Fenster ${eventId}/${windowId} nicht`);
   return {
     eventId, windowId,
-    page: data.page,
-    totalPages: data.totalPages,
-    updated: data.updatedTime,
-    liveSessions: data.liveSessions ?? null,
-    wertung: wertungAus(entries),
-    entries: entries.map((e) => formeEintrag(e, namen)),
+    page: o.page,
+    totalPages: o.totalPages,
+    updated: o.updatedTime,
+    liveSessions: null,
+    wertung: wertungAus(o.entries),
+    entries: o.entries.map((e) => formeEintrag(e, ohneNamen ? {} : o.namen)),
   };
 }
 
